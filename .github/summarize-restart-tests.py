@@ -30,4 +30,10 @@ for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
         failed.append(name)
 summary = {"counts": dict(counts), "skipped": skipped, "failed": failed, "unfinished": sorted(unfinished)}
 path.with_suffix(".summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
-print("::notice title=Go test results::" + json.dumps(summary).replace("%", "%25"))
+print("::notice title=Go test counts::" + json.dumps({"source": path.name, "counts": summary["counts"]}))
+# GitHub truncates long annotations. Keep every name available in small pages;
+# the artifact above remains the complete machine-readable record.
+for category in ("failed", "unfinished", "skipped"):
+    for offset in range(0, len(summary[category]), 10):
+        page = {"source": path.name, "category": category, "offset": offset, "items": summary[category][offset:offset + 10]}
+        print("::notice title=Go test details::" + json.dumps(page).replace("%", "%25"))

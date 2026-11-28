@@ -19,4 +19,11 @@ comparison = {
 fixed_path.with_suffix(".comparison.json").write_text(
     json.dumps(comparison, indent=2), encoding="utf-8"
 )
-print("::notice title=Windows baseline comparison::" + json.dumps(comparison).replace("%", "%25"))
+counts = {key: len(value) for key, value in comparison.items() if isinstance(value, list)}
+print("::notice title=Windows baseline comparison::" + json.dumps({"fixed_log": fixed_path.name, "counts": counts}))
+for category, items in comparison.items():
+    if not isinstance(items, list):
+        continue
+    for offset in range(0, len(items), 10):
+        page = {"fixed_log": fixed_path.name, "category": category, "offset": offset, "items": items[offset:offset + 10]}
+        print("::notice title=Windows comparison details::" + json.dumps(page).replace("%", "%25"))
