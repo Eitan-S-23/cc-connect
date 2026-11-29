@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/chenhg5/cc-connect/core"
+	"github.com/chenhg5/cc-connect/tests/testcli"
 )
 
 func TestSlugify(t *testing.T) {
@@ -214,13 +215,10 @@ func TestRespondPermissionRequiresDefaultMode(t *testing.T) {
 func TestSendDoesNotHoldStdinOpen(t *testing.T) {
 	homeDir := t.TempDir()
 	t.Setenv("HOME", homeDir)
+	t.Setenv("USERPROFILE", homeDir)
 
 	workDir := t.TempDir()
-	cmdPath := filepath.Join(t.TempDir(), "fake-agy.sh")
-	script := "#!/bin/sh\ncat >/dev/null\nprintf 'done\\n'\n"
-	if err := os.WriteFile(cmdPath, []byte(script), 0o755); err != nil {
-		t.Fatalf("WriteFile fake agy: %v", err)
-	}
+	cmdPath := testcli.New(t, testcli.Fixture{DrainStdin: true, Stdout: []string{"done"}})
 
 	s, err := newAntigravitySession(context.Background(), cmdPath, nil, workDir, "", "default", "", nil, 2*time.Second)
 	if err != nil {

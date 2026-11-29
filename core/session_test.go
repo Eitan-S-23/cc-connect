@@ -221,6 +221,9 @@ func TestSession_LateUnlockDropped(t *testing.T) {
 	if !ok {
 		t.Fatal("first TryLock should succeed")
 	}
+	s.mu.Lock()
+	s.busySince = time.Now().Add(-time.Second)
+	s.mu.Unlock()
 	if _, broken := s.BreakStaleLock(0); !broken {
 		t.Fatal("BreakStaleLock(0) should break the held lock")
 	}
@@ -251,6 +254,9 @@ func TestSession_BreakStaleLockThreshold(t *testing.T) {
 	if _, broken := s.BreakStaleLock(time.Hour); broken {
 		t.Fatal("lock held shorter than maxHeld must not break")
 	}
+	s.mu.Lock()
+	s.busySince = time.Now().Add(-time.Second)
+	s.mu.Unlock()
 	if _, broken := s.BreakStaleLock(0); !broken {
 		t.Fatal("lock held longer than maxHeld should break")
 	}
@@ -1217,6 +1223,9 @@ func TestSessionStaleGenerationPreservesRelayReservation(t *testing.T) {
 			if force {
 				s.ForceUnlock()
 			} else {
+				s.mu.Lock()
+				s.busySince = time.Now().Add(-time.Second)
+				s.mu.Unlock()
 				if _, ok := s.BreakStaleLock(0); !ok {
 					t.Fatal("stale lock not broken")
 				}

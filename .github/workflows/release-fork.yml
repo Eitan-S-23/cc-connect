@@ -132,8 +132,11 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  windows_verify:
+    uses: ./.github/workflows/windows-restart.yml
+
   build:
-    needs: verify
+    needs: [verify, windows_verify]
     runs-on: ubuntu-latest
     defaults:
       run:

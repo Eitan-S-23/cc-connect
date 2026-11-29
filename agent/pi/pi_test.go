@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/chenhg5/cc-connect/core"
+	"github.com/chenhg5/cc-connect/tests/testcli"
 )
 
 // ── normalizeMode ────────────────────────────────────────────
@@ -481,8 +482,8 @@ func TestSettingsPath(t *testing.T) {
 	}()
 
 	t.Setenv("PI_CODING_AGENT_DIR", "/custom")
-	if p := settingsPath(); p != "/custom/settings.json" {
-		t.Errorf("settingsPath() = %q, want /custom/settings.json", p)
+	if p, want := settingsPath(), filepath.Join("/custom", "settings.json"); p != want {
+		t.Errorf("settingsPath() = %q, want %q", p, want)
 	}
 }
 
@@ -1733,19 +1734,16 @@ func TestHandleMessageEnd_UserRole(t *testing.T) {
 	}
 }
 
-// newFakeRPCSession creates a piSession backed by a shell script that mimics
+// newFakeRPCSession creates a piSession backed by a native fixture that mimics
 // the Pi RPC protocol: it writes a session event on startup and stays alive
 // reading stdin until killed.
 func newFakeRPCSession(t *testing.T, sessionID, cmd, workDir string) *piSession {
 	t.Helper()
 	var rpcCmd []string
 	if cmd == "" {
-		// Default: use a minimal RPC script
-		script := fmt.Sprintf(
-			`echo '{"type":"session","id":"%s"}' && while IFS= read -r _; do :; done`,
-			sessionID,
-		)
-		rpcCmd = []string{"sh", "-c", script}
+		rpcCmd = []string{testcli.New(t, testcli.Fixture{
+			RPC: true, Stdout: []string{fmt.Sprintf(`{"type":"session","id":%q}`, sessionID)},
+		})}
 	} else {
 		rpcCmd = strings.Fields(cmd)
 	}
@@ -1801,7 +1799,7 @@ func newFakeRPCSession(t *testing.T, sessionID, cmd, workDir string) *piSession 
 
 // ── piSession lifecycle ──────────────────────────────────────
 
-// newFakeRPCSessionRealistic creates a piSession backed by a fake pi script
+// newFakeRPCSessionRealistic creates a piSession backed by a native fixture
 // that mimics the *actual* Pi RPC protocol observed in the pi source tree:
 // it pushes a non-session event (extension_ui_request) on stdout first, then
 // reads stdin and replies to {"type":"get_state"} with the canonical
@@ -1816,26 +1814,11 @@ func newFakeRPCSession(t *testing.T, sessionID, cmd, workDir string) *piSession 
 // newPiSession, so callers can observe what the engine sees.
 func newFakeRPCSessionRealistic(t *testing.T, sessionID string) *piSession {
 	t.Helper()
-	// Write the script to a temp file so we don't have to fight shell
-	// quoting inside Go string literals.
-	scriptPath := filepath.Join(t.TempDir(), "fake-pi.sh")
-	// Push a non-session event first, then loop reading stdin. When we see
-	// the get_state probe we respond with a real get_state response.
-	scriptBody := fmt.Sprintf(`#!/bin/sh
-echo '{"type":"extension_ui_request","id":"ext-init","method":"setStatus","statusKey":"plan-mode"}'
-while IFS= read -r line; do
-    case "$line" in
-        *get_state*)
-            cat <<EOF
-{"id":"cc-connect-state-probe","type":"response","command":"get_state","success":true,"data":{"sessionId":"%s","sessionFile":"/tmp/fake.jsonl"}}
-EOF
-            ;;
-    esac
-done
-`, sessionID)
-	if err := os.WriteFile(scriptPath, []byte(scriptBody), 0o755); err != nil {
-		t.Fatalf("write fake script: %v", err)
-	}
+	scriptPath := testcli.New(t, testcli.Fixture{
+		RPC:     true,
+		Stdout:  []string{`{"type":"extension_ui_request","id":"ext-init","method":"setStatus","statusKey":"plan-mode"}`},
+		Replies: map[string]string{"get_state": fmt.Sprintf(`{"id":"cc-connect-state-probe","type":"response","command":"get_state","success":true,"data":{"sessionId":%q,"sessionFile":"fake.jsonl"}}`, sessionID)},
+	})
 
 	s, err := newPiSession(context.Background(), scriptPath, nil, t.TempDir(), "", "", "", true, "", nil)
 	if err != nil {
@@ -1864,20 +1847,11 @@ func TestPiSession_RPC_StartupProbe_HandlesFailureResponse(t *testing.T) {
 	// handleEvent must log a warning and leave sessionID empty instead of
 	// panicking or storing junk. rpcReady therefore does not close, and the
 	// constructor returns the standard 30s "did not become ready" error.
-	scriptPath := filepath.Join(t.TempDir(), "fake-pi.sh")
-	scriptBody := `#!/bin/sh
-echo '{"type":"extension_ui_request","id":"ext-init","method":"setStatus","statusKey":"plan-mode"}'
-while IFS= read -r line; do
-    case "$line" in
-        *get_state*)
-            echo '{"id":"cc-connect-state-probe","type":"response","command":"get_state","success":false,"error":"session not available"}'
-            ;;
-    esac
-done
-`
-	if err := os.WriteFile(scriptPath, []byte(scriptBody), 0o755); err != nil {
-		t.Fatalf("write fake script: %v", err)
-	}
+	scriptPath := testcli.New(t, testcli.Fixture{
+		RPC:     true,
+		Stdout:  []string{`{"type":"extension_ui_request","id":"ext-init","method":"setStatus","statusKey":"plan-mode"}`},
+		Replies: map[string]string{"get_state": `{"id":"cc-connect-state-probe","type":"response","command":"get_state","success":false,"error":"session not available"}`},
+	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -1898,18 +1872,11 @@ func TestPiSession_RPC_StartupProbe_DoesNotCloseOnExtensionUI(t *testing.T) {
 	// without ever responding to get_state. rpcReady must NOT close (the
 	// session id never arrives), and the constructor must time out instead
 	// of returning early with an empty id.
-	scriptPath := filepath.Join(t.TempDir(), "fake-pi.sh")
-	scriptBody := `#!/bin/sh
-i=0
-echo '{"type":"extension_ui_request","id":"e0","method":"setStatus","statusKey":"plan-mode"}'
-while IFS= read -r line; do
-    i=$((i+1))
-    echo "{\"type\":\"extension_ui_request\",\"id\":\"e$i\",\"method\":\"setStatus\",\"statusKey\":\"plan-mode\"}"
-done
-`
-	if err := os.WriteFile(scriptPath, []byte(scriptBody), 0o755); err != nil {
-		t.Fatalf("write fake script: %v", err)
-	}
+	scriptPath := testcli.New(t, testcli.Fixture{
+		RPC:     true,
+		Stdout:  []string{`{"type":"extension_ui_request","id":"ext-init","method":"setStatus","statusKey":"plan-mode"}`},
+		Replies: map[string]string{"get_state": `{"type":"extension_ui_request","id":"ext-next","method":"setStatus","statusKey":"plan-mode"}`},
+	})
 
 	// Bound the wait: if the fix is wrong (rpcReady closed too early on the
 	// extension_ui_request), newPiSession returns within milliseconds with

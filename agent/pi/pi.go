@@ -417,9 +417,9 @@ func settingsPath() string {
 
 // piSettings represents the structure of pi's settings.json relevant fields.
 type piSettings struct {
-	EnabledModels  []string `json:"enabledModels"`
-	DefaultModel   string   `json:"defaultModel"`
-	DefaultProvider string  `json:"defaultProvider"`
+	EnabledModels   []string `json:"enabledModels"`
+	DefaultModel    string   `json:"defaultModel"`
+	DefaultProvider string   `json:"defaultProvider"`
 }
 
 // readSettings reads and parses pi's settings.json.
@@ -553,7 +553,8 @@ func findSessionFile(sessDir, sessionID string) string {
 }
 
 // piSessionDir returns the pi session directory for the given workDir.
-// Pi encodes the absolute path as: replace "/" with "-", wrap with "--".
+// Pi removes one leading separator, replaces /, \ and : with -, and wraps
+// the result with -- (pi-mono session-manager.ts getDefaultSessionDirPath).
 // e.g. /home/user/project → --home-user-project--
 func piSessionDir(workDir string) string {
 	homeDir, err := os.UserHomeDir()
@@ -564,7 +565,11 @@ func piSessionDir(workDir string) string {
 	if err != nil {
 		return ""
 	}
-	encoded := "--" + strings.ReplaceAll(strings.TrimPrefix(absDir, "/"), "/", "-") + "--"
+	trimmed := strings.TrimPrefix(absDir, "/")
+	if trimmed == absDir {
+		trimmed = strings.TrimPrefix(absDir, `\`)
+	}
+	encoded := "--" + strings.NewReplacer("/", "-", `\`, "-", ":", "-").Replace(trimmed) + "--"
 	return filepath.Join(homeDir, ".pi", "agent", "sessions", encoded)
 }
 

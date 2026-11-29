@@ -1,7 +1,7 @@
 name: Windows restart and upgrade regression
 on:
-  push:
-    branches: ['codex/windows-restart-upgrade']
+  workflow_call:
+  workflow_dispatch:
 permissions:
   contents: read
 env:
@@ -47,6 +47,17 @@ jobs:
           Pop-Location
           "CC_LEGACY_SUPERVISOR_FIXTURE=$env:GITHUB_WORKSPACE/.cache/bin/legacy-supervisor.exe" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           exit 0
+      - name: Prove the old Pi adapter rejects native Windows session paths
+        run: |
+          Copy-Item agent/pi/portability_test.go .cache/baseline/agent/pi/portability_test.go
+          Push-Location .cache/baseline
+          go test -tags 'goolm,no_web' -count=1 -v ./agent/pi -run '^TestListSessions_UsesPiDirectoryEncoding$' 2>&1 | Tee-Object -FilePath "$env:GITHUB_WORKSPACE/.cache/evidence/baseline-pi.log"
+          $code=$LASTEXITCODE
+          Pop-Location
+          Remove-Item .cache/baseline/agent/pi/portability_test.go
+          if ($code -eq 0) { throw 'Pre-fix Pi directory regression unexpectedly passed' }
+          if (-not (Select-String -Path .cache/evidence/baseline-pi.log -SimpleMatch 'pi: read session dir: open')) { throw 'Pi baseline failed for an unrelated reason' }
+          exit 0
       - name: Windows process, backup and restart regressions
         run: .github/windows-ci-command.ps1 focused go test -tags 'goolm,no_web' -count=1 -v -timeout 12m ./core ./daemon ./cmd/cc-connect -run 'Test(Windows|UpdateTransaction|RestartNotify|CUJ_U1|RunCommandInKillJob|AcquireSupervisor|WaitForSupervisor|AdoptExisting)'
       - name: Build and vet on real Windows
@@ -87,51 +98,4 @@ jobs:
         with:
           name: windows-restart-evidence
           path: .cache/evidence/
-          retention-days: 14
-  linux:
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    env:
-      TMPDIR: ${{ github.workspace }}/.cache/tmp
-      TEMP: ${{ github.workspace }}/.cache/tmp
-      TMP: ${{ github.workspace }}/.cache/tmp
-      GOCACHE: ${{ github.workspace }}/.cache/go-build
-      GOMODCACHE: ${{ github.workspace }}/.cache/go-mod
-      GOPATH: ${{ github.workspace }}/.cache/go-path
-      GOBIN: ${{ github.workspace }}/.cache/go-path/bin
-      GOTMPDIR: ${{ github.workspace }}/.cache/tmp
-      PROJECT_TOOL_CACHE: ${{ github.workspace }}/.cache/tools
-      XDG_CACHE_HOME: ${{ github.workspace }}/.cache/xdg-cache
-      XDG_CONFIG_HOME: ${{ github.workspace }}/.cache/xdg-config
-      XDG_DATA_HOME: ${{ github.workspace }}/.cache/xdg-data
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          set-safe-directory: false
-      - name: Prepare project outputs
-        run: |
-          set -euo pipefail
-          for output in "$TMPDIR" "$GOCACHE" "$GOMODCACHE" "$GOPATH" "$GOBIN" "$GOTMPDIR" "$PROJECT_TOOL_CACHE" "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME"; do
-            case "$(realpath -m "$output")" in "$GITHUB_WORKSPACE"/*) ;; *) exit 1 ;; esac
-            mkdir -p "$output"
-          done
-      - name: Install pinned Go
-        run: bash .github/setup-release-tools.sh go
-      - name: Build and vet
-        run: |
-          bash .github/ci-command.sh build go build -tags 'goolm,no_web' ./...
-          bash .github/ci-command.sh vet go vet -tags 'goolm,no_web' ./...
-      - name: Full race tests and CUJ
-        run: |
-          bash .github/ci-command.sh tests go test -json -race -tags 'goolm,no_web' -count=1 -timeout 10m ./...
-          bash .github/ci-command.sh cuj go test -race -tags 'goolm,no_web' -count=1 -timeout 5m ./core -run TestCUJ
-      - name: Record Linux skips and results
-        if: always()
-        run: python3 -B .github/summarize-restart-tests.py .cache/verification/tests.log
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: linux-restart-evidence
-          path: .cache/verification/
           retention-days: 14

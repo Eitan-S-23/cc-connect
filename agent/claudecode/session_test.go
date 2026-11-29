@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -591,6 +592,9 @@ func TestWriteTempAppendPromptFile_UniquePerCall(t *testing.T) {
 // access path the spawned agent uses when it calls os.Open on the
 // file path passed via --append-system-prompt-file.
 func TestWriteTempAppendPromptFile_ReadableByOtherUser(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows file permissions use ACLs, not Unix mode bits")
+	}
 	dir := t.TempDir()
 	path, err := writeTempAppendPromptFile(dir, "session X")
 	if err != nil {

@@ -92,11 +92,11 @@ to bypass a running controller or unresolved transaction.
 
 ## Verification and limitations
 
-`.github/workflows/windows-restart.yml` runs on the development branch only. It
-publishes test evidence artifacts, not a Release. The existing fork verification
-workflow also runs on this development branch for Web assets, the complete
-Linux race/CUJ suite, vet and all six build targets; its publication job remains
-restricted to release tags. All selected build, cache,
+`.github/workflows/windows-restart.yml` is called by the fork Release workflow
+on both development branches and release tags. Its native Windows regressions,
+full suite, CUJs, build and vet must pass alongside the existing Web, Linux
+race/CUJ and permission checks before the six release builds start. It publishes
+test evidence artifacts; Release publication remains restricted to release tags. All selected build, cache,
 temporary and evidence outputs are inside the Actions workspace, with Windows
 reparse-point checks before creation. A checksum-pinned Go toolchain is installed
 there. Windows integration tests require `CC_WINDOWS_TASK_TESTS=1`; absence of
@@ -149,3 +149,23 @@ installation.
 Publishing a Release does not authorize these steps. No local build, downloaded
 executable copy, alternate update channel, or direct overwrite substitutes for
 the built-in updater and the separate maintenance authorization.
+
+## Windows full-suite portability follow-up
+
+The initial native Windows full suite had 56 failing test events, identical on
+baseline `e2b9795` and the lifecycle repair `46ef15fe`. Those failed checks did not
+satisfy the release gate. The release follow-up replaces POSIX shell CLI stubs
+with native subprocess fixtures, sets each fixture's Windows home, serializes
+Windows paths safely in JSON, and makes path/time expectations portable. Linux
+`run_as_user`, Unix mode-bit permissions and iFlow's Unix PTY tests explicitly
+skip unsupported Windows semantics; the supported behavior is still tested on
+Linux, while the lifecycle suite separately tests real Windows ACL errors.
+
+The full suite also exposed actual Pi adapter defects: session paths retained
+Windows drive colons/backslashes, and attachment directories could collide on
+coarse clocks. Directory encoding now follows Pi's session-manager.ts at
+`da7e26cc8bca83c15f04e83c9b468e79d8a35cfe` (strip one leading separator, replace
+`/`, `\` and `:` with `-`); attachment names use cryptographic randomness.
+The native path regression runs unchanged against the old code and must fail.
+The existing two-session attachment-isolation regression also failed in the
+recorded baseline run and remains required in the repaired full suite.

@@ -12,6 +12,9 @@ import (
 )
 
 func TestNew_ParsesRunAsUserAndRunAsEnv(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("run_as_user is supported only on Linux")
+	}
 	opts := map[string]any{
 		"work_dir":    t.TempDir(),
 		"run_as_user": "partseeker-coder",
@@ -34,6 +37,9 @@ func TestNew_ParsesRunAsUserAndRunAsEnv(t *testing.T) {
 }
 
 func TestNew_RunAsUserSkipsClaudeLookPath(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("run_as_user is supported only on Linux")
+	}
 	// With run_as_user set, the supervisor's PATH lookup for "claude" is
 	// skipped because the target user's PATH is what matters. Verify that
 	// New() doesn't fail even when claude isn't on this test process's PATH.
@@ -544,7 +550,7 @@ func TestWorkspaceAgentOptions_FullSnapshot(t *testing.T) {
 	// PATH. WorkspaceAgentOptions only reads fields that the production
 	// New() also writes; this just verifies the snapshot shape.
 	a := &Agent{
-		cmd:           "my-cli",
+		cmd:              "my-cli",
 		cliExtraArgs:     []string{"--add-dir", "/parent"},
 		cmdArgsFlag:      "-a",
 		model:            "claude-opus-4-7",
@@ -560,7 +566,7 @@ func TestWorkspaceAgentOptions_FullSnapshot(t *testing.T) {
 
 	want := map[string]any{
 		"mode":               "acceptEdits",
-		"cmd":           "my-cli --add-dir /parent",
+		"cmd":                "my-cli --add-dir /parent",
 		"cmd_args_flag":      "-a",
 		"model":              "claude-opus-4-7",
 		"reasoning_effort":   "high",
@@ -622,7 +628,7 @@ func TestWorkspaceAgentOptions_RoundTripsThroughNew(t *testing.T) {
 		t.Skip("run_as_user-based LookPath bypass is Unix-only")
 	}
 	parent := &Agent{
-		cmd:           "my-cli",
+		cmd:              "my-cli",
 		cliExtraArgs:     []string{"code", "--add-dir", "/parent"},
 		cmdArgsFlag:      "-a",
 		model:            "claude-opus-4-7",

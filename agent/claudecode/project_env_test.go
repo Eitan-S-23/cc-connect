@@ -1,6 +1,7 @@
 package claudecode
 
 import (
+	"os"
 	"testing"
 
 	"github.com/chenhg5/cc-connect/core"
@@ -19,6 +20,11 @@ func TestNew_ParsesProjectEnvFromOpts(t *testing.T) {
 		},
 	}
 
+	cmd, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts["cmd"] = cmd
 	a, err := New(opts)
 	if err != nil {
 		t.Fatalf("New() error: %v", err)
@@ -55,6 +61,11 @@ func TestNew_ParsesProjectEnvFromMapStringAny(t *testing.T) {
 		},
 	}
 
+	cmd, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts["cmd"] = cmd
 	a, err := New(opts)
 	if err != nil {
 		t.Fatalf("New() error: %v", err)
@@ -79,6 +90,11 @@ func TestNew_NoEnvOpts(t *testing.T) {
 		"run_as_user": "test-user",
 	}
 
+	cmd, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts["cmd"] = cmd
 	a, err := New(opts)
 	if err != nil {
 		t.Fatalf("New() error: %v", err)
@@ -104,6 +120,11 @@ func TestNew_ProjectEnvOverridesProviderEnv(t *testing.T) {
 		},
 	}
 
+	cmd, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts["cmd"] = cmd
 	a, err := New(opts)
 	if err != nil {
 		t.Fatalf("New() error: %v", err)

@@ -12,6 +12,8 @@ func TestSkillDirs_IncludesCursorAndClaudePaths(t *testing.T) {
 
 	t.Setenv("HOME", home)
 
+	t.Setenv("USERPROFILE", home)
+
 	a := &Agent{workDir: workDir}
 	got := a.SkillDirs()
 	want := []string{
@@ -36,6 +38,8 @@ func TestSkillDirs_CursorBeforeClaude(t *testing.T) {
 	workDir := filepath.Join(tmp, "workspace")
 
 	t.Setenv("HOME", home)
+
+	t.Setenv("USERPROFILE", home)
 
 	a := &Agent{workDir: workDir}
 	got := a.SkillDirs()
