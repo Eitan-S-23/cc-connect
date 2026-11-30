@@ -609,17 +609,18 @@ $scheduler.GetFolder('\').DeleteTask(%s, 0)
 	if err := stopBoundTask(plan.Task, []windows.Handle{main, supervisor}, deadline); err != nil {
 		return err
 	}
-	if err := startBoundTask(plan.Task); err != nil {
-		result.Rollback = rollbackRestart(plan)
+	replacementGUID, err := startBoundTask(plan.Task)
+	if err != nil {
+		result.Rollback = rollbackRestart(plan, replacementGUID)
 		return err
 	}
 	ready, err := waitRestartReady(plan, time.Now().Add(plan.Timeout))
 	if err != nil {
-		result.Rollback = rollbackRestart(plan)
+		result.Rollback = rollbackRestart(plan, replacementGUID)
 		return err
 	}
 	if err := core.ActivateUpdate(plan.Binary, ready.SHA256); err != nil {
-		result.Rollback = rollbackRestart(plan)
+		result.Rollback = rollbackRestart(plan, replacementGUID)
 		return err
 	}
 	return nil
@@ -632,13 +633,19 @@ func stopBoundTask(task restartTask, handles []windows.Handle, deadline time.Tim
 	if _, err := windows.GUIDFromString(task.InstanceGUID); err != nil {
 		return fmt.Errorf("scheduled-task restart lacks a valid running instance identity")
 	}
+	return stopTaskInstance(task, task.InstanceGUID, false, handles, deadline)
+}
+
+func stopTaskInstance(task restartTask, instanceGUID string, allowStopped bool, handles []windows.Handle, deadline time.Time) error {
+	expected := powerShellLiteral(instanceGUID)
 	out, err := boundTaskOperation(task, fmt.Sprintf(`
 $instances = $task.GetInstances(0)
+if ($%t -and $instances.Count -eq 0 -and $task.State -in @(1, 3)) { return }
 if ($instances.Count -ne 1) { throw 'The bound task must have exactly one running instance' }
 $instance = $instances.Item(1)
-if ([string]$instance.InstanceGuid -ine %s) { throw 'The bound scheduled-task instance changed during restart' }
+if (%s -eq '' -or [string]$instance.InstanceGuid -ine %s) { throw 'The bound scheduled-task instance changed during restart' }
 $instance.Stop()
-`, powerShellLiteral(task.InstanceGUID)))
+`, allowStopped, expected, expected))
 	if err != nil {
 		return fmt.Errorf("stop current scheduled task: %w: %s", err, out)
 	}
@@ -647,7 +654,13 @@ $instance.Stop()
 		for _, h := range handles {
 			all = all && processExited(h)
 		}
-		state, err := boundTaskOperation(task, `if ($task.GetInstances(0).Count -eq 0 -and $task.State -in @(1, 3)) { 'Stopped' } else { 'Running' }`)
+		state, err := boundTaskOperation(task, fmt.Sprintf(`
+$instances = $task.GetInstances(0)
+if ($instances.Count -gt 1 -or ($instances.Count -eq 1 -and (%s -eq '' -or [string]$instances.Item(1).InstanceGuid -ine %s))) {
+ throw 'The bound scheduled-task instance changed during restart'
+}
+if ($instances.Count -eq 0 -and $task.State -in @(1, 3)) { 'Stopped' } else { 'Running' }
+`, expected, expected))
 		if err != nil {
 			return fmt.Errorf("check stopped scheduled task: %w: %s", err, state)
 		}
@@ -659,18 +672,22 @@ $instance.Stop()
 	return fmt.Errorf("stop timeout: old task/processes did not exit; replacement not started")
 }
 
-func startBoundTask(task restartTask) error {
+func startBoundTask(task restartTask) (string, error) {
 	if err := checkRestartTask(task); err != nil {
-		return err
+		return "", err
 	}
 	out, err := boundTaskOperation(task, `
 if ($task.State -ne 3 -or $task.GetInstances(0).Count -ne 0) { throw 'The bound task is not ready to start' }
-$null = $task.Run($null)
+$instance = $task.Run($null)
+[string]$instance.InstanceGuid
 `)
 	if err != nil {
-		return fmt.Errorf("start current scheduled task: %w: %s", err, out)
+		return "", fmt.Errorf("start current scheduled task: %w: %s", err, out)
 	}
-	return nil
+	if id, err := windows.GUIDFromString(out); err != nil || id == (windows.GUID{}) || strings.EqualFold(out, task.InstanceGUID) {
+		return "", fmt.Errorf("start current scheduled task: no valid replacement instance identity")
+	}
+	return out, nil
 }
 
 func waitRestartReady(plan restartPlan, deadline time.Time) (*restartReady, error) {
@@ -701,7 +718,7 @@ func waitRestartReady(plan restartPlan, deadline time.Time) (*restartReady, erro
 	return nil, fmt.Errorf("new instance readiness timed out")
 }
 
-func rollbackRestart(plan restartPlan) string {
+func rollbackRestart(plan restartPlan, replacementGUID string) string {
 	// Readiness records carry PID plus creation time, never an unverified PID.
 	var ready restartReady
 	var handles []windows.Handle
@@ -724,7 +741,9 @@ func rollbackRestart(plan restartPlan) string {
 			return "rollback not attempted: cannot verify replacement supervisor: " + err.Error()
 		}
 	}
-	if err := stopBoundTask(plan.Task, handles, time.Now().Add(plan.Timeout)); err != nil {
+	// A failed launch may have exited already. Never stop another instance,
+	// including one started by a trigger or operator since the handoff.
+	if err := stopTaskInstance(plan.Task, replacementGUID, true, handles, time.Now().Add(plan.Timeout)); err != nil {
 		return "rollback not attempted: " + err.Error()
 	}
 	tx, err := core.PendingUpdate(plan.Binary)
@@ -756,7 +775,7 @@ func rollbackRestart(plan restartPlan) string {
 	} else if !os.IsNotExist(err) {
 		return "binary restored, restart notification could not be read: " + err.Error()
 	}
-	if err := startBoundTask(plan.Task); err != nil {
+	if _, err := startBoundTask(plan.Task); err != nil {
 		return "binary restored; old instance start failed: " + err.Error()
 	}
 	return "previous binary restored and original task started; inspect its health before retrying"

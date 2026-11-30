@@ -117,7 +117,12 @@ func runRestartFixture(config string) error {
 	if err != nil {
 		return err
 	}
-	activation := ConfirmRestartReady(config, version, digest)
+	reportedVersion := version
+	if version == "NOTREADY" {
+		// Keep the replacement alive while it reports an activation error.
+		reportedVersion = "wrong-version"
+	}
+	activation := ConfirmRestartReady(config, reportedVersion, digest)
 	main, err := identifyProcess(uint32(os.Getpid()))
 	if err != nil {
 		return err
@@ -242,7 +247,7 @@ func TestWindowsTaskRestartContinuousUpgrades(t *testing.T) {
 				t.Fatal(err)
 			}
 			images := map[string]string{}
-			for _, version := range []string{"A", "B", "C", "D", "E", "BROKEN"} {
+			for _, version := range []string{"A", "B", "C", "D", "E", "BROKEN", "NOTREADY"} {
 				path := filepath.Join(dir, version+".exe")
 				data := append(append([]byte(nil), image...), []byte(fixtureMarker+version+"\n")...)
 				if err := os.WriteFile(path, data, 0o700); err != nil {
@@ -364,11 +369,11 @@ Start-ScheduledTask -TaskName %s
 					}
 					time.Sleep(50 * time.Millisecond)
 				}
-				fingerprint, err := taskFingerprint("\\", taskName)
+				t.Setenv(restartTaskPathEnv, `\`+taskName)
+				task, err := findRestartTask(current.Main.PID, current.Supervisor.PID)
 				if err != nil {
 					t.Fatal(err)
 				}
-				task := restartTask{Name: taskName, Path: "\\", Fingerprint: fingerprint}
 				main, err := openIdentifiedProcess(current.Main)
 				if err != nil {
 					t.Fatal(err)
@@ -382,7 +387,7 @@ Start-ScheduledTask -TaskName %s
 				if err := stopBoundTask(task, []windows.Handle{main, supervisor}, time.Now().Add(30*time.Second)); err != nil {
 					t.Fatal(err)
 				}
-				if err := startBoundTask(task); err != nil {
+				if _, err := startBoundTask(task); err != nil {
 					t.Fatal(err)
 				}
 				current = waitFixture(t, readyPath, func(r restartReady) bool { return r.Version == "E" })
@@ -394,27 +399,32 @@ Start-ScheduledTask -TaskName %s
 				}
 			}
 			if launcher == "powershell" {
-				old := current
-				if err := core.SaveRestartNotify(dir, core.RestartRequest{SessionKey: "isolated-session", Platform: "fixture", TargetVersion: "BROKEN"}); err != nil {
-					t.Fatal(err)
+				for _, failed := range []string{"BROKEN", "NOTREADY"} {
+					old := current
+					if err := core.SaveRestartNotify(dir, core.RestartRequest{SessionKey: "isolated-session", Platform: "fixture", TargetVersion: failed}); err != nil {
+						t.Fatal(err)
+					}
+					if err := writeRestartJSON(filepath.Join(dir, "request.json"), fixtureRequest{Action: "upgrade", Image: images[failed], Version: failed}); err != nil {
+						t.Fatal(err)
+					}
+					current = waitFixture(t, readyPath, func(r restartReady) bool { return r.Main != old.Main && r.Version == "D" })
+					if !strings.Contains(current.Error, "previous binary restored") {
+						t.Fatalf("%s: failed startup was not reported as rolled back: %q", failed, current.Error)
+					}
+					if failed == "NOTREADY" && !strings.Contains(current.Error, "differs from main process") {
+						t.Fatalf("replacement never reported its activation error: %q", current.Error)
+					}
+					waitFixtureProcessesExit(t, old)
+					if version, err := fixtureVersion(binary); err != nil || version != "D" {
+						t.Fatal("failed startup did not restore D", version, err)
+					}
+					waitFixtureControllerExit(t, config)
+					notify := core.ConsumeRestartNotify(dir)
+					if notify == nil || notify.Error == "" || notify.SessionKey != "isolated-session" {
+						t.Fatal("rollback lost failure notification", notify)
+					}
+					t.Logf("failed replacement %s: restored D, failure preserved in receipt", failed)
 				}
-				if err := writeRestartJSON(filepath.Join(dir, "request.json"), fixtureRequest{Action: "upgrade", Image: images["BROKEN"], Version: "BROKEN"}); err != nil {
-					t.Fatal(err)
-				}
-				recovered := waitFixture(t, readyPath, func(r restartReady) bool { return r.Main != old.Main && r.Version == "D" })
-				if recovered.Error == "" {
-					t.Fatal("failed startup reported successful activation")
-				}
-				waitFixtureProcessesExit(t, old)
-				if version, err := fixtureVersion(binary); err != nil || version != "D" {
-					t.Fatal("failed startup did not restore D", version, err)
-				}
-				waitFixtureControllerExit(t, config)
-				notify := core.ConsumeRestartNotify(dir)
-				if notify == nil || notify.Error == "" || notify.SessionKey != "isolated-session" {
-					t.Fatal("rollback lost failure notification", notify)
-				}
-				t.Log("unstartable next supervisor: timed out, restored D, failure preserved in receipt")
 			}
 		})
 	}
@@ -488,7 +498,7 @@ func TestWindowsRestartRefusesChangedTaskAndReportsStartFailure(t *testing.T) {
 	}
 	task := restartTask{Name: "fixture", Path: "\\", Fingerprint: fingerprint}
 	runPowerShell = func(string) (string, error) { return "changed definition", nil }
-	if err := startBoundTask(task); err == nil || !strings.Contains(err.Error(), "definition changed") {
+	if _, err := startBoundTask(task); err == nil || !strings.Contains(err.Error(), "definition changed") {
 		t.Fatal("changed task accepted", err)
 	}
 	runPowerShell = func(script string) (string, error) {
@@ -497,7 +507,7 @@ func TestWindowsRestartRefusesChangedTaskAndReportsStartFailure(t *testing.T) {
 		}
 		return "", os.ErrPermission
 	}
-	if err := startBoundTask(task); err == nil || !strings.Contains(err.Error(), "start current") {
+	if _, err := startBoundTask(task); err == nil || !strings.Contains(err.Error(), "start current") {
 		t.Fatal("start failure hidden", err)
 	}
 }
@@ -584,11 +594,11 @@ Start-ScheduledTask -TaskName %s
 	if err := os.Remove(binary + ".old"); err == nil {
 		t.Fatal("baseline supervisor did not hold old image")
 	}
-	fingerprint, err := taskFingerprint("\\", taskName)
+	t.Setenv(restartTaskPathEnv, `\`+taskName)
+	task, err := findRestartTask(mixed.Main.PID, old.Supervisor.PID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	task := restartTask{Name: taskName, Path: "\\", Fingerprint: fingerprint}
 	main, err := openIdentifiedProcess(mixed.Main)
 	if err != nil {
 		t.Fatal(err)
@@ -597,7 +607,7 @@ Start-ScheduledTask -TaskName %s
 	if err := stopBoundTask(task, []windows.Handle{main, oldSupervisor}, time.Now().Add(30*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if err := startBoundTask(task); err != nil {
+	if _, err := startBoundTask(task); err != nil {
 		t.Fatal(err)
 	}
 	active := waitFixture(t, readyPath, func(r restartReady) bool { return r.Main != mixed.Main && r.Version == "A" })
