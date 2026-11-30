@@ -497,14 +497,14 @@ func ConfirmRestartReady(config, version, digest string) error {
 			return fmt.Errorf("restart result does not belong to the current plan")
 		}
 		if previous.Error != "" {
-			if err == nil && isUpgradeRestart(plan) {
-				if recoveryErr := activateRecoveredUpgrade(config, version, digest, supervisor, plan); recoveryErr == nil {
-					return nil
-				} else {
-					return fmt.Errorf("previous restart failed: %s; upgrade recovery not verified: %w", previous.Error, recoveryErr)
-				}
+			failure := fmt.Errorf("previous restart failed: %s; %s", previous.Error, previous.Rollback)
+			if err != nil || !matchesUpgradeImage(plan, version, digest) {
+				return failure
 			}
-			return fmt.Errorf("previous restart failed: %s; %s", previous.Error, previous.Rollback)
+			if recoveryErr := activateRecoveredUpgrade(config, version, digest, supervisor, plan); recoveryErr != nil {
+				return fmt.Errorf("%w; upgrade recovery not verified: %w", failure, recoveryErr)
+			}
+			return nil
 		}
 		if err != nil {
 			return err
@@ -541,6 +541,11 @@ func ConfirmRestartReady(config, version, digest string) error {
 
 func isUpgradeRestart(plan restartPlan) bool {
 	return plan.ControllerBinary != "" && !strings.EqualFold(filepath.Clean(plan.ControllerBinary), filepath.Clean(plan.Binary))
+}
+
+func matchesUpgradeImage(plan restartPlan, version, digest string) bool {
+	version = normalizeRestartVersion(version)
+	return isUpgradeRestart(plan) && version != "" && version == normalizeRestartVersion(plan.Version) && digest != "" && digest == plan.SHA256
 }
 
 func activateRecoveredUpgrade(config, version, digest string, supervisor processIdentity, plan restartPlan) error {
@@ -595,8 +600,7 @@ func activateRecoveredUpgrade(config, version, digest string, supervisor process
 }
 
 func verifyRecoveredUpgrade(plan restartPlan, config, binary, version, digest string, main, supervisor processIdentity) error {
-	if !isUpgradeRestart(plan) || !strings.EqualFold(filepath.Clean(config), filepath.Clean(plan.Config)) || !strings.EqualFold(filepath.Clean(binary), filepath.Clean(plan.Binary)) ||
-		version == "" || normalizeRestartVersion(plan.Version) != normalizeRestartVersion(version) || digest == "" || plan.SHA256 != digest ||
+	if !matchesUpgradeImage(plan, version, digest) || !strings.EqualFold(filepath.Clean(config), filepath.Clean(plan.Config)) || !strings.EqualFold(filepath.Clean(binary), filepath.Clean(plan.Binary)) ||
 		main.PID == 0 || supervisor.PID == 0 || main == supervisor || main == plan.Main || main == plan.Supervisor || supervisor == plan.Main || supervisor == plan.Supervisor {
 		return fmt.Errorf("running instance does not match the recovered upgrade")
 	}

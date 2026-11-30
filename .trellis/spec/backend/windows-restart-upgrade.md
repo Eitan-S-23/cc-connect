@@ -52,6 +52,8 @@ or the replacement never became ready. This is distinct from ordinary restart.
   Preserve the failed controller result; do not add a new receipt state.
 - Rollback verifies and restores the backup, then starts the original task.
   Report failed notification handling, but do not let it block task startup.
+  When the running image does not match the planned version and digest, keep
+  the controller's rollback result rather than treating that boot as recovery.
 
 ### 4. Validation & Error Matrix
 
@@ -61,6 +63,7 @@ or the replacement never became ready. This is distinct from ordinary restart.
 | Unknown running instance or changed definition | Stop without touching that task |
 | Replacement not ready | Verify and stop only the replacement, restore the backup |
 | Malformed rollback notification | Report diagnostic, continue starting prior task |
+| Restored prior version starts | Report the original failure and rollback result |
 | Later boot matches failed plan and receipt | Mark existing receipt healthy |
 | Older released updater still sees unresolved state | Separate maintenance verification, no manual bypass |
 
@@ -72,8 +75,9 @@ or the replacement never became ready. This is distinct from ordinary restart.
 
 ### 6. Tests Required
 
-Run `TestWindowsUpgradeRollbackStartsPreviousEvenIfNotificationFails` and the
-opt-in `TestWindowsTaskRestartContinuousUpgrades` on an isolated Windows runner.
+Run `TestWindowsUpgradeRollbackStartsPreviousEvenIfNotificationFails`,
+`TestWindowsUpgradeRollbackKeepsRestoredBinaryResult`, and the opt-in
+`TestWindowsTaskRestartContinuousUpgrades` on an isolated Windows runner.
 The latter exercises actual task instances, two launchers and later boot
 reconciliation. A unit mock is not a task-level pass.
 

@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -64,6 +65,43 @@ func TestRecoveredUpgradeRequiresNewIdentitiesAndVerifiedBinary(t *testing.T) {
 		if err := verifyRecoveredUpgrade(plan, config, binary, tc.version, tc.digest, tc.main, tc.superior); err == nil {
 			t.Fatalf("accepted unverified upgrade recovery: %+v", tc)
 		}
+	}
+}
+
+func TestWindowsUpgradeRollbackKeepsRestoredBinaryResult(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "fixture.toml")
+	dir := restartDirectory(config)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	supervisor, err := identifyProcess(uint32(os.Getppid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := json.Marshal(supervisor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := restartPlan{ID: "fixture", Config: config, Binary: binary, ControllerBinary: filepath.Join(dir, "previous.exe"), Version: "B", SHA256: "candidate-digest"}
+	if err := writeRestartJSON(filepath.Join(dir, "plan.json"), plan); err != nil {
+		t.Fatal(err)
+	}
+	result := restartResult{ID: plan.ID, Error: "new instance readiness timed out", Rollback: "previous binary restored"}
+	if err := writeRestartJSON(filepath.Join(dir, "result.json"), result); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(supervisedProcessEnv, "1")
+	t.Setenv(supervisorIdentityEnv, string(identity))
+	t.Setenv(supervisorConfigEnv, config)
+	t.Setenv(supervisorVersionEnv, "A")
+	t.Setenv(supervisorHashEnv, "prior-digest")
+	err = ConfirmRestartReady(config, "A", "prior-digest")
+	if err == nil || !strings.Contains(err.Error(), result.Error) || !strings.Contains(err.Error(), result.Rollback) || strings.Contains(err.Error(), "recovery not verified") {
+		t.Fatalf("restored startup lost the controller result: %v", err)
 	}
 }
 
