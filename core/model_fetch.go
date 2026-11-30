@@ -62,6 +62,15 @@ func (c ModelCatalogCommand) Key() string {
 }
 
 func (c ModelCatalogCommand) Output(ctx context.Context, arguments ...string) ([]byte, error) {
+	out, err := c.OutputWithExit(ctx, arguments...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// OutputWithExit retains structured stdout on a native CLI rejection.
+func (c ModelCatalogCommand) OutputWithExit(ctx context.Context, arguments ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, c.Command, append(append([]string(nil), c.Arguments...), arguments...)...)
 	cmd.Dir = c.WorkDir
 	cmd.Env = MergeEnv(os.Environ(), c.Env)
@@ -71,7 +80,7 @@ func (c ModelCatalogCommand) Output(ctx context.Context, arguments ...string) ([
 		return nil, &ModelRefreshError{Reason: "timeout"}
 	}
 	if err != nil {
-		return nil, &ModelRefreshError{Reason: "cli"}
+		return out, &ModelRefreshError{Reason: "cli"}
 	}
 	return out, nil
 }

@@ -20,10 +20,26 @@ func TestAntigravityCatalogAndTurnFlags(t *testing.T) {
 		}
 		args := os.Args[i+1:]
 		if args[len(args)-1] == "/effort" {
+			idx := slices.Index(args, "--effort")
+			if idx < 0 || idx+1 >= len(args) {
+				os.Exit(2)
+			}
+			if slices.Contains(args, "all-levels") && canonicalEffort(args[idx+1]) != "" {
+				fmt.Printf(`{"status":"SUCCESS","response":%q,"num_turns":0}`, args[idx+1])
+				os.Exit(0)
+			}
 			if !slices.Contains(args, "model-selected") {
 				os.Exit(2)
 			}
-			fmt.Println(`{"status":"SUCCESS","response":"Current effort: high. Available levels: low, high"}`)
+			switch args[idx+1] {
+			case "max":
+				fmt.Println(`{"status":"ERROR","response":"","num_turns":0,"error":"invalid model selection (--model \"model-selected\" --effort \"max\"): model-selected has no \"max\" effort (available: low, high)"}`)
+				os.Exit(1)
+			case "high":
+				fmt.Println(`{"status":"SUCCESS","response":"high\n","num_turns":0}`)
+			default:
+				os.Exit(2)
+			}
 		} else {
 			fmt.Println(strings.Join(args, " "))
 		}
@@ -45,6 +61,10 @@ func TestAntigravityCatalogAndTurnFlags(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+	a.SetReasoningEffort("high")
+	if got := a.turnEffort(ctx, "model-selected"); got != "high" {
+		t.Fatalf("saved effort did not pass a single native probe: %q", got)
+	}
 	if err := a.RefreshReasoningEfforts(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -72,6 +92,13 @@ func TestAntigravityCatalogAndTurnFlags(t *testing.T) {
 				t.Fatalf("turn used wrong effort: %s", output)
 			}
 		}
+	}
+	a.SetModel("all-levels")
+	if err := a.RefreshReasoningEfforts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.AvailableReasoningEfforts(); !slices.Equal(got, effortNames) {
+		t.Fatalf("effort options for a model that accepts max: %v", got)
 	}
 }
 

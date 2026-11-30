@@ -493,7 +493,17 @@ func ConfirmRestartReady(config, version, digest string) error {
 	}
 	var previous restartResult
 	if readRestartJSON(filepath.Join(dir, "result.json"), &previous) == nil {
+		if previous.ID != plan.ID {
+			return fmt.Errorf("restart result does not belong to the current plan")
+		}
 		if previous.Error != "" {
+			if err == nil && isUpgradeRestart(plan) {
+				if recoveryErr := activateRecoveredUpgrade(config, version, digest, supervisor, plan); recoveryErr == nil {
+					return nil
+				} else {
+					return fmt.Errorf("previous restart failed: %s; upgrade recovery not verified: %w", previous.Error, recoveryErr)
+				}
+			}
 			return fmt.Errorf("previous restart failed: %s; %s", previous.Error, previous.Rollback)
 		}
 		if err != nil {
@@ -513,6 +523,9 @@ func ConfirmRestartReady(config, version, digest string) error {
 		return err
 	}
 	deadline := plan.Created.Add(plan.Timeout * 2)
+	if isUpgradeRestart(plan) {
+		deadline = deadline.Add(plan.Timeout)
+	}
 	for time.Now().Before(deadline) {
 		var result restartResult
 		if readRestartJSON(filepath.Join(dir, "result.json"), &result) == nil && result.ID == plan.ID {
@@ -524,6 +537,70 @@ func ConfirmRestartReady(config, version, digest string) error {
 		time.Sleep(50 * time.Millisecond)
 	}
 	return fmt.Errorf("restart activation confirmation timed out")
+}
+
+func isUpgradeRestart(plan restartPlan) bool {
+	return plan.ControllerBinary != "" && !strings.EqualFold(filepath.Clean(plan.ControllerBinary), filepath.Clean(plan.Binary))
+}
+
+func activateRecoveredUpgrade(config, version, digest string, supervisor processIdentity, plan restartPlan) error {
+	binary, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	main, err := identifyProcess(uint32(os.Getpid()))
+	if err != nil {
+		return err
+	}
+	if err := verifyRecoveredUpgrade(plan, config, binary, version, digest, main, supervisor); err != nil {
+		return err
+	}
+	var coordinator processIdentity
+	if err := readRestartJSON(filepath.Join(restartDirectory(config), "controller.json"), &coordinator); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	for _, old := range []processIdentity{plan.Main, plan.Supervisor, coordinator} {
+		if old.PID == 0 {
+			continue
+		}
+		h, err := openIdentifiedProcess(old)
+		if err != nil {
+			if !restartProcessGone(err) {
+				return err
+			}
+			continue
+		}
+		exited := processExited(h)
+		windows.CloseHandle(h)
+		if !exited {
+			return fmt.Errorf("old update process %d is still running", old.PID)
+		}
+	}
+	task, err := findRestartTask(main.PID, supervisor.PID)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(task.Path, plan.Task.Path) || !strings.EqualFold(task.Name, plan.Task.Name) || task.Fingerprint != plan.Task.Fingerprint || strings.EqualFold(task.InstanceGUID, plan.Task.InstanceGUID) {
+		return fmt.Errorf("running scheduled task does not match the recovered upgrade")
+	}
+	tx, err := core.PendingUpdate(binary)
+	if err != nil || tx == nil {
+		return err
+	}
+	if tx.State != "installed" || !strings.EqualFold(filepath.Clean(plan.ControllerBinary), filepath.Clean(tx.Backup())) ||
+		normalizeRestartVersion(tx.Version) != normalizeRestartVersion(version) || tx.SHA256 != digest {
+		return fmt.Errorf("pending update receipt does not match the recovered task")
+	}
+	return core.ActivateUpdate(binary, digest)
+}
+
+func verifyRecoveredUpgrade(plan restartPlan, config, binary, version, digest string, main, supervisor processIdentity) error {
+	if !isUpgradeRestart(plan) || !strings.EqualFold(filepath.Clean(config), filepath.Clean(plan.Config)) || !strings.EqualFold(filepath.Clean(binary), filepath.Clean(plan.Binary)) ||
+		version == "" || normalizeRestartVersion(plan.Version) != normalizeRestartVersion(version) || digest == "" || plan.SHA256 != digest ||
+		main.PID == 0 || supervisor.PID == 0 || main == supervisor || main == plan.Main || main == plan.Supervisor || supervisor == plan.Main || supervisor == plan.Supervisor {
+		return fmt.Errorf("running instance does not match the recovered upgrade")
+	}
+	return nil
 }
 
 func activateRunningUpdate(version, digest string) error {
@@ -603,10 +680,16 @@ $scheduler.GetFolder('\').DeleteTask(%s, 0)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if processExited(supervisor) {
+	if !isUpgradeRestart(plan) && processExited(supervisor) {
 		return fmt.Errorf("old supervisor exited before task handoff; refusing to stop a different instance")
 	}
-	if err := stopBoundTask(plan.Task, []windows.Handle{main, supervisor}, deadline); err != nil {
+	if isUpgradeRestart(plan) {
+		// A supervisor that retired after the shutdown acknowledgment may have
+		// ended the task naturally. Give stop verification its own budget.
+		if err := stopBoundTaskAllowStopped(plan.Task, []windows.Handle{main, supervisor}, time.Now().Add(plan.Timeout), true); err != nil {
+			return err
+		}
+	} else if err := stopBoundTask(plan.Task, []windows.Handle{main, supervisor}, deadline); err != nil {
 		return err
 	}
 	replacementGUID, err := startBoundTask(plan.Task)
@@ -627,13 +710,17 @@ $scheduler.GetFolder('\').DeleteTask(%s, 0)
 }
 
 func stopBoundTask(task restartTask, handles []windows.Handle, deadline time.Time) error {
+	return stopBoundTaskAllowStopped(task, handles, deadline, false)
+}
+
+func stopBoundTaskAllowStopped(task restartTask, handles []windows.Handle, deadline time.Time, allowStopped bool) error {
 	if err := checkRestartTask(task); err != nil {
 		return err
 	}
 	if _, err := windows.GUIDFromString(task.InstanceGUID); err != nil {
 		return fmt.Errorf("scheduled-task restart lacks a valid running instance identity")
 	}
-	return stopTaskInstance(task, task.InstanceGUID, false, handles, deadline)
+	return stopTaskInstance(task, task.InstanceGUID, allowStopped, handles, deadline)
 }
 
 func stopTaskInstance(task restartTask, instanceGUID string, allowStopped bool, handles []windows.Handle, deadline time.Time) error {
@@ -644,17 +731,23 @@ if ($%t -and $instances.Count -eq 0 -and $task.State -in @(1, 3)) { return }
 if ($instances.Count -ne 1) { throw 'The bound task must have exactly one running instance' }
 $instance = $instances.Item(1)
 if (%s -eq '' -or [string]$instance.InstanceGuid -ine %s) { throw 'The bound scheduled-task instance changed during restart' }
-$instance.Stop()
-`, allowStopped, expected, expected))
+try { $instance.Stop() } catch {
+ if (-not $%t -or $task.GetInstances(0).Count -ne 0 -or $task.State -notin @(1, 3)) { throw }
+}
+`, allowStopped, expected, expected, allowStopped))
 	if err != nil {
 		return fmt.Errorf("stop current scheduled task: %w: %s", err, out)
 	}
+	state := "unknown"
+	exited := 0
 	for time.Now().Before(deadline) {
-		all := true
+		exited = 0
 		for _, h := range handles {
-			all = all && processExited(h)
+			if processExited(h) {
+				exited++
+			}
 		}
-		state, err := boundTaskOperation(task, fmt.Sprintf(`
+		state, err = boundTaskOperation(task, fmt.Sprintf(`
 $instances = $task.GetInstances(0)
 if ($instances.Count -gt 1 -or ($instances.Count -eq 1 -and (%s -eq '' -or [string]$instances.Item(1).InstanceGuid -ine %s))) {
  throw 'The bound scheduled-task instance changed during restart'
@@ -664,12 +757,12 @@ if ($instances.Count -eq 0 -and $task.State -in @(1, 3)) { 'Stopped' } else { 'R
 		if err != nil {
 			return fmt.Errorf("check stopped scheduled task: %w: %s", err, state)
 		}
-		if all && state == "Stopped" {
+		if exited == len(handles) && state == "Stopped" {
 			return nil
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	return fmt.Errorf("stop timeout: old task/processes did not exit; replacement not started")
+	return fmt.Errorf("stop timeout: old task/processes did not exit; replacement not started (task=%s, exited processes=%d/%d)", state, exited, len(handles))
 }
 
 func startBoundTask(task restartTask) (string, error) {
@@ -756,29 +849,38 @@ func rollbackRestart(plan restartPlan, replacementGUID string) string {
 	if err := core.RollbackUpdate(plan.Binary); err != nil {
 		return "rollback failed: " + err.Error()
 	}
+	notifyErr := recordRollbackNotification(plan)
+	if _, err := startBoundTask(plan.Task); err != nil {
+		return "binary restored; old instance start failed: " + errors.Join(err, notifyErr).Error()
+	}
+	result := "previous binary restored and original task started; inspect its health before retrying"
+	if notifyErr != nil {
+		result += "; " + notifyErr.Error()
+	}
+	return result
+}
+
+func recordRollbackNotification(plan restartPlan) error {
 	// Transaction-based rollback is created by a version that already supports
 	// failed-activation notifications. Preserve the destination and report failure
 	// when the previous executable reconnects; never leave a generic success.
 	notifyPath := filepath.Join(plan.DataDir, "run", "restart_notify")
 	if err := core.CheckUpdatePath(notifyPath); err != nil {
-		return "binary restored, notification path rejected: " + err.Error()
+		return fmt.Errorf("rollback notification path rejected: %w", err)
 	}
 	if data, err := os.ReadFile(notifyPath); err == nil {
 		var notify core.RestartRequest
 		if err := json.Unmarshal(data, &notify); err != nil {
-			return "binary restored, invalid restart notification: " + err.Error()
+			return fmt.Errorf("invalid restart notification: %w", err)
 		}
 		notify.Error = fmt.Sprintf("update to %s did not activate; previous executable restored", plan.Version)
 		if err := core.SaveRestartNotify(plan.DataDir, notify); err != nil {
-			return "binary restored, failure notification could not be saved: " + err.Error()
+			return fmt.Errorf("rollback notification could not be saved: %w", err)
 		}
 	} else if !os.IsNotExist(err) {
-		return "binary restored, restart notification could not be read: " + err.Error()
+		return fmt.Errorf("rollback notification could not be read: %w", err)
 	}
-	if _, err := startBoundTask(plan.Task); err != nil {
-		return "binary restored; old instance start failed: " + err.Error()
-	}
-	return "previous binary restored and original task started; inspect its health before retrying"
+	return nil
 }
 
 func supervisorRestartEnvironment(cfg SupervisorConfig) (map[string]string, error) {
@@ -823,33 +925,37 @@ func recordSupervisorStartup(cfg SupervisorConfig) error {
 	return writeRestartJSON(filepath.Join(dir, "startup.json"), id)
 }
 
-func waitForCommittedRestart(cfg SupervisorConfig) error {
+func waitForCommittedRestart(cfg SupervisorConfig) (bool, error) {
 	dir := restartDirectory(cfg.ConfigPath)
 	var plan restartPlan
 	if err := readRestartJSON(filepath.Join(dir, "plan.json"), &plan); os.IsNotExist(err) {
-		return nil
+		return false, nil
 	} else if err != nil {
-		return err
+		return false, err
 	}
 	id, err := identifyProcess(uint32(os.Getpid()))
 	if err != nil {
-		return err
+		return false, err
 	}
 	if plan.Supervisor != id {
-		return nil
+		return false, nil
 	}
 	var ready restartResult
 	if readRestartJSON(filepath.Join(dir, "shutdown-ready.json"), &ready) != nil || ready.ID != plan.ID {
-		return nil
+		return false, nil
+	}
+	if isUpgradeRestart(plan) {
+		// The controller waits for this process before starting the updated task.
+		return true, nil
 	}
 	// The old supervisor must not race the independent controller by spawning
 	// another business child between committed shutdown and task stop.
 	for time.Now().Before(plan.Created.Add(plan.Timeout * 2)) {
 		var result restartResult
 		if readRestartJSON(filepath.Join(dir, "result.json"), &result) == nil {
-			return fmt.Errorf("committed task restart ended: %s", result.Error)
+			return false, fmt.Errorf("committed task restart ended: %s", result.Error)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	return fmt.Errorf("committed restart controller did not stop the old supervisor before timeout")
+	return false, fmt.Errorf("committed restart controller did not stop the old supervisor before timeout")
 }

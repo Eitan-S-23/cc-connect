@@ -247,7 +247,7 @@ func TestWindowsTaskRestartContinuousUpgrades(t *testing.T) {
 				t.Fatal(err)
 			}
 			images := map[string]string{}
-			for _, version := range []string{"A", "B", "C", "D", "E", "BROKEN", "NOTREADY"} {
+			for _, version := range []string{"A", "B", "C", "D", "E", "F", "BROKEN", "NOTREADY"} {
 				path := filepath.Join(dir, version+".exe")
 				data := append(append([]byte(nil), image...), []byte(fixtureMarker+version+"\n")...)
 				if err := os.WriteFile(path, data, 0o700); err != nil {
@@ -397,6 +397,7 @@ Start-ScheduledTask -TaskName %s
 				if pending, err := core.PendingUpdate(binary); err != nil || pending != nil {
 					t.Fatal("external task restart did not activate pending CLI update", pending, err)
 				}
+				verifyInterruptedFixtureUpgrade(t, config, binary, images["F"], current)
 			}
 			if launcher == "powershell" {
 				for _, failed := range []string{"BROKEN", "NOTREADY"} {
@@ -428,6 +429,72 @@ Start-ScheduledTask -TaskName %s
 			}
 		})
 	}
+}
+
+func verifyInterruptedFixtureUpgrade(t *testing.T, config, binary, image string, old restartReady) {
+	t.Helper()
+	dir := filepath.Dir(config)
+	restartDir := restartDirectory(config)
+	if err := clearCompletedRestart(restartDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(restartDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := core.InstallUpdateTransaction(binary, data, "F")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := findRestartTask(old.Main.PID, old.Supervisor.PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := restartPlan{
+		ID: strings.Repeat("1", 32), Config: config, DataDir: dir, Binary: binary, ControllerBinary: tx.Backup(),
+		Version: tx.Version, SHA256: tx.SHA256, Task: task, Main: old.Main, Supervisor: old.Supervisor, Created: time.Now(), Timeout: restartTimeout,
+	}
+	for _, item := range []struct {
+		name string
+		data any
+	}{
+		{"plan.json", plan}, {"shutdown-ready.json", restartResult{ID: plan.ID}},
+		{"result.json", restartResult{ID: plan.ID, Error: "stop timeout: old task/processes did not exit; replacement not started"}},
+	} {
+		if err := writeRestartJSON(filepath.Join(restartDir, item.name), item.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var handles []windows.Handle
+	for _, id := range []processIdentity{old.Main, old.Supervisor} {
+		h, err := openIdentifiedProcess(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer windows.CloseHandle(h)
+		handles = append(handles, h)
+	}
+	if err := writeRestartJSON(filepath.Join(dir, "request.json"), fixtureRequest{Action: "exit"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFixtureProcessesExit(t, old)
+	if err := stopBoundTaskAllowStopped(task, handles, time.Now().Add(30*time.Second), true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := startBoundTask(task); err != nil {
+		t.Fatal(err)
+	}
+	recovered := waitFixture(t, filepath.Join(dir, "fixture-ready.json"), func(r restartReady) bool { return r.Version == "F" })
+	if recovered.Error != "" || recovered.SHA256 != tx.SHA256 || recovered.Main == old.Main || recovered.Supervisor == old.Supervisor {
+		t.Fatalf("did not verify boot after interrupted upgrade: %+v", recovered)
+	}
+	if pending, err := core.PendingUpdate(binary); err != nil || pending != nil {
+		t.Fatalf("verified boot did not reconcile installed receipt: %v, %v", pending, err)
+	}
+	t.Log("real task: interrupted upgrade receipt reconciled after verified external task start")
 }
 
 func TestWindowsLegacySupervisorCannotReportActivation(t *testing.T) {

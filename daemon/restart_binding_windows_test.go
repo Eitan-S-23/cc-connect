@@ -4,14 +4,94 @@ package daemon
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/chenhg5/cc-connect/core"
 	"golang.org/x/sys/windows"
 )
 
 const fixtureTaskInstance = "{12345678-1234-1234-1234-123456789ABC}"
+
+func TestUpgradeSupervisorRetiresAfterCommittedShutdown(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "fixture.toml")
+	dir := restartDirectory(config)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	self, err := identifyProcess(uint32(os.Getpid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := restartPlan{ID: "fixture", Config: config, Binary: filepath.Join(dir, "new.exe"), ControllerBinary: filepath.Join(dir, "previous.exe"), Supervisor: self}
+	if err := writeRestartJSON(filepath.Join(dir, "plan.json"), plan); err != nil {
+		t.Fatal(err)
+	}
+	if retire, err := waitForCommittedRestart(SupervisorConfig{ConfigPath: config}); err != nil || retire {
+		t.Fatalf("supervisor retired before the committed shutdown: %t, %v", retire, err)
+	}
+	if err := writeRestartJSON(filepath.Join(dir, "shutdown-ready.json"), restartResult{ID: plan.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if retire, err := waitForCommittedRestart(SupervisorConfig{ConfigPath: config}); err != nil || !retire {
+		t.Fatalf("committed upgrade waited for its own controller result: %t, %v", retire, err)
+	}
+}
+
+func TestRecoveredUpgradeRequiresNewIdentitiesAndVerifiedBinary(t *testing.T) {
+	config, binary := `C:\fixture\config.toml`, `C:\fixture\bot.exe`
+	plan := restartPlan{
+		Config: config, Binary: binary, ControllerBinary: `C:\fixture\previous.exe`,
+		Version: "fork-v1.2.3", SHA256: "expected-digest",
+		Main: processIdentity{PID: 1, Created: 2}, Supervisor: processIdentity{PID: 3, Created: 4},
+	}
+	main, supervisor := processIdentity{PID: 5, Created: 6}, processIdentity{PID: 7, Created: 8}
+	if err := verifyRecoveredUpgrade(plan, config, binary, "v1.2.3", "expected-digest", main, supervisor); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		version, digest string
+		main, superior  processIdentity
+	}{
+		{"v1.2.2", "expected-digest", main, supervisor},
+		{"v1.2.3", "mismatched", main, supervisor},
+		{"v1.2.3", "expected-digest", plan.Main, supervisor},
+		{"v1.2.3", "expected-digest", main, plan.Supervisor},
+	} {
+		if err := verifyRecoveredUpgrade(plan, config, binary, tc.version, tc.digest, tc.main, tc.superior); err == nil {
+			t.Fatalf("accepted unverified upgrade recovery: %+v", tc)
+		}
+	}
+}
+
+func TestUpgradeStopAllowsRetiredTaskButNotAnotherInstance(t *testing.T) {
+	old := runPowerShell
+	t.Cleanup(func() { runPowerShell = old })
+	task := restartTask{Path: `\`, Name: "fixture", Fingerprint: hashTaskDefinition("definition"), InstanceGUID: fixtureTaskInstance}
+	stops := 0
+	runPowerShell = func(script string) (string, error) {
+		switch {
+		case strings.HasSuffix(script, "[string]$task.Xml"):
+			return "definition", nil
+		case strings.Contains(script, "$instance.Stop()"):
+			stops++
+			allowed := strings.Contains(script, "if ($true -and $instances.Count -eq 0")
+			checksOwner := strings.Contains(script, "$instance.InstanceGuid -ine "+powerShellLiteral(fixtureTaskInstance))
+			if !allowed || !checksOwner {
+				t.Fatal("upgrade stop must accept a retired task and still check any running instance")
+			}
+			return "", nil
+		default:
+			return "Stopped", nil
+		}
+	}
+	if err := stopBoundTaskAllowStopped(task, nil, time.Now().Add(time.Second), true); err != nil || stops != 1 {
+		t.Fatalf("retired task was not accepted: %v, attempts %d", err, stops)
+	}
+}
 
 func TestFindRestartTaskUsesExactLaunchBinding(t *testing.T) {
 	t.Setenv(restartTaskPathEnv, `\Team Tools\fixture`)
@@ -146,5 +226,52 @@ func TestWindowsRollbackRequiresReplacementProcessesToExit(t *testing.T) {
 	handle := windows.CurrentProcess()
 	if err := stopTaskInstance(task, "", true, []windows.Handle{handle}, time.Now().Add(100*time.Millisecond)); err == nil || !strings.Contains(err.Error(), "stop timeout") {
 		t.Fatalf("rollback proceeded with a live replacement process: %v", err)
+	}
+}
+
+func TestWindowsUpgradeRollbackStartsPreviousEvenIfNotificationFails(t *testing.T) {
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "bot.exe")
+	if err := os.WriteFile(binary, []byte("previous binary"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := core.InstallUpdateTransaction(binary, []byte("candidate"), "B"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "run"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "run", "restart_notify"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan := restartPlan{
+		Config: filepath.Join(dir, "fixture.toml"), Binary: binary, DataDir: dir,
+		Task:    restartTask{Name: "fixture", Path: `\`, Fingerprint: hashTaskDefinition("definition"), InstanceGUID: fixtureTaskInstance},
+		Timeout: time.Second,
+	}
+	const candidate = "{12345678-1234-1234-1234-123456789ABD}"
+	const restored = "{12345678-1234-1234-1234-123456789ABE}"
+	old := runPowerShell
+	t.Cleanup(func() { runPowerShell = old })
+	var started bool
+	runPowerShell = func(script string) (string, error) {
+		switch {
+		case strings.HasSuffix(script, "[string]$task.Xml"):
+			return "definition", nil
+		case strings.Contains(script, "$instance = $task.Run($null)"):
+			started = true
+			return restored, nil
+		default:
+			return "Stopped", nil
+		}
+	}
+	if result := rollbackRestart(plan, candidate); !started || !strings.Contains(result, "invalid restart notification") {
+		t.Fatalf("expected the old service to start and retain the notification error: started=%t, result=%s", started, result)
+	}
+	if image, err := os.ReadFile(binary); err != nil || string(image) != "previous binary" {
+		t.Fatalf("rollback did not restore the previous bytes: %v", err)
+	}
+	if pending, err := core.PendingUpdate(binary); err != nil || pending != nil {
+		t.Fatalf("rollback left an update pending: %v, %v", pending, err)
 	}
 }

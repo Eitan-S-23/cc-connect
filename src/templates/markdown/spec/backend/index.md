@@ -7,6 +7,8 @@ describe contracts, not permission to build, install, restart or write elsewhere
 
 - [Release-first updates](release-first.md): tagged Actions artifacts, full-suite
   gates, unpublished-version ordering and updater-only deployment.
+- [Antigravity adapter](agy-contracts.md): provider catalog, per-model effort,
+  selected model arguments, and one terminal event per turn.
 
 - [Directory-list callbacks](dir-list-callbacks.md): actor identity, bound paths,
   failure atomicity and the existing directory-switch mutation boundary.

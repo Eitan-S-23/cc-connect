@@ -1,12 +1,16 @@
 package antigravity
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/chenhg5/cc-connect/core"
@@ -250,6 +254,93 @@ func TestSendDoesNotHoldStdinOpen(t *testing.T) {
 			t.Fatal("timeout waiting for agy process to receive stdin EOF")
 		}
 	}
+}
+
+func TestAgyTurnEmitsOneTerminalEvent(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		exitCode int
+		stderr   string
+		wantErr  string
+	}{
+		{name: "success"},
+		{name: "failure with stderr", exitCode: 1, stderr: "provider request failed", wantErr: "provider request failed"},
+		{name: "failure without stderr", exitCode: 2, wantErr: "antigravity CLI failed:"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := testcli.New(t, testcli.Fixture{Stdout: []string{"output"}, Stderr: tc.stderr, ExitCode: tc.exitCode})
+			const sid = "conversation-1"
+			s, err := newAntigravitySession(context.Background(), cmd, nil, t.TempDir(), "", "plan", sid, nil, 3*time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = s.Close() }()
+			if err := s.Send("test turn", "", nil, nil); err != nil {
+				t.Fatal(err)
+			}
+
+			terminal := collectTurnTerminalEvents(t, s)
+			if len(terminal) != 1 {
+				t.Fatalf("terminal events = %+v, want exactly one", terminal)
+			}
+			ev := terminal[0]
+			if tc.wantErr == "" {
+				if ev.Type != core.EventResult || !ev.Done || ev.SessionID != sid {
+					t.Fatalf("terminal event = %+v, want completed result for %q", ev, sid)
+				}
+			} else if ev.Type != core.EventError || ev.Error == nil || !strings.Contains(ev.Error.Error(), tc.wantErr) {
+				t.Fatalf("terminal event = %+v, want error containing %q", ev, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestAgyStdoutFailureStopsChildAndOnlyReportsError(t *testing.T) {
+	workDir := t.TempDir()
+	path := testcli.New(t, testcli.Fixture{GatePath: filepath.Join(workDir, "unopened-gate")})
+	s, err := newAntigravitySession(context.Background(), path, nil, workDir, "", "plan", "conversation-1", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	ctx, cancel := context.WithCancel(s.ctx)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	stdout := io.NopCloser(iotest.ErrReader(io.ErrUnexpectedEOF))
+	s.wg.Add(1)
+	go s.readLoop(ctx, cancel, cmd, stdout, &stderr, nil, nil, time.Now())
+	terminal := collectTurnTerminalEvents(t, s)
+	if len(terminal) != 1 || terminal[0].Type != core.EventError || !errors.Is(terminal[0].Error, io.ErrUnexpectedEOF) {
+		t.Fatalf("terminal events = %+v, want a single stdout error", terminal)
+	}
+}
+
+func collectTurnTerminalEvents(t *testing.T, s *antigravitySession) []core.Event {
+	t.Helper()
+	// Wait for the reader so an extra result cannot arrive after the assertion.
+	finished := make(chan struct{})
+	go func() {
+		s.wg.Wait()
+		close(finished)
+	}()
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for turn to end")
+	}
+	var terminal []core.Event
+	for len(s.events) > 0 {
+		ev := <-s.events
+		if ev.Type == core.EventError || ev.Type == core.EventResult {
+			terminal = append(terminal, ev)
+		}
+	}
+	return terminal
 }
 
 func contains(xs []string, want string) bool {

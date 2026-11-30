@@ -14,6 +14,8 @@ describe contracts, not permission to build, install, restart or write elsewhere
   coordination, unique backups, activation verification and real process tests.
 - [Agent preferences](agent-preferences.md): durable mode/reasoning selections,
   workspace isolation, startup restoration and failure rollback.
+- [Antigravity adapter](agy-contracts.md): provider catalog, per-model effort,
+  selected model arguments, and one terminal event per turn.
 
 - [Directory-list callbacks](dir-list-callbacks.md): actor identity, bound paths,
   failure atomicity and the existing directory-switch mutation boundary.

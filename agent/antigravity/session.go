@@ -202,7 +202,7 @@ func (as *antigravitySession) Send(prompt string, messageID string, images []cor
 	as.wg.Add(1)
 	go func() {
 		defer cancel()
-		as.readLoop(ctx, cmd, stdout, &stderrBuf, append(imageRefs, fileRefs...), preEntries, time.Now())
+		as.readLoop(ctx, cancel, cmd, stdout, &stderrBuf, append(imageRefs, fileRefs...), preEntries, time.Now())
 	}()
 
 	return nil
@@ -235,14 +235,18 @@ func (as *antigravitySession) buildAntigravityArgs(chatID string, isResume bool,
 	return args
 }
 
-func (as *antigravitySession) readLoop(ctx context.Context, cmd *exec.Cmd, stdout io.ReadCloser, stderrBuf *bytes.Buffer, tempFiles []string, preEntries map[string]bool, sendStartedAt time.Time) {
+func (as *antigravitySession) readLoop(ctx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, stdout io.ReadCloser, stderrBuf *bytes.Buffer, tempFiles []string, preEntries map[string]bool, sendStartedAt time.Time) {
 	defer as.wg.Done()
+	var readErr error
 	defer func() {
 		for _, f := range tempFiles {
 			_ = os.Remove(f)
 		}
 
-		err := cmd.Wait()
+		waitErr := cmd.Wait()
+		if waitErr == nil {
+			waitErr = ctx.Err()
+		}
 
 		// Detect conversation ID if this was the first turn of a fresh session.
 		// agy may flush the chat file only while the process is exiting, so wait
@@ -267,22 +271,22 @@ func (as *antigravitySession) readLoop(ctx context.Context, cmd *exec.Cmd, stdou
 			}
 		}
 
-		sid := as.CurrentSessionID()
-		if err != nil {
+		terminal := core.Event{Type: core.EventResult, SessionID: as.CurrentSessionID(), Done: true}
+		switch {
+		case readErr != nil:
+			slog.Error("antigravitySession: read error", "error", readErr)
+			terminal = core.Event{Type: core.EventError, Error: fmt.Errorf("read stdout: %w", readErr)}
+		case waitErr != nil:
 			stderrMsg := strings.TrimSpace(stderrBuf.String())
 			if stderrMsg == "" {
-				stderrMsg = fmt.Sprintf("antigravity CLI failed: %v", err)
+				stderrMsg = fmt.Sprintf("antigravity CLI failed: %v", waitErr)
 			}
-			slog.Error("antigravitySession: process failed", "error", err, "stderr", stderrMsg)
-			select {
-			case as.events <- core.Event{Type: core.EventError, Error: fmt.Errorf("%s", stderrMsg)}:
-			case <-as.ctx.Done():
-			}
+			slog.Error("antigravitySession: process failed", "error", waitErr, "stderr", stderrMsg)
+			terminal = core.Event{Type: core.EventError, Error: fmt.Errorf("%s", stderrMsg)}
 		}
 
-		// Finalize turn.
 		select {
-		case as.events <- core.Event{Type: core.EventResult, SessionID: sid, Done: true}:
+		case as.events <- terminal:
 		case <-as.ctx.Done():
 		}
 	}()
@@ -306,12 +310,10 @@ func (as *antigravitySession) readLoop(ctx context.Context, cmd *exec.Cmd, stdou
 			}
 		}
 		if err != nil {
-			if err != io.EOF && !strings.Contains(err.Error(), "file already closed") {
-				slog.Error("antigravitySession: read error", "error", err)
-				select {
-				case as.events <- core.Event{Type: core.EventError, Error: fmt.Errorf("read stdout: %w", err)}:
-				case <-as.ctx.Done():
-				}
+			if err != io.EOF && ctx.Err() == nil {
+				readErr = err
+				// Stop the child before waiting; it may still be writing to stdout.
+				cancel()
 			}
 			return
 		}

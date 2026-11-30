@@ -30,23 +30,24 @@ func init() {
 //   - "yolo":      auto-approve all tools (--dangerously-skip-permissions)
 //   - "plan":      read-only plan mode with terminal sandbox constraints (--sandbox)
 type Agent struct {
-	workDir       string
-	model         string
-	modelOverride string
-	modelProvider string
-	effort        string
-	effortModel   string
-	effortKey     string
-	effortLevels  []string
-	mode          string
-	cmd           string   // CLI binary name, default "agy"
-	cliExtraArgs  []string // extra args from cmd after the binary name
-	configEnv     []string // env vars from [projects.agent.options.env]
-	timeout       time.Duration
-	providers     []core.ProviderConfig
-	activeIdx     int
-	sessionEnv    []string
-	mu            sync.RWMutex
+	workDir        string
+	model          string
+	modelOverride  string
+	modelProvider  string
+	effort         string
+	effortModel    string
+	effortKey      string
+	effortLevels   []string
+	effortVerified effortVerification
+	mode           string
+	cmd            string   // CLI binary name, default "agy"
+	cliExtraArgs   []string // extra args from cmd after the binary name
+	configEnv      []string // env vars from [projects.agent.options.env]
+	timeout        time.Duration
+	providers      []core.ProviderConfig
+	activeIdx      int
+	sessionEnv     []string
+	mu             sync.RWMutex
 }
 
 func New(opts map[string]any) (core.Agent, error) {

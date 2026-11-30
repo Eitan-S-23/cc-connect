@@ -26,3 +26,59 @@
   and live process ancestry before stopping it.
 - Preserve Unix/standalone behavior and release-first deployment gates.
 - See `docs/windows-restart-upgrade.md` for bootstrap maintenance and limitations.
+
+## Scenario: Interrupted managed upgrade
+
+### 1. Scope / Trigger
+
+The updater installed a verified Windows image, but the old task did not stop
+or the replacement never became ready. This is distinct from ordinary restart.
+
+### 2. Signatures
+
+- `waitForCommittedRestart(SupervisorConfig) (retire bool, err error)`.
+- `ConfirmRestartReady(config, version, digest string) error`.
+- `rollbackRestart(plan restartPlan, replacementGUID string) string`.
+
+### 3. Contracts
+
+- An update-owned controller uses the existing receipt backup. After the
+  matching shutdown acknowledgment and old main exit, its old supervisor
+  retires without waiting for the result that requires its exit. The stop
+  stage has a separate bounded deadline; ordinary restart keeps its contract.
+- Reconcile a failed upgrade on a later healthy boot only when the same task
+  definition has a new instance GUID, both current processes and executable
+  match the plan and receipt, and all former identified processes exited.
+  Preserve the failed controller result; do not add a new receipt state.
+- Rollback verifies and restores the backup, then starts the original task.
+  Report failed notification handling, but do not let it block task startup.
+
+### 4. Validation & Error Matrix
+
+| Condition | Required result |
+| --- | --- |
+| Original task has retired and its old processes exited | Start verified replacement |
+| Unknown running instance or changed definition | Stop without touching that task |
+| Replacement not ready | Verify and stop only the replacement, restore the backup |
+| Malformed rollback notification | Report diagnostic, continue starting prior task |
+| Later boot matches failed plan and receipt | Mark existing receipt healthy |
+| Older released updater still sees unresolved state | Separate maintenance verification, no manual bypass |
+
+### 5. Good / Base / Bad Cases
+
+- Base: A -> B, both old processes exit, and readiness activates B.
+- Good: a later boot verifies F after interruption without discarding the failure record.
+- Bad: report success because the new image is present, or block rollback on a message file.
+
+### 6. Tests Required
+
+Run `TestWindowsUpgradeRollbackStartsPreviousEvenIfNotificationFails` and the
+opt-in `TestWindowsTaskRestartContinuousUpgrades` on an isolated Windows runner.
+The latter exercises actual task instances, two launchers and later boot
+reconciliation. A unit mock is not a task-level pass.
+
+### 7. Wrong vs Correct
+
+Wrong: wait for the controller result in the old update supervisor after its
+main exits. Correct: retire after the matching commit, and let the controller
+verify that the original task and both identified process handles have exited.

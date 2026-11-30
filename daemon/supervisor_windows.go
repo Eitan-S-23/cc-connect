@@ -150,8 +150,13 @@ func RunSupervisor(cfg SupervisorConfig) error {
 		} else {
 			slog.Warn("daemon supervisor: cc-connect exited normally; restarting")
 		}
-		if err := waitForCommittedRestart(resolved); err != nil {
+		retire, err := waitForCommittedRestart(resolved)
+		if err != nil {
 			return err
+		}
+		if retire {
+			slog.Info("daemon supervisor: committed upgrade; exiting for replacement")
+			return nil
 		}
 		time.Sleep(resolved.RestartDelay)
 	}

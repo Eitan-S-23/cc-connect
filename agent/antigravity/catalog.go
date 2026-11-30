@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -24,12 +25,20 @@ func (a *Agent) ModelCatalogKey() string {
 	return a.catalogCommandLocked().Key()
 }
 
-var agyModelLine = regexp.MustCompile(`^([a-zA-Z0-9][a-zA-Z0-9._/-]*)[\t ]{2,}([^\r\n]+)$`)
+var agyModelLine = regexp.MustCompile(`^([a-zA-Z0-9][a-zA-Z0-9._/-]*)(?:\t+| {2,})([^\r\n]+)$`)
 
 func (a *Agent) RefreshModels(ctx context.Context) ([]core.ModelOption, error) {
 	a.mu.RLock()
 	command := a.catalogCommandLocked()
 	a.mu.RUnlock()
+	env := core.MergeEnv(os.Environ(), command.Env)
+	if base := catalogEnv(env, "GOOGLE_GEMINI_BASE_URL"); base != "" {
+		key := catalogEnv(env, "GEMINI_API_KEY")
+		if key == "" {
+			key = catalogEnv(env, "GOOGLE_API_KEY")
+		}
+		return fetchProviderModels(ctx, base, key)
+	}
 	out, err := command.Output(ctx, "models")
 	if err != nil {
 		return nil, err
@@ -83,15 +92,7 @@ func (a *Agent) RefreshReasoningEfforts(ctx context.Context) error {
 	a.mu.RLock()
 	model, command := a.effectiveModelLocked(), a.catalogCommandLocked()
 	a.mu.RUnlock()
-	args := []string{"--output-format", "json"}
-	if model != "" {
-		args = append(args, "--model", model)
-	}
-	out, err := command.Output(ctx, append(args, "-p", "/effort")...)
-	if err != nil {
-		return err
-	}
-	levels, err := parseEffortReport(out)
+	levels, err := queryEffortLevels(ctx, command, model)
 	if err != nil {
 		return err
 	}
@@ -105,55 +106,145 @@ func (a *Agent) RefreshReasoningEfforts(ctx context.Context) error {
 	return nil
 }
 
-var availableEffortLine = regexp.MustCompile(`(?im)\bavailable(?:\s+efforts?|\s+levels?|\s+tiers?)*\s*:\s*([a-z ,/|\t-]+)`)
+type effortResult struct {
+	Status   string `json:"status"`
+	Response string `json:"response"`
+	Error    string `json:"error"`
+	NumTurns *int   `json:"num_turns"`
+}
 
-func parseEffortReport(out []byte) ([]string, error) {
-	var result struct {
-		Status   string `json:"status"`
-		Response string `json:"response"`
-	}
-	text := strings.TrimSpace(string(out))
-	if json.Unmarshal(out, &result) == nil {
-		if result.Status != "" && !strings.EqualFold(result.Status, "success") {
-			return nil, &core.ModelRefreshError{Reason: "cli"}
-		}
-		text = result.Response
-	}
-	if m := availableEffortLine.FindStringSubmatch(text); m != nil {
-		var levels []string
-		for _, field := range strings.FieldsFunc(m[1], func(r rune) bool { return strings.ContainsRune(", /|\t", r) }) {
-			if effort := canonicalEffort(field); effort != "" && !slices.Contains(levels, effort) {
-				levels = append(levels, effort)
-			}
-		}
-		if len(levels) > 0 {
+func (r effortResult) local() bool { return r.NumTurns != nil && *r.NumTurns == 0 }
+
+func queryEffortLevels(ctx context.Context, command core.ModelCatalogCommand, model string) ([]string, error) {
+	// Agy normally lists supported levels when the highest level is rejected.
+	// Do not spend a separate invocation reading the current level first.
+	const highest = "max"
+	result, err := probeEffort(ctx, command, model, highest)
+	if err != nil {
+		if levels, ok := rejectedEffortLevels(result, highest); ok {
 			return levels, nil
 		}
+		return nil, err
 	}
-	if text = strings.ToLower(text); strings.Contains(text, "not adjustable") || strings.Contains(text, "isn't adjustable") || strings.Contains(text, "fixed reasoning") {
-		return nil, nil
+	// If max is valid, verify the remaining choices concurrently within the
+	// same command deadline. Each probe is a local slash command, not a turn.
+	type choice struct {
+		level  string
+		result effortResult
+		err    error
 	}
-	return nil, &core.ModelRefreshError{Reason: "invalid_response"}
+	lower := effortNames[:len(effortNames)-1]
+	choices := make(chan choice, len(lower))
+	for _, level := range lower {
+		go func() {
+			result, err := probeEffort(ctx, command, model, level)
+			choices <- choice{level, result, err}
+		}()
+	}
+	verified := []string{highest}
+	var reports [][]string
+	for range lower {
+		got := <-choices
+		if got.err == nil {
+			verified = append(verified, got.level)
+		} else if levels, ok := rejectedEffortLevels(got.result, got.level); ok {
+			reports = append(reports, levels)
+		} else if err == nil {
+			err = got.err
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, levels := range reports {
+		if len(levels) != len(verified) {
+			return nil, &core.ModelRefreshError{Reason: "invalid_response"}
+		}
+		for _, level := range verified {
+			if !slices.Contains(levels, level) {
+				return nil, &core.ModelRefreshError{Reason: "invalid_response"}
+			}
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(effortNames), func(level string) bool { return !slices.Contains(verified, level) }), nil
 }
+
+func probeEffort(ctx context.Context, command core.ModelCatalogCommand, model, candidate string) (effortResult, error) {
+	args := []string{"--output-format", "json"}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	out, err := command.OutputWithExit(ctx, append(args, "--effort", candidate, "-p", "/effort")...)
+	var result effortResult
+	if json.Unmarshal(out, &result) != nil || !result.local() {
+		if err != nil {
+			return effortResult{}, err
+		}
+		return effortResult{}, &core.ModelRefreshError{Reason: "invalid_response"}
+	}
+	if err != nil {
+		return result, err
+	}
+	if result.Status != "SUCCESS" || canonicalEffort(result.Response) != candidate {
+		return effortResult{}, &core.ModelRefreshError{Reason: "invalid_response"}
+	}
+	return result, nil
+}
+
+func rejectedEffortLevels(result effortResult, candidate string) ([]string, bool) {
+	if !result.local() || result.Status != "ERROR" || !strings.HasPrefix(result.Error, "invalid model selection (") {
+		return nil, false
+	}
+	_, text, ok := strings.Cut(result.Error, ` has no "`+candidate+`" effort (available:`)
+	if !ok || !strings.HasSuffix(text, ")") {
+		return nil, false
+	}
+	var levels []string
+	for _, field := range strings.Split(strings.TrimSuffix(text, ")"), ",") {
+		level := canonicalEffort(field)
+		if level == "" || level == candidate || slices.Contains(levels, level) {
+			return nil, false
+		}
+		levels = append(levels, level)
+	}
+	return levels, len(levels) > 0
+}
+
+type effortVerification struct{ model, key, effort string }
 
 func (a *Agent) turnEffort(ctx context.Context, model string) string {
 	a.mu.RLock()
-	effort, sameModel := a.effort, model == a.effectiveModelLocked()
-	cached := a.effortModel == model && a.effortKey == a.catalogCommandLocked().Key()
-	a.mu.RUnlock()
-	if effort == "" || !sameModel {
+	effort := a.effort
+	if effort == "" || model != a.effectiveModelLocked() {
+		a.mu.RUnlock()
 		return ""
 	}
-	if !cached {
-		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		if err := a.RefreshReasoningEfforts(ctx); err != nil {
-			slog.Warn("antigravity: could not verify saved reasoning effort; using CLI default", "error", err)
-			return ""
+	command := a.catalogCommandLocked()
+	verification := effortVerification{model: model, key: command.Key(), effort: effort}
+	if a.effortModel == model && a.effortKey == verification.key {
+		ok := slices.Contains(a.effortLevels, effort)
+		a.mu.RUnlock()
+		if ok {
+			return effort
 		}
+		return ""
 	}
-	if a.GetModel() == model && slices.Contains(a.AvailableReasoningEfforts(), effort) {
+	if a.effortVerified == verification {
+		a.mu.RUnlock()
 		return effort
 	}
-	return ""
+	a.mu.RUnlock()
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if _, err := probeEffort(ctx, command, model, effort); err != nil {
+		slog.Warn("antigravity: could not verify saved reasoning effort; using CLI default", "error", err)
+		return ""
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.effort != effort || a.effectiveModelLocked() != model || a.catalogCommandLocked().Key() != verification.key {
+		return ""
+	}
+	a.effortVerified = verification
+	return effort
 }
