@@ -7,6 +7,8 @@
   directory application rather than resolved against mutable current state?
 - Did tests cover the failure from the final application layer, not only decoding?
 - Is automatic callback regression being kept distinct from real client clicks?
+- Can the supervisor retire without waiting for a result that requires its exit?
+  Verify both process handles separately from the scheduler's stopped state.
 
 See [directory-list contracts](../backend/dir-list-callbacks.md) and
 [required tests](../unit-test/dir-list.md).

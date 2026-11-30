@@ -27,6 +27,54 @@
 - Preserve Unix/standalone behavior and release-first deployment gates.
 - See `docs/windows-restart-upgrade.md` for bootstrap maintenance and limitations.
 
+## Scenario: The old Windows supervisor hands off a restart
+
+### 1. Scope / Trigger
+
+Both same-version and upgrade restarts. Stopping the scheduled-task launcher
+does not always terminate the supervisor it launched.
+
+### 2. Signatures
+
+- `waitForCommittedRestart(SupervisorConfig) (retire bool, err error)`.
+- `stopBoundTask(task restartTask, handles []windows.Handle, deadline time.Time) error`.
+
+### 3. Contracts
+
+- After its child and the child's Job Object have been cleaned up, the old
+  supervisor retires on a matching shutdown commit and supervisor identity.
+  It does not wait for the controller result or spawn another child.
+- The controller verifies the bound definition and stops only the original
+  running instance. The launcher may already have stopped; either way, the
+  controller must observe the task stopped and both old process handles exited
+  before starting the original task. No new marker or timeout is needed.
+
+### 4. Validation & Error Matrix
+
+| Condition | Required result |
+| --- | --- |
+| Missing or mismatched shutdown commit | Do not retire for this handoff |
+| Original task stopped but old supervisor still present | Wait; on timeout, do not start |
+| Changed definition or a different running instance | Refuse to stop or replace it |
+| Original task stopped and both identified processes exited | Start the original task and verify the new identities |
+
+### 5. Good / Base / Bad Cases
+
+- Base: an ordinary restart changes process identities, not the running image.
+- Good: a launcher that ends with its supervisor is accepted without a second stop.
+- Bad: treating the scheduler state alone as proof that the old supervisor exited.
+
+### 6. Tests Required
+
+Run `TestWindowsSupervisorRetiresAfterCommittedRestart`, the stopped-task tests,
+and `TestWindowsTaskRestartContinuousUpgrades` with both launchers on an isolated
+Windows task runner. Keep local mock/process checks distinct from the task run.
+
+### 7. Wrong vs Correct
+
+Wrong: the supervisor waits for a controller result that requires its own exit.
+Correct: the matching supervisor exits on commit; the controller proves exit.
+
 ## Scenario: Interrupted managed upgrade
 
 ### 1. Scope / Trigger
@@ -36,16 +84,13 @@ or the replacement never became ready. This is distinct from ordinary restart.
 
 ### 2. Signatures
 
-- `waitForCommittedRestart(SupervisorConfig) (retire bool, err error)`.
 - `ConfirmRestartReady(config, version, digest string) error`.
 - `rollbackRestart(plan restartPlan, replacementGUID string) string`.
 
 ### 3. Contracts
 
-- An update-owned controller uses the existing receipt backup. After the
-  matching shutdown acknowledgment and old main exit, its old supervisor
-  retires without waiting for the result that requires its exit. The stop
-  stage has a separate bounded deadline; ordinary restart keeps its contract.
+- An update-owned controller uses the existing receipt backup. It uses the
+  shared supervisor handoff above and keeps its separate bounded stop deadline.
 - Reconcile a failed upgrade on a later healthy boot only when the same task
   definition has a new instance GUID, both current processes and executable
   match the plan and receipt, and all former identified processes exited.

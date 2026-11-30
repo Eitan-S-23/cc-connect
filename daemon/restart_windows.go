@@ -684,16 +684,11 @@ $scheduler.GetFolder('\').DeleteTask(%s, 0)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if !isUpgradeRestart(plan) && processExited(supervisor) {
-		return fmt.Errorf("old supervisor exited before task handoff; refusing to stop a different instance")
-	}
+	stopDeadline := deadline
 	if isUpgradeRestart(plan) {
-		// A supervisor that retired after the shutdown acknowledgment may have
-		// ended the task naturally. Give stop verification its own budget.
-		if err := stopBoundTaskAllowStopped(plan.Task, []windows.Handle{main, supervisor}, time.Now().Add(plan.Timeout), true); err != nil {
-			return err
-		}
-	} else if err := stopBoundTask(plan.Task, []windows.Handle{main, supervisor}, deadline); err != nil {
+		stopDeadline = time.Now().Add(plan.Timeout)
+	}
+	if err := stopBoundTask(plan.Task, []windows.Handle{main, supervisor}, stopDeadline); err != nil {
 		return err
 	}
 	replacementGUID, err := startBoundTask(plan.Task)
@@ -714,31 +709,28 @@ $scheduler.GetFolder('\').DeleteTask(%s, 0)
 }
 
 func stopBoundTask(task restartTask, handles []windows.Handle, deadline time.Time) error {
-	return stopBoundTaskAllowStopped(task, handles, deadline, false)
-}
-
-func stopBoundTaskAllowStopped(task restartTask, handles []windows.Handle, deadline time.Time, allowStopped bool) error {
 	if err := checkRestartTask(task); err != nil {
 		return err
 	}
 	if _, err := windows.GUIDFromString(task.InstanceGUID); err != nil {
 		return fmt.Errorf("scheduled-task restart lacks a valid running instance identity")
 	}
-	return stopTaskInstance(task, task.InstanceGUID, allowStopped, handles, deadline)
+	return stopTaskInstance(task, task.InstanceGUID, handles, deadline)
 }
 
-func stopTaskInstance(task restartTask, instanceGUID string, allowStopped bool, handles []windows.Handle, deadline time.Time) error {
+func stopTaskInstance(task restartTask, instanceGUID string, handles []windows.Handle, deadline time.Time) error {
 	expected := powerShellLiteral(instanceGUID)
+	// A retiring supervisor can end its launcher before or during Stop.
 	out, err := boundTaskOperation(task, fmt.Sprintf(`
 $instances = $task.GetInstances(0)
-if ($%t -and $instances.Count -eq 0 -and $task.State -in @(1, 3)) { return }
+if ($instances.Count -eq 0 -and $task.State -in @(1, 3)) { return }
 if ($instances.Count -ne 1) { throw 'The bound task must have exactly one running instance' }
 $instance = $instances.Item(1)
 if (%s -eq '' -or [string]$instance.InstanceGuid -ine %s) { throw 'The bound scheduled-task instance changed during restart' }
 try { $instance.Stop() } catch {
- if (-not $%t -or $task.GetInstances(0).Count -ne 0 -or $task.State -notin @(1, 3)) { throw }
+ if ($task.GetInstances(0).Count -ne 0 -or $task.State -notin @(1, 3)) { throw }
 }
-`, allowStopped, expected, expected, allowStopped))
+`, expected, expected))
 	if err != nil {
 		return fmt.Errorf("stop current scheduled task: %w: %s", err, out)
 	}
@@ -840,7 +832,7 @@ func rollbackRestart(plan restartPlan, replacementGUID string) string {
 	}
 	// A failed launch may have exited already. Never stop another instance,
 	// including one started by a trigger or operator since the handoff.
-	if err := stopTaskInstance(plan.Task, replacementGUID, true, handles, time.Now().Add(plan.Timeout)); err != nil {
+	if err := stopTaskInstance(plan.Task, replacementGUID, handles, time.Now().Add(plan.Timeout)); err != nil {
 		return "rollback not attempted: " + err.Error()
 	}
 	tx, err := core.PendingUpdate(plan.Binary)
@@ -948,18 +940,7 @@ func waitForCommittedRestart(cfg SupervisorConfig) (bool, error) {
 	if readRestartJSON(filepath.Join(dir, "shutdown-ready.json"), &ready) != nil || ready.ID != plan.ID {
 		return false, nil
 	}
-	if isUpgradeRestart(plan) {
-		// The controller waits for this process before starting the updated task.
-		return true, nil
-	}
-	// The old supervisor must not race the independent controller by spawning
-	// another business child between committed shutdown and task stop.
-	for time.Now().Before(plan.Created.Add(plan.Timeout * 2)) {
-		var result restartResult
-		if readRestartJSON(filepath.Join(dir, "result.json"), &result) == nil {
-			return false, fmt.Errorf("committed task restart ended: %s", result.Error)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	return false, fmt.Errorf("committed restart controller did not stop the old supervisor before timeout")
+	// The controller cannot finish until this supervisor exits, even if
+	// Task Scheduler reports the launcher stopped.
+	return true, nil
 }

@@ -323,6 +323,9 @@ Start-ScheduledTask -TaskName %s
 				if step.Version != "" && current.Version != step.Version {
 					t.Fatal("wrong running version", current.Version)
 				}
+				if step.Action == "restart" && (current.Version != old.Version || current.SHA256 != old.SHA256) {
+					t.Fatalf("same-version restart changed the running image: %s (%s) -> %s (%s)", old.Version, old.SHA256, current.Version, current.SHA256)
+				}
 				waitFixtureProcessesExit(t, old)
 				if second, err := acquireSupervisorLock(config); err == nil {
 					second.Release()
@@ -481,7 +484,7 @@ func verifyInterruptedFixtureUpgrade(t *testing.T, config, binary, image string,
 		t.Fatal(err)
 	}
 	waitFixtureProcessesExit(t, old)
-	if err := stopBoundTaskAllowStopped(task, handles, time.Now().Add(30*time.Second), true); err != nil {
+	if err := stopBoundTask(task, handles, time.Now().Add(30*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := startBoundTask(task); err != nil {
@@ -531,7 +534,7 @@ func TestWindowsRestartStopTimeoutDoesNotStartReplacement(t *testing.T) {
 		if strings.Contains(script, "$task.Run(") {
 			starts++
 		}
-		return "Running", nil
+		return "Stopped", nil
 	}
 	fingerprint, err := taskFingerprint("\\", "fixture")
 	if err != nil {
@@ -547,7 +550,7 @@ func TestWindowsRestartStopTimeoutDoesNotStartReplacement(t *testing.T) {
 	}
 	defer windows.CloseHandle(h)
 	err = stopBoundTask(restartTask{Name: "fixture", Path: "\\", Fingerprint: fingerprint, InstanceGUID: fixtureTaskInstance}, []windows.Handle{h}, time.Now().Add(100*time.Millisecond))
-	if err == nil || !strings.Contains(err.Error(), "stop timeout") || starts != 0 {
+	if err == nil || !strings.Contains(err.Error(), "task=Stopped, exited processes=0/1") || starts != 0 {
 		t.Fatalf("stop timeout was hidden: %v, starts %d", err, starts)
 	}
 	if processExited(h) {

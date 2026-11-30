@@ -17,28 +17,44 @@ import (
 
 const fixtureTaskInstance = "{12345678-1234-1234-1234-123456789ABC}"
 
-func TestUpgradeSupervisorRetiresAfterCommittedShutdown(t *testing.T) {
-	config := filepath.Join(t.TempDir(), "fixture.toml")
-	dir := restartDirectory(config)
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
+func TestWindowsSupervisorRetiresAfterCommittedRestart(t *testing.T) {
 	self, err := identifyProcess(uint32(os.Getpid()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan := restartPlan{ID: "fixture", Config: config, Binary: filepath.Join(dir, "new.exe"), ControllerBinary: filepath.Join(dir, "previous.exe"), Supervisor: self}
-	if err := writeRestartJSON(filepath.Join(dir, "plan.json"), plan); err != nil {
-		t.Fatal(err)
-	}
-	if retire, err := waitForCommittedRestart(SupervisorConfig{ConfigPath: config}); err != nil || retire {
-		t.Fatalf("supervisor retired before the committed shutdown: %t, %v", retire, err)
-	}
-	if err := writeRestartJSON(filepath.Join(dir, "shutdown-ready.json"), restartResult{ID: plan.ID}); err != nil {
-		t.Fatal(err)
-	}
-	if retire, err := waitForCommittedRestart(SupervisorConfig{ConfigPath: config}); err != nil || !retire {
-		t.Fatalf("committed upgrade waited for its own controller result: %t, %v", retire, err)
+	for _, name := range []string{"same-version", "upgrade"} {
+		t.Run(name, func(t *testing.T) {
+			config := filepath.Join(t.TempDir(), "fixture.toml")
+			dir := restartDirectory(config)
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			binary := filepath.Join(dir, "current.exe")
+			plan := restartPlan{ID: "fixture", Config: config, Binary: binary, ControllerBinary: binary, Supervisor: self, Created: time.Now(), Timeout: time.Second}
+			if name == "upgrade" {
+				plan.ControllerBinary = filepath.Join(dir, "previous.exe")
+			}
+			if err := writeRestartJSON(filepath.Join(dir, "plan.json"), plan); err != nil {
+				t.Fatal(err)
+			}
+			cfg := SupervisorConfig{ConfigPath: config}
+			if retire, err := waitForCommittedRestart(cfg); err != nil || retire {
+				t.Fatalf("supervisor retired before the committed shutdown: %t, %v", retire, err)
+			}
+			ready := filepath.Join(dir, "shutdown-ready.json")
+			if err := writeRestartJSON(ready, restartResult{ID: "different-plan"}); err != nil {
+				t.Fatal(err)
+			}
+			if retire, err := waitForCommittedRestart(cfg); err != nil || retire {
+				t.Fatalf("supervisor accepted another plan's shutdown: %t, %v", retire, err)
+			}
+			if err := writeRestartJSON(ready, restartResult{ID: plan.ID}); err != nil {
+				t.Fatal(err)
+			}
+			if retire, err := waitForCommittedRestart(cfg); err != nil || !retire {
+				t.Fatalf("committed restart waited for its own controller result: %t, %v", retire, err)
+			}
+		})
 	}
 }
 
@@ -105,7 +121,7 @@ func TestWindowsUpgradeRollbackKeepsRestoredBinaryResult(t *testing.T) {
 	}
 }
 
-func TestUpgradeStopAllowsRetiredTaskButNotAnotherInstance(t *testing.T) {
+func TestWindowsRestartStopAllowsRetiredTaskButChecksRunningInstance(t *testing.T) {
 	old := runPowerShell
 	t.Cleanup(func() { runPowerShell = old })
 	task := restartTask{Path: `\`, Name: "fixture", Fingerprint: hashTaskDefinition("definition"), InstanceGUID: fixtureTaskInstance}
@@ -116,17 +132,17 @@ func TestUpgradeStopAllowsRetiredTaskButNotAnotherInstance(t *testing.T) {
 			return "definition", nil
 		case strings.Contains(script, "$instance.Stop()"):
 			stops++
-			allowed := strings.Contains(script, "if ($true -and $instances.Count -eq 0")
+			allowed := strings.Contains(script, "if ($instances.Count -eq 0 -and $task.State -in @(1, 3)) { return }")
 			checksOwner := strings.Contains(script, "$instance.InstanceGuid -ine "+powerShellLiteral(fixtureTaskInstance))
 			if !allowed || !checksOwner {
-				t.Fatal("upgrade stop must accept a retired task and still check any running instance")
+				t.Fatal("restart stop must accept a retired task and still check any running instance")
 			}
 			return "", nil
 		default:
 			return "Stopped", nil
 		}
 	}
-	if err := stopBoundTaskAllowStopped(task, nil, time.Now().Add(time.Second), true); err != nil || stops != 1 {
+	if err := stopBoundTask(task, nil, time.Now().Add(time.Second)); err != nil || stops != 1 {
 		t.Fatalf("retired task was not accepted: %v, attempts %d", err, stops)
 	}
 }
@@ -252,17 +268,17 @@ func TestWindowsRollbackRequiresReplacementProcessesToExit(t *testing.T) {
 	orig := runPowerShell
 	t.Cleanup(func() { runPowerShell = orig })
 	runPowerShell = func(script string) (string, error) {
-		if strings.Contains(script, "$instance.Stop()") && !strings.Contains(script, "if ($true -and $instances.Count -eq 0 -and $task.State -in @(1, 3)) { return }") {
+		if strings.Contains(script, "$instance.Stop()") && !strings.Contains(script, "if ($instances.Count -eq 0 -and $task.State -in @(1, 3)) { return }") {
 			t.Fatalf("rollback would reject an already stopped task: %s", script)
 		}
 		return "Stopped", nil
 	}
 	task := restartTask{Name: "fixture", Path: `\`, Fingerprint: hashTaskDefinition("definition")}
-	if err := stopTaskInstance(task, "", true, nil, time.Now().Add(time.Second)); err != nil {
+	if err := stopTaskInstance(task, "", nil, time.Now().Add(time.Second)); err != nil {
 		t.Fatalf("verified stopped task without live processes: %v", err)
 	}
 	handle := windows.CurrentProcess()
-	if err := stopTaskInstance(task, "", true, []windows.Handle{handle}, time.Now().Add(100*time.Millisecond)); err == nil || !strings.Contains(err.Error(), "stop timeout") {
+	if err := stopTaskInstance(task, "", []windows.Handle{handle}, time.Now().Add(100*time.Millisecond)); err == nil || !strings.Contains(err.Error(), "stop timeout") {
 		t.Fatalf("rollback proceeded with a live replacement process: %v", err)
 	}
 }
