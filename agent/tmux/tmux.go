@@ -21,6 +21,7 @@ func init() {
 // Agent drives a persistent tmux pane as an interactive shell agent.
 // User messages are sent as keystrokes; output is captured by polling capture-pane.
 type Agent struct {
+	core.ConfiguredModelCatalog
 	sessionName     string
 	pane            string
 	workDir         string
@@ -126,18 +127,19 @@ func New(opts map[string]any) (core.Agent, error) {
 	}
 
 	return &Agent{
-		sessionName:      sessionName,
-		pane:             pane,
-		workDir:          workDir,
-		autoCreate:       autoCreate,
-		shell:            shell,
-		initCmd:          initCmd,
-		startupWaitMs:    startupWaitMs,
-		promptPat:        promptPat,
-		pollMs:           pollMs,
-		stripInputBlock:  stripInputBlock,
-		stripPatterns:    stripPatterns,
-		windowPerSession: windowPerSession,
+		ConfiguredModelCatalog: core.NewConfiguredModelCatalog(opts),
+		sessionName:            sessionName,
+		pane:                   pane,
+		workDir:                workDir,
+		autoCreate:             autoCreate,
+		shell:                  shell,
+		initCmd:                initCmd,
+		startupWaitMs:          startupWaitMs,
+		promptPat:              promptPat,
+		pollMs:                 pollMs,
+		stripInputBlock:        stripInputBlock,
+		stripPatterns:          stripPatterns,
+		windowPerSession:       windowPerSession,
 	}, nil
 }
 
@@ -300,7 +302,7 @@ func (a *Agent) Stop() error { return nil }
 func (a *Agent) WorkspaceAgentOptions() map[string]any {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return map[string]any{
+	opts := map[string]any{
 		"session":            a.sessionName,
 		"pane":               a.pane,
 		"auto_create":        a.autoCreate,
@@ -313,6 +315,8 @@ func (a *Agent) WorkspaceAgentOptions() map[string]any {
 		"strip_patterns":     a.stripPatterns,
 		"window_per_session": a.windowPerSession,
 	}
+	a.ConfiguredModelCatalog.CopyOptions(opts)
+	return opts
 }
 
 func (a *Agent) SetWorkDir(dir string) {

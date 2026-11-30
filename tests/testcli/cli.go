@@ -31,6 +31,8 @@ type Fixture struct {
 	Replies map[string]string
 }
 
+const fixtureExecutableName = "fake-cli.exe"
+
 // New returns a real executable with a fixture definition beside it. The
 // importing test package must call Main from its TestMain.
 func New(t *testing.T, fixture Fixture) string {
@@ -39,7 +41,7 @@ func New(t *testing.T, fixture Fixture) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "fake-cli.exe")
+	path := filepath.Join(t.TempDir(), fixtureExecutableName)
 	in, err := os.Open(source)
 	if err != nil {
 		t.Fatal(err)
@@ -75,24 +77,37 @@ func Main(m *testing.M) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	data, err := os.ReadFile(path + ".fixture.json")
-	if os.IsNotExist(err) {
-		return m.Run()
-	}
-	var fixture Fixture
-	if err == nil {
-		err = json.Unmarshal(data, &fixture)
-	}
+	fixture, err := readFixture(path)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	code, err := run(fixture)
+	if fixture == nil {
+		return m.Run()
+	}
+	code, err := run(*fixture)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
 	return code
+}
+
+func readFixture(path string) (*Fixture, error) {
+	data, err := os.ReadFile(path + ".fixture.json")
+	// Test cleanup can remove the sidecar while a child is starting. A copied
+	// CLI must fail rather than recursively run its parent's test suite.
+	if os.IsNotExist(err) && filepath.Base(path) != fixtureExecutableName {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var fixture Fixture
+	if err := json.Unmarshal(data, &fixture); err != nil {
+		return nil, err
+	}
+	return &fixture, nil
 }
 
 func run(f Fixture) (int, error) {

@@ -142,7 +142,10 @@ func fetchModelsFromAgentCLI(ctx context.Context, cmd string, extraEnv []string)
 		slog.Debug("cursor: agent models failed", "error", err)
 		return nil
 	}
+	return parseCursorModels(out)
+}
 
+func parseCursorModels(out []byte) []core.ModelOption {
 	var models []core.ModelOption
 	seen := make(map[string]struct{})
 	for _, line := range strings.Split(string(out), "\n") {
@@ -171,6 +174,24 @@ func fetchModelsFromAgentCLI(ctx context.Context, cmd string, extraEnv []string)
 	}
 	sort.Slice(models, func(i, j int) bool { return models[i].Name < models[j].Name })
 	return models
+}
+
+func (a *Agent) catalogCommand() core.ModelCatalogCommand {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	env := append([]string(nil), a.configEnv...)
+	env = append(env, a.providerEnvLocked()...)
+	return core.ModelCatalogCommand{Command: a.cmd, Arguments: a.cliExtraArgs, WorkDir: a.workDir, Env: append(env, a.sessionEnv...)}
+}
+
+func (a *Agent) ModelCatalogKey() string { return a.catalogCommand().Key() }
+
+func (a *Agent) RefreshModels(ctx context.Context) ([]core.ModelOption, error) {
+	out, err := a.catalogCommand().Output(ctx, "models")
+	if err != nil {
+		return nil, err
+	}
+	return parseCursorModels(out), nil
 }
 
 func cursorFallbackModels() []core.ModelOption {

@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -57,6 +58,9 @@ func (e *Engine) cmdModelRefresh(p Platform, msg *Message, agent Agent) {
 	ctx, cancel := context.WithTimeout(e.ctx, 15*time.Second)
 	defer cancel()
 	models, err := refresher.RefreshModels(ctx)
+	if ctx.Err() != nil {
+		err = &ModelRefreshError{Reason: "timeout"}
+	}
 	models = mergeModelCatalog(models, nil, "")
 	if err == nil && len(models) == 0 {
 		err = &ModelRefreshError{Reason: "empty"}
@@ -77,6 +81,20 @@ func (e *Engine) cmdModelRefresh(p Platform, msg *Message, agent Agent) {
 	e.cmdModel(p, msg, nil)
 }
 
+func (e *Engine) readOnlyModelCatalog(models []ModelOption) string {
+	var sb strings.Builder
+	if len(models) > 0 {
+		sb.WriteString(e.i18n.T(MsgModelListTitle))
+		for _, model := range models {
+			sb.WriteString("\n" + model.Name)
+		}
+		sb.WriteString("\n\n")
+	}
+	sb.WriteString(e.i18n.T(MsgModelNotSupported))
+	sb.WriteString("\n" + e.i18n.T(MsgModelRefreshUsage))
+	return sb.String()
+}
+
 func (e *Engine) modelRefreshErrorText(err error) string {
 	var refreshErr *ModelRefreshError
 	if errors.As(err, &refreshErr) {
@@ -87,6 +105,7 @@ func (e *Engine) modelRefreshErrorText(err error) string {
 			"empty": MsgModelRefreshEmpty, "provider_changed": MsgModelRefreshProviderChanged,
 			"save": MsgModelRefreshSave, "timeout": MsgModelRefreshTimeout,
 			"invalid_response": MsgModelRefreshInvalidResponse, "invalid_endpoint": MsgModelRefreshInvalidEndpoint,
+			"cli": MsgModelRefreshCLI, "unsupported": MsgModelRefreshUnsupported,
 		}
 		if key, ok := keys[refreshErr.Reason]; ok {
 			return e.i18n.T(key)

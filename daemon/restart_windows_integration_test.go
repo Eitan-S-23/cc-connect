@@ -265,7 +265,7 @@ func TestWindowsTaskRestartContinuousUpgrades(t *testing.T) {
 			if launcher == "powershell" {
 				execute = "powershell.exe"
 				script := filepath.Join(dir, "launcher.ps1")
-				if err := os.WriteFile(script, []byte(fmt.Sprintf("& %s '_daemon-supervise' '--config' %s\nexit $LASTEXITCODE\n", powerShellLiteral(binary), powerShellLiteral(config))), 0o600); err != nil {
+				if err := os.WriteFile(script, []byte(fmt.Sprintf("$env:%s = %s\n& %s '_daemon-supervise' '--config' %s\nexit $LASTEXITCODE\n", restartTaskPathEnv, powerShellLiteral(`\`+taskName), powerShellLiteral(binary), powerShellLiteral(config))), 0o600); err != nil {
 					t.Fatal(err)
 				}
 				args = windows.ComposeCommandLine([]string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script})
@@ -277,7 +277,8 @@ func TestWindowsTaskRestartContinuousUpgrades(t *testing.T) {
 				script := filepath.Join(dir, "launcher.py")
 				binaryJSON, _ := json.Marshal(binary)
 				configJSON, _ := json.Marshal(config)
-				code := fmt.Sprintf("import subprocess,sys\nsys.exit(subprocess.call([%s, '_daemon-supervise', '--config', %s]))\n", binaryJSON, configJSON)
+				taskPathJSON, _ := json.Marshal(`\` + taskName)
+				code := fmt.Sprintf("import os,subprocess,sys\nos.environ[%q] = %s\nsys.exit(subprocess.call([%s, '_daemon-supervise', '--config', %s]))\n", restartTaskPathEnv, taskPathJSON, binaryJSON, configJSON)
 				if err := os.WriteFile(script, []byte(code), 0o600); err != nil {
 					t.Fatal(err)
 				}
@@ -447,10 +448,10 @@ func TestWindowsRestartStopTimeoutDoesNotStartReplacement(t *testing.T) {
 	t.Cleanup(func() { runPowerShell = original })
 	starts := 0
 	runPowerShell = func(script string) (string, error) {
-		if strings.Contains(script, "Export-ScheduledTask") {
+		if strings.HasSuffix(script, "[string]$task.Xml") {
 			return "isolated task", nil
 		}
-		if strings.Contains(script, "Start-ScheduledTask") {
+		if strings.Contains(script, "$task.Run(") {
 			starts++
 		}
 		return "Running", nil
@@ -468,7 +469,7 @@ func TestWindowsRestartStopTimeoutDoesNotStartReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer windows.CloseHandle(h)
-	err = stopBoundTask(restartTask{Name: "fixture", Path: "\\", Fingerprint: fingerprint}, []windows.Handle{h}, time.Now().Add(100*time.Millisecond))
+	err = stopBoundTask(restartTask{Name: "fixture", Path: "\\", Fingerprint: fingerprint, InstanceGUID: fixtureTaskInstance}, []windows.Handle{h}, time.Now().Add(100*time.Millisecond))
 	if err == nil || !strings.Contains(err.Error(), "stop timeout") || starts != 0 {
 		t.Fatalf("stop timeout was hidden: %v, starts %d", err, starts)
 	}
@@ -491,7 +492,7 @@ func TestWindowsRestartRefusesChangedTaskAndReportsStartFailure(t *testing.T) {
 		t.Fatal("changed task accepted", err)
 	}
 	runPowerShell = func(script string) (string, error) {
-		if strings.Contains(script, "Export-ScheduledTask") {
+		if strings.HasSuffix(script, "[string]$task.Xml") {
 			return "old definition", nil
 		}
 		return "", os.ErrPermission
@@ -537,10 +538,10 @@ func TestWindowsLegacyReleaseToFixedReleaseRequiresCompleteRestart(t *testing.T)
 		t.Fatal(err)
 	}
 	script := filepath.Join(dir, "launcher.ps1")
-	if err := os.WriteFile(script, []byte(fmt.Sprintf("& %s '_daemon-supervise' '--config' %s\nexit $LASTEXITCODE\n", powerShellLiteral(binary), powerShellLiteral(config))), 0o600); err != nil {
+	taskName := fmt.Sprintf("cc-connect-legacy-isolated-%d-%d", os.Getpid(), time.Now().UnixNano())
+	if err := os.WriteFile(script, []byte(fmt.Sprintf("$env:%s = %s\n& %s '_daemon-supervise' '--config' %s\nexit $LASTEXITCODE\n", restartTaskPathEnv, powerShellLiteral(`\`+taskName), powerShellLiteral(binary), powerShellLiteral(config))), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	taskName := fmt.Sprintf("cc-connect-legacy-isolated-%d-%d", os.Getpid(), time.Now().UnixNano())
 	args := windows.ComposeCommandLine([]string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script})
 	_, err = runPowerShell(fmt.Sprintf(`
 $action=New-ScheduledTaskAction -Execute 'powershell.exe' -Argument %s

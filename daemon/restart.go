@@ -16,9 +16,10 @@ type processIdentity struct {
 }
 
 type restartTask struct {
-	Name        string `json:"name"`
-	Path        string `json:"path"`
-	Fingerprint string `json:"fingerprint"`
+	Name         string `json:"name"`
+	Path         string `json:"path"`
+	Fingerprint  string `json:"fingerprint"`
+	InstanceGUID string `json:"instance_guid,omitempty"`
 }
 
 type restartPlan struct {

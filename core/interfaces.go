@@ -517,6 +517,19 @@ type ReasoningEffortSwitcher interface {
 	AvailableReasoningEfforts() []string
 }
 
+// ReasoningEffortRefresher discovers levels for the effective model on demand.
+// Its setter must accept a saved preference before discovery; the adapter is
+// responsible for validating it before applying it to a turn.
+type ReasoningEffortRefresher interface {
+	RefreshReasoningEfforts(context.Context) error
+}
+
+// PerTurnReasoningEffort is implemented when a selection takes effect on the
+// next turn of an existing session without touching the running turn.
+type PerTurnReasoningEffort interface {
+	ReasoningEffortAppliesPerTurn() bool
+}
+
 // ModelOption describes a selectable model.
 type ModelOption struct {
 	Name  string // model identifier passed to CLI

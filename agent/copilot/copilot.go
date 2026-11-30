@@ -198,7 +198,8 @@ type probeSession struct {
 }
 
 type probeSnapshot struct {
-	cmd  string
+	cmd     string
+	args    []string
 	workDir string
 	env     []string
 }
@@ -208,7 +209,8 @@ type probeSnapshot struct {
 func newProbeSession(ctx context.Context, snapshot probeSnapshot) (*probeSession, error) {
 	probeCtx, cancel := context.WithCancel(ctx)
 
-	cmd := exec.CommandContext(probeCtx, snapshot.cmd, "--headless", "--stdio", "--no-auto-update")
+	args := append(append([]string(nil), snapshot.args...), "--headless", "--stdio", "--no-auto-update")
+	cmd := exec.CommandContext(probeCtx, snapshot.cmd, args...)
 	cmd.Dir = snapshot.workDir
 	cmd.Env = snapshot.env
 
@@ -261,6 +263,8 @@ func (ps *probeSession) call(ctx context.Context, method string, params any) (*j
 	select {
 	case resp := <-ch:
 		return resp, nil
+	case <-ps.done:
+		return nil, fmt.Errorf("copilot probe exited before responding")
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -493,14 +497,14 @@ func (a *Agent) providerEnvLocked() []string {
 }
 
 func (a *Agent) probeSnapshotLocked() probeSnapshot {
-	env := os.Environ()
+	env := core.MergeEnv(os.Environ(), a.configEnv)
 	if extraEnv := a.providerEnvLocked(); len(extraEnv) > 0 {
 		env = core.MergeEnv(env, extraEnv)
 	}
 	if len(a.sessionEnv) > 0 {
 		env = core.MergeEnv(env, a.sessionEnv)
 	}
-	return probeSnapshot{cmd: a.cmd, workDir: a.workDir, env: env}
+	return probeSnapshot{cmd: a.cmd, args: a.cliExtraArgs, workDir: a.workDir, env: env}
 }
 
 func (a *Agent) providerConfigLocked() *copilotWireProviderConfig {

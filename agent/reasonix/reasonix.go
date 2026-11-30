@@ -23,6 +23,7 @@ func init() {
 
 // Agent drives a remote reasonix serve instance.
 type Agent struct {
+	core.ConfiguredModelCatalog
 	mu       sync.RWMutex
 	serveURL string // e.g. "http://localhost:8080"
 	workDir  string // local project directory (for /dir and display)
@@ -51,9 +52,10 @@ func New(opts map[string]any) (core.Agent, error) {
 
 	slog.Info("reasonix: agent created", "serve_url", serveURL, "work_dir", workDir, "mode", mode)
 	return &Agent{
-		serveURL: serveURL,
-		workDir:  workDir,
-		mode:     mode,
+		ConfiguredModelCatalog: core.NewConfiguredModelCatalog(opts),
+		serveURL:               serveURL,
+		workDir:                workDir,
+		mode:                   mode,
 	}, nil
 }
 
@@ -73,6 +75,14 @@ func normalizeMode(opts map[string]any) string {
 }
 
 func (a *Agent) Name() string { return "reasonix" }
+
+func (a *Agent) WorkspaceAgentOptions() map[string]any {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	opts := map[string]any{"serve_url": a.serveURL, "mode": a.mode}
+	a.ConfiguredModelCatalog.CopyOptions(opts)
+	return opts
+}
 
 // StartSession creates a session connected to reasonix serve.
 // It establishes an SSE connection to /events and waits for it to be ready.
@@ -154,8 +164,8 @@ func (a *Agent) ProjectMemoryFile() string {
 func (a *Agent) GlobalMemoryFile() string { return "" }
 
 // Static interface assertions — ensure Agent remains compliant with core.Agent.
-var _ core.Agent = (*Agent)(nil)        // *Agent satisfies core.Agent
-var _ core.ModeSwitcher = (*Agent)(nil)          // mode switching
-var _ core.WorkDirSwitcher = (*Agent)(nil)       // work dir switching
-var _ core.ContextCompressor = (*Agent)(nil)     // compact support
-var _ core.MemoryFileProvider = (*Agent)(nil)    // memory file support
+var _ core.Agent = (*Agent)(nil)              // *Agent satisfies core.Agent
+var _ core.ModeSwitcher = (*Agent)(nil)       // mode switching
+var _ core.WorkDirSwitcher = (*Agent)(nil)    // work dir switching
+var _ core.ContextCompressor = (*Agent)(nil)  // compact support
+var _ core.MemoryFileProvider = (*Agent)(nil) // memory file support

@@ -1,11 +1,13 @@
 package core
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"maps"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // AgentPreferences contains explicit selections, not defaults from config.toml.
@@ -60,6 +62,10 @@ func (e *Engine) restoreAgentPreferences(agent Agent, workspace string) {
 		}
 	}
 	if switcher, ok := agent.(ReasoningEffortSwitcher); ok && preferences.ReasoningEffort != "" {
+		if _, dynamic := agent.(ReasoningEffortRefresher); dynamic {
+			switcher.SetReasoningEffort(preferences.ReasoningEffort)
+			return
+		}
 		for _, effort := range switcher.AvailableReasoningEfforts() {
 			if strings.EqualFold(effort, preferences.ReasoningEffort) {
 				switcher.SetReasoningEffort(effort)
@@ -67,6 +73,28 @@ func (e *Engine) restoreAgentPreferences(agent Agent, workspace string) {
 			}
 		}
 	}
+}
+
+func (e *Engine) refreshReasoningOptions(agent Agent) error {
+	if refresher, ok := agent.(ReasoningEffortRefresher); ok {
+		ctx, cancel := context.WithTimeout(e.ctx, 10*time.Second)
+		defer cancel()
+		return refresher.RefreshReasoningEfforts(ctx)
+	}
+	return nil
+}
+
+func (e *Engine) afterReasoningChange(agent Agent, sessions *SessionManager, interactiveKey, sessionKey string) MsgKey {
+	if live, ok := agent.(PerTurnReasoningEffort); ok && live.ReasoningEffortAppliesPerTurn() {
+		return MsgReasoningNextTurn
+	}
+	e.cancelAutoRetry(sessionKey)
+	e.cleanupInteractiveState(interactiveKey)
+	s := sessions.GetOrCreateActive(sessionKey)
+	s.SetAgentSessionID("", "")
+	s.ClearHistory()
+	sessions.Save()
+	return MsgReasoningChanged
 }
 
 func (e *Engine) saveAgentPreference(agent Agent, interactiveKey, sessionKey string, update func(*AgentPreferences)) error {
@@ -165,22 +193,23 @@ func (e *Engine) handleAgentPreferenceCardAction(cmd, args, sessionKey string) *
 	}
 	if cmd == "/reasoning" {
 		switcher, ok := agent.(ReasoningEffortSwitcher)
-		if !ok || args == "" {
+		if !ok {
+			return e.renderReasoningCard(agent)
+		}
+		if err := e.refreshReasoningOptions(agent); err != nil {
+			return e.simpleCard(e.i18n.T(MsgCardTitleReasoning), "red", e.i18n.T(MsgReasoningDiscoveryFailed))
+		}
+		if args == "" || len(switcher.AvailableReasoningEfforts()) == 0 {
 			return e.renderReasoningCard(agent)
 		}
 		target, valid := resolveReasoningTarget(switcher, args)
 		if !valid {
-			return e.renderReasoningCard(agent)
+			return e.simpleCard(e.i18n.T(MsgCardTitleReasoning), "orange", e.reasoningUsage(switcher.AvailableReasoningEfforts()))
 		}
 		if _, err := e.setReasoningPreference(agent, interactiveKey, sessionKey, target); err != nil {
 			return e.simpleCard(e.i18n.T(MsgCardTitleReasoning), "red", e.i18n.T(MsgAgentPreferencesSaveFailed))
 		}
-		e.cancelAutoRetry(sessionKey)
-		e.cleanupInteractiveState(interactiveKey)
-		s := sessions.GetOrCreateActive(sessionKey)
-		s.SetAgentSessionID("", "")
-		s.ClearHistory()
-		sessions.Save()
+		e.afterReasoningChange(agent, sessions, interactiveKey, sessionKey)
 		return e.renderReasoningCard(agent)
 	}
 

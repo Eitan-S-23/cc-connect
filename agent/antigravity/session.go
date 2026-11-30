@@ -26,6 +26,7 @@ type antigravitySession struct {
 	extraArgs        []string // extra args from cmd, prepended before agy args
 	workDir          string
 	model            string
+	resolveEffort    func(context.Context) string
 	mode             string
 	timeout          time.Duration
 	extraEnv         []string
@@ -149,10 +150,11 @@ func (as *antigravitySession) Send(prompt string, messageID string, images []cor
 	if as.permissionBridge != nil {
 		agyConfigDir = as.permissionBridge.AgyConfigDir()
 	}
-	args := as.buildAntigravityArgs(chatID, isResume, as.mode, agyConfigDir, fullPrompt)
-	if strings.TrimSpace(as.model) != "" {
-		slog.Warn("antigravitySession: model is configured but ignored because agy does not support --model yet", "model", as.model)
+	effort := ""
+	if as.resolveEffort != nil {
+		effort = as.resolveEffort(as.ctx)
 	}
+	args := as.buildAntigravityArgs(chatID, isResume, as.mode, agyConfigDir, effort, fullPrompt)
 
 	var ctx context.Context
 	var cancel context.CancelFunc
@@ -206,7 +208,7 @@ func (as *antigravitySession) Send(prompt string, messageID string, images []cor
 	return nil
 }
 
-func (as *antigravitySession) buildAntigravityArgs(chatID string, isResume bool, mode, agyConfigDir, fullPrompt string) []string {
+func (as *antigravitySession) buildAntigravityArgs(chatID string, isResume bool, mode, agyConfigDir, effort, fullPrompt string) []string {
 	// Prepend extra args from cmd so wrappers like "timeout 3600 agy" work.
 	// Keep "-p <prompt>" at the very end because agy consumes the immediate next arg.
 	args := append([]string{}, as.extraArgs...)
@@ -216,6 +218,12 @@ func (as *antigravitySession) buildAntigravityArgs(chatID string, isResume bool,
 	}
 	if isResume {
 		args = append(args, "--conversation", chatID)
+	}
+	if model := strings.TrimSpace(as.model); model != "" {
+		args = append(args, "--model", model)
+	}
+	if effort != "" {
+		args = append(args, "--effort", effort)
 	}
 	switch mode {
 	case "yolo":
@@ -262,12 +270,13 @@ func (as *antigravitySession) readLoop(ctx context.Context, cmd *exec.Cmd, stdou
 		sid := as.CurrentSessionID()
 		if err != nil {
 			stderrMsg := strings.TrimSpace(stderrBuf.String())
-			if stderrMsg != "" {
-				slog.Error("antigravitySession: process failed", "error", err, "stderr", stderrMsg)
-				select {
-				case as.events <- core.Event{Type: core.EventError, Error: fmt.Errorf("%s", stderrMsg)}:
-				case <-as.ctx.Done():
-				}
+			if stderrMsg == "" {
+				stderrMsg = fmt.Sprintf("antigravity CLI failed: %v", err)
+			}
+			slog.Error("antigravitySession: process failed", "error", err, "stderr", stderrMsg)
+			select {
+			case as.events <- core.Event{Type: core.EventError, Error: fmt.Errorf("%s", stderrMsg)}:
+			case <-as.ctx.Done():
 			}
 		}
 

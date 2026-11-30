@@ -19,6 +19,7 @@ func init() {
 
 // Agent runs an ACP (Agent Client Protocol) agent subprocess over stdio JSON-RPC.
 type Agent struct {
+	core.ConfiguredModelCatalog
 	workDir      string
 	cmd          string
 	cliExtraArgs []string // extra args from cmd, prepended before args
@@ -45,9 +46,9 @@ type Agent struct {
 	// handshake so that future PermissionModes() calls can reflect the
 	// actual modes this specific ACP agent offers (rather than a
 	// hard-coded fallback that may not match).
-	modesMu       sync.RWMutex
-	modesCache    []core.PermissionModeInfo
-	modesCurrent  string
+	modesMu      sync.RWMutex
+	modesCache   []core.PermissionModeInfo
+	modesCurrent string
 
 	mu sync.RWMutex
 }
@@ -95,15 +96,16 @@ func New(opts map[string]any) (core.Agent, error) {
 	mode = strings.TrimSpace(mode)
 
 	return &Agent{
-		workDir:     workDir,
-		cmd:          cmdStr,
-		cliExtraArgs: cliExtraArgs,
-		args:        args,
-		staticEnv:   staticEnv,
-		extraEnv:    extra,
-		authMethod:  authMethod,
-		displayName: displayName,
-		mode:        mode,
+		ConfiguredModelCatalog: core.NewConfiguredModelCatalog(opts),
+		workDir:                workDir,
+		cmd:                    cmdStr,
+		cliExtraArgs:           cliExtraArgs,
+		args:                   args,
+		staticEnv:              staticEnv,
+		extraEnv:               extra,
+		authMethod:             authMethod,
+		displayName:            displayName,
+		mode:                   mode,
 	}, nil
 }
 
@@ -197,6 +199,7 @@ func (a *Agent) WorkspaceAgentOptions() map[string]any {
 	opts := map[string]any{
 		"cmd": a.cmd,
 	}
+	a.ConfiguredModelCatalog.CopyOptions(opts)
 	if len(a.args) > 0 {
 		opts["args"] = append([]string(nil), a.args...)
 	}

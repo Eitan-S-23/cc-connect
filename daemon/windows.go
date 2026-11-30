@@ -229,6 +229,7 @@ func buildWindowsTaskScript(cfg Config) string {
 	sb.WriteString("if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'cc-connect daemon requires an elevated administrator token' }\r\n")
 	fmt.Fprintf(&sb, "Set-Location -LiteralPath %s\r\n", powerShellLiteral(cfg.WorkDir))
 	configPath := filepath.Join(cfg.WorkDir, "config.toml")
+	writePowerShellEnv(&sb, restartTaskPathEnv, `\`+windowsTaskName)
 	fmt.Fprintf(&sb, "& %s '_daemon-supervise' '--config' %s\r\n", powerShellLiteral(cfg.BinaryPath), powerShellLiteral(configPath))
 	sb.WriteString("exit $LASTEXITCODE\r\n")
 	return sb.String()

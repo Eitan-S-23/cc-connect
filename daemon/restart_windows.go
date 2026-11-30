@@ -23,6 +23,7 @@ const supervisorIdentityEnv = "CC_DAEMON_SUPERVISOR_IDENTITY"
 const supervisorVersionEnv = "CC_DAEMON_SUPERVISOR_VERSION"
 const supervisorHashEnv = "CC_DAEMON_SUPERVISOR_SHA256"
 const supervisorConfigEnv = "CC_DAEMON_SUPERVISOR_CONFIG"
+const restartTaskPathEnv = "CC_DAEMON_TASK_FULL_PATH"
 
 var errRestartProcessChanged = errors.New("process identity changed")
 
@@ -102,7 +103,8 @@ func ValidateRestart(config string) error {
 	if os.Getenv(supervisedProcessEnv) == "" {
 		return nil
 	}
-	if _, err := currentSupervisor(config, "", ""); err != nil {
+	supervisor, err := currentSupervisor(config, "", "")
+	if err != nil {
 		return err
 	}
 	dir := restartDirectory(config)
@@ -112,133 +114,177 @@ func ValidateRestart(config string) error {
 			return fmt.Errorf("another restart is pending; inspect %s", dir)
 		}
 	}
-	_, err := findRestartTask(uint32(os.Getpid()))
+	_, err = findRestartTask(uint32(os.Getpid()), supervisor.PID)
 	return err
+}
+
+func taskFromLaunchPath(fullPath string) (restartTask, error) {
+	if fullPath == "" {
+		return restartTask{}, fmt.Errorf("scheduled task is not bound; set %s to the exact task path in its launcher and perform an authorized complete task restart", restartTaskPathEnv)
+	}
+	if !strings.HasPrefix(fullPath, `\`) || strings.ContainsAny(fullPath, "\x00\r\n/<>:\"|?*") {
+		return restartTask{}, fmt.Errorf("invalid %s: expected an absolute Task Scheduler path", restartTaskPathEnv)
+	}
+	for _, part := range strings.Split(fullPath[1:], `\`) {
+		if part == "" || part == "." || part == ".." || strings.TrimSpace(part) != part {
+			return restartTask{}, fmt.Errorf("invalid %s: invalid task folder or name", restartTaskPathEnv)
+		}
+	}
+	i := strings.LastIndex(fullPath, `\`)
+	return restartTask{Path: fullPath[:i+1], Name: fullPath[i+1:]}, nil
+}
+
+func taskLookupScript(path, name string) string {
+	folder := strings.TrimSuffix(path, `\`)
+	if folder == "" {
+		folder = `\`
+	}
+	return fmt.Sprintf(`
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$scheduler = New-Object -ComObject Schedule.Service
+$scheduler.Connect()
+$task = $scheduler.GetFolder(%s).GetTask(%s)
+`, powerShellLiteral(folder), powerShellLiteral(name))
 }
 
 // Task matching uses the running ancestor's actual command arguments. It works
 // with Python launchers as well as PowerShell; it does not rewrite their actions.
-func findRestartTask(pid uint32) (restartTask, error) {
-	script := fmt.Sprintf(`
-$allProcesses = @(Get-CimInstance Win32_Process)
+func findRestartTask(pid, supervisorPID uint32) (restartTask, error) {
+	bound, err := taskFromLaunchPath(os.Getenv(restartTaskPathEnv))
+	if err != nil {
+		return restartTask{}, err
+	}
+	script := taskLookupScript(bound.Path, bound.Name) + fmt.Sprintf(`
+$instances = $task.GetInstances(0)
+if ($task.State -ne 4 -or $instances.Count -ne 1) { throw 'The bound task must have exactly one running instance' }
+$instanceGUID = [string]$instances.Item(1).InstanceGuid
+$definition = [xml]$task.Xml
+$actions = @($definition.Task.Actions.ChildNodes | Where-Object NodeType -eq 'Element')
+if ($actions.Count -ne 1 -or $actions[0].LocalName -ne 'Exec') { throw 'The bound task must have exactly one executable action' }
+$action = $actions[0]
 $ancestors = @()
 $next = %d
 $seen = @{}
-while ($next -gt 0 -and -not $seen.ContainsKey($next)) {
+$created = [DateTime]::MaxValue
+while ($next -gt 0 -and -not $seen.ContainsKey($next) -and $ancestors.Count -lt 64) {
  $seen[$next] = $true
- $p = $allProcesses | Where-Object ProcessId -eq $next | Select-Object -First 1
- if ($null -eq $p) { break }
+ $p = Get-CimInstance Win32_Process -Filter "ProcessId = $next"
+ if ($null -eq $p -or $p.CreationDate -gt $created) { break }
+ $created = $p.CreationDate
  $ancestors += @{ pid=[int]$p.ProcessId; executable=$p.ExecutablePath; command=$p.CommandLine }
  $next = [int]$p.ParentProcessId
 }
-$tasks = @(Get-ScheduledTask | Where-Object State -eq 'Running' | ForEach-Object {
- @{ name=$_.TaskName; path=$_.TaskPath; principal=$_.Principal.UserId; logon=[string]$_.Principal.LogonType; actions=@($_.Actions | ForEach-Object { @{ execute=$_.Execute; arguments=$_.Arguments; directory=$_.WorkingDirectory } }) }
-})
-$processes = @($allProcesses | ForEach-Object { @{ pid=[int]$_.ProcessId; parent=[int]$_.ParentProcessId; supervisor=($_.CommandLine -match '(?:^|\s)_daemon-supervise(?:\s|$)') } })
-@{ ancestors=$ancestors; tasks=$tasks; processes=$processes } | ConvertTo-Json -Depth 8 -Compress
+@{ ancestors=$ancestors; execute=[string]$action.Command; arguments=[string]$action.Arguments; definition=[string]$task.Xml; instance_guid=$instanceGUID } | ConvertTo-Json -Depth 5 -Compress
 `, pid)
 	out, err := runPowerShell(script)
 	if err != nil {
-		return restartTask{}, fmt.Errorf("discover current scheduled task: %w", err)
+		return restartTask{}, fmt.Errorf("query bound scheduled task %s%s: %w: %s", bound.Path, bound.Name, err, out)
 	}
 	var snapshot struct {
-		Processes []struct {
-			PID        uint32 `json:"pid"`
-			Parent     uint32 `json:"parent"`
-			Supervisor bool   `json:"supervisor"`
-		} `json:"processes"`
 		Ancestors []struct {
 			PID        uint32 `json:"pid"`
 			Executable string `json:"executable"`
 			Command    string `json:"command"`
 		} `json:"ancestors"`
-		Tasks []struct {
-			Name      string `json:"name"`
-			Path      string `json:"path"`
-			Principal string `json:"principal"`
-			Logon     string `json:"logon"`
-			Actions   []struct {
-				Execute   string `json:"execute"`
-				Arguments string `json:"arguments"`
-				Directory string `json:"directory"`
-			} `json:"actions"`
-		} `json:"tasks"`
+		Execute      string `json:"execute"`
+		Arguments    string `json:"arguments"`
+		Definition   string `json:"definition"`
+		InstanceGUID string `json:"instance_guid"`
 	}
 	if err := json.Unmarshal([]byte(out), &snapshot); err != nil {
 		return restartTask{}, fmt.Errorf("decode scheduled-task binding: %w", err)
 	}
-	var matches []restartTask
-	for _, task := range snapshot.Tasks {
-		matched := false
-		for _, action := range task.Actions {
-			expected, err := windows.DecomposeCommandLine("task " + action.Arguments)
-			if err != nil {
-				continue
-			}
-			for _, ancestor := range snapshot.Ancestors {
-				actual, err := windows.DecomposeCommandLine(ancestor.Command)
-				if err != nil || len(actual) != len(expected) || len(actual) == 0 {
-					continue
-				}
-				execute := strings.Trim(action.Execute, "\"")
-				if filepath.IsAbs(execute) {
-					if !strings.EqualFold(filepath.Clean(execute), filepath.Clean(ancestor.Executable)) {
-						continue
-					}
-				} else if !strings.EqualFold(filepath.Base(execute), filepath.Base(ancestor.Executable)) {
-					continue
-				}
-				equal := true
-				for i := 1; i < len(actual); i++ {
-					if actual[i] != expected[i] {
-						equal = false
-						break
-					}
-				}
-				if equal {
-					children := map[uint32][]uint32{}
-					supervisors := map[uint32]bool{}
-					for _, process := range snapshot.Processes {
-						children[process.Parent] = append(children[process.Parent], process.PID)
-						supervisors[process.PID] = process.Supervisor
-					}
-					count := 0
-					if supervisors[ancestor.PID] {
-						count++
-					}
-					for _, child := range descendantPIDs(ancestor.PID, children) {
-						if supervisors[child] {
-							count++
-						}
-					}
-					if count != 1 || len(task.Actions) != 1 {
-						return restartTask{}, fmt.Errorf("scheduled task does not exclusively own this supervisor (supervisors: %d, actions: %d)", count, len(task.Actions))
-					}
-					matched = true
-				}
-			}
-		}
-		if matched {
-			fingerprint, err := taskFingerprint(task.Path, task.Name)
-			if err != nil {
+	if snapshot.Definition == "" || snapshot.Execute == "" {
+		return restartTask{}, fmt.Errorf("bound scheduled task has no readable executable action")
+	}
+	if _, err := windows.GUIDFromString(snapshot.InstanceGUID); err != nil {
+		return restartTask{}, fmt.Errorf("bound scheduled task has no valid running instance identity")
+	}
+	sawSupervisor := false
+	for _, ancestor := range snapshot.Ancestors {
+		sawSupervisor = sawSupervisor || ancestor.PID == supervisorPID
+		if sawSupervisor && taskActionMatches(snapshot.Execute, snapshot.Arguments, ancestor.Executable, ancestor.Command) {
+			if err := verifySingleTaskSupervisor(ancestor.PID, supervisorPID); err != nil {
 				return restartTask{}, err
 			}
-			matches = append(matches, restartTask{Name: task.Name, Path: task.Path, Fingerprint: fingerprint})
+			bound.Fingerprint = hashTaskDefinition(snapshot.Definition)
+			bound.InstanceGUID = snapshot.InstanceGUID
+			return bound, nil
 		}
 	}
-	if len(matches) != 1 {
-		return restartTask{}, fmt.Errorf("cannot uniquely bind this instance to a running scheduled task (matches: %d); use an authorized complete task restart", len(matches))
+	return restartTask{}, fmt.Errorf("bound scheduled task action does not match this supervisor's live ancestry")
+}
+
+func taskActionMatches(execute, arguments, executable, command string) bool {
+	execute = strings.Trim(execute, `"`)
+	if filepath.IsAbs(execute) {
+		if !strings.EqualFold(filepath.Clean(execute), filepath.Clean(executable)) {
+			return false
+		}
+	} else if !strings.EqualFold(execute, filepath.Base(executable)) {
+		return false
 	}
-	return matches[0], nil
+	expected, err := windows.DecomposeCommandLine("task " + arguments)
+	if err != nil {
+		return false
+	}
+	actual, err := windows.DecomposeCommandLine(command)
+	if err != nil || len(actual) == 0 || len(actual) != len(expected) {
+		return false
+	}
+	for i := 1; i < len(actual); i++ {
+		if actual[i] != expected[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func verifySingleTaskSupervisor(launcherPID, supervisorPID uint32) error {
+	// Only inspect the matched action's subtree. A shared launcher is unsafe.
+	out, err := runPowerShell(fmt.Sprintf(`
+$queue = [Collections.Generic.Queue[int]]::new()
+$queue.Enqueue(%d)
+$seen = @{}
+$supervisors = @()
+while ($queue.Count -gt 0) {
+ $id = $queue.Dequeue()
+ if ($seen.ContainsKey($id)) { continue }
+ if ($seen.Count -ge 512) { throw 'Bound task process tree exceeded verification limit' }
+ $seen[$id] = $true
+ $p = Get-CimInstance Win32_Process -Filter "ProcessId = $id"
+ if ($null -eq $p) { continue }
+ if ($p.CommandLine -match '(?:^|\s)_daemon-supervise(?:\s|$)') { $supervisors += $id; continue }
+ foreach ($child in (Get-CimInstance Win32_Process -Filter "ParentProcessId = $id")) {
+  if ($child.CreationDate -ge $p.CreationDate) { $queue.Enqueue([int]$child.ProcessId) }
+ }
+}
+ConvertTo-Json -InputObject @($supervisors) -Compress
+`, launcherPID))
+	if err != nil {
+		return fmt.Errorf("verify bound scheduled task owner: %w: %s", err, out)
+	}
+	var supervisors []uint32
+	if json.Unmarshal([]byte(out), &supervisors) != nil || len(supervisors) != 1 || supervisors[0] != supervisorPID {
+		return fmt.Errorf("bound scheduled task does not exclusively own this supervisor")
+	}
+	return nil
+}
+
+func hashTaskDefinition(definition string) string {
+	hash := sha256.Sum256([]byte(strings.TrimSpace(definition)))
+	return hex.EncodeToString(hash[:])
 }
 
 func taskFingerprint(path, name string) (string, error) {
-	out, err := runPowerShell(fmt.Sprintf("Export-ScheduledTask -TaskPath %s -TaskName %s", powerShellLiteral(path), powerShellLiteral(name)))
+	out, err := runPowerShell(taskLookupScript(path, name) + "[string]$task.Xml")
 	if err != nil {
-		return "", fmt.Errorf("read scheduled-task definition: %w", err)
+		return "", fmt.Errorf("read bound scheduled-task definition: %w: %s", err, out)
 	}
-	hash := sha256.Sum256([]byte(out))
-	return hex.EncodeToString(hash[:]), nil
+	if out == "" {
+		return "", fmt.Errorf("bound scheduled-task definition is empty")
+	}
+	return hashTaskDefinition(out), nil
 }
 
 func checkRestartTask(task restartTask) error {
@@ -250,6 +296,17 @@ func checkRestartTask(task restartTask) error {
 		return fmt.Errorf("scheduled-task definition changed during restart; refusing to operate on it")
 	}
 	return nil
+}
+
+func boundTaskOperation(task restartTask, operation string) (string, error) {
+	return runPowerShell(taskLookupScript(task.Path, task.Name) + fmt.Sprintf(`
+$sha = [Security.Cryptography.SHA256]::Create()
+$hash = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(([string]$task.Xml).Trim()))
+if ([BitConverter]::ToString($hash).Replace('-', '') -ine %s) {
+ throw 'scheduled-task definition changed during restart; refusing to operate on it'
+}
+%s
+`, powerShellLiteral(task.Fingerprint), operation))
 }
 
 func PrepareRestart(config, dataDir, binary, version string) (*PreparedRestart, error) {
@@ -272,7 +329,7 @@ func PrepareRestart(config, dataDir, binary, version string) (*PreparedRestart, 
 	if err != nil {
 		return nil, err
 	}
-	task, err := findRestartTask(main.PID)
+	task, err := findRestartTask(main.PID, supervisor.PID)
 	if err != nil {
 		return nil, err
 	}
@@ -350,9 +407,9 @@ if ($sid -in @('S-1-5-18','S-1-5-19','S-1-5-20')) { $kind='ServiceAccount' }
 $principal=New-ScheduledTaskPrincipal -UserId $sid -LogonType $kind -RunLevel Highest
 $action=New-ScheduledTaskAction -Execute %s -Argument %s
 $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-Register-ScheduledTask -TaskName %s -Action $action -Principal $principal -Settings $settings | Out-Null
-Start-ScheduledTask -TaskName %s
-`, powerShellLiteral(plan.ControllerBinary), powerShellLiteral(args), powerShellLiteral(controllerTaskName(plan.ID)), powerShellLiteral(controllerTaskName(plan.ID))))
+Register-ScheduledTask -TaskPath '\' -TaskName %s -Action $action -Principal $principal -Settings $settings | Out-Null
+`, powerShellLiteral(plan.ControllerBinary), powerShellLiteral(args), powerShellLiteral(controllerTaskName(plan.ID))) +
+		taskLookupScript(`\`, controllerTaskName(plan.ID)) + "$null = $task.Run($null)")
 	if err != nil {
 		return fmt.Errorf("launch independent restart task: %w", err)
 	}
@@ -497,7 +554,11 @@ func RunRestartController(path string) (resultErr error) {
 		return fmt.Errorf("invalid or expired restart plan")
 	}
 	defer func() {
-		_, _ = runPowerShell(fmt.Sprintf("Unregister-ScheduledTask -TaskName %s -Confirm:$false", powerShellLiteral(controllerTaskName(plan.ID))))
+		_, _ = runPowerShell(fmt.Sprintf(`
+$scheduler = New-Object -ComObject Schedule.Service
+$scheduler.Connect()
+$scheduler.GetFolder('\').DeleteTask(%s, 0)
+`, powerShellLiteral(controllerTaskName(plan.ID))))
 	}()
 	result := restartResult{ID: plan.ID}
 	defer func() {
@@ -542,6 +603,9 @@ func RunRestartController(path string) (resultErr error) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	if processExited(supervisor) {
+		return fmt.Errorf("old supervisor exited before task handoff; refusing to stop a different instance")
+	}
 	if err := stopBoundTask(plan.Task, []windows.Handle{main, supervisor}, deadline); err != nil {
 		return err
 	}
@@ -565,20 +629,29 @@ func stopBoundTask(task restartTask, handles []windows.Handle, deadline time.Tim
 	if err := checkRestartTask(task); err != nil {
 		return err
 	}
-	_, err := runPowerShell(fmt.Sprintf("Stop-ScheduledTask -TaskPath %s -TaskName %s", powerShellLiteral(task.Path), powerShellLiteral(task.Name)))
+	if _, err := windows.GUIDFromString(task.InstanceGUID); err != nil {
+		return fmt.Errorf("scheduled-task restart lacks a valid running instance identity")
+	}
+	out, err := boundTaskOperation(task, fmt.Sprintf(`
+$instances = $task.GetInstances(0)
+if ($instances.Count -ne 1) { throw 'The bound task must have exactly one running instance' }
+$instance = $instances.Item(1)
+if ([string]$instance.InstanceGuid -ine %s) { throw 'The bound scheduled-task instance changed during restart' }
+$instance.Stop()
+`, powerShellLiteral(task.InstanceGUID)))
 	if err != nil {
-		return fmt.Errorf("stop current scheduled task: %w", err)
+		return fmt.Errorf("stop current scheduled task: %w: %s", err, out)
 	}
 	for time.Now().Before(deadline) {
 		all := true
 		for _, h := range handles {
 			all = all && processExited(h)
 		}
-		state, err := runPowerShell(fmt.Sprintf("(Get-ScheduledTask -TaskPath %s -TaskName %s).State", powerShellLiteral(task.Path), powerShellLiteral(task.Name)))
+		state, err := boundTaskOperation(task, `if ($task.GetInstances(0).Count -eq 0 -and $task.State -in @(1, 3)) { 'Stopped' } else { 'Running' }`)
 		if err != nil {
-			return err
+			return fmt.Errorf("check stopped scheduled task: %w: %s", err, state)
 		}
-		if all && !strings.EqualFold(strings.TrimSpace(state), "Running") {
+		if all && state == "Stopped" {
 			return nil
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -590,9 +663,12 @@ func startBoundTask(task restartTask) error {
 	if err := checkRestartTask(task); err != nil {
 		return err
 	}
-	_, err := runPowerShell(fmt.Sprintf("Start-ScheduledTask -TaskPath %s -TaskName %s", powerShellLiteral(task.Path), powerShellLiteral(task.Name)))
+	out, err := boundTaskOperation(task, `
+if ($task.State -ne 3 -or $task.GetInstances(0).Count -ne 0) { throw 'The bound task is not ready to start' }
+$null = $task.Run($null)
+`)
 	if err != nil {
-		return fmt.Errorf("start current scheduled task: %w", err)
+		return fmt.Errorf("start current scheduled task: %w: %s", err, out)
 	}
 	return nil
 }
@@ -699,7 +775,8 @@ func supervisorRestartEnvironment(cfg SupervisorConfig) (map[string]string, erro
 	if err != nil {
 		return nil, err
 	}
-	return map[string]string{supervisorIdentityEnv: string(data), supervisorVersionEnv: cfg.Version, supervisorHashEnv: digest, supervisorConfigEnv: cfg.ConfigPath}, nil
+	return map[string]string{supervisorIdentityEnv: string(data), supervisorVersionEnv: cfg.Version, supervisorHashEnv: digest, supervisorConfigEnv: cfg.ConfigPath,
+		restartTaskPathEnv: os.Getenv(restartTaskPathEnv)}, nil
 }
 
 // Kept separate for tests that need a supervised child without an installed task.

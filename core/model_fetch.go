@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"os/exec"
 	"sort"
 	"strings"
 	"time"
@@ -34,6 +36,46 @@ func ModelCatalogKey(baseURL string, headers map[string]string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// ModelCatalogCommand describes a read-only native CLI discovery invocation.
+type ModelCatalogCommand struct {
+	Command   string
+	Arguments []string
+	WorkDir   string
+	Env       []string
+}
+
+func (c ModelCatalogCommand) Key() string {
+	env := make(map[string]string, len(c.Env))
+	for _, entry := range c.Env {
+		if name, value, ok := strings.Cut(entry, "="); ok {
+			switch strings.ToUpper(name) {
+			case "CC_SESSION_KEY", "CC_PROJECT", "CC_DATA_DIR", "PATH":
+				// Engine-injected routing metadata is not a catalog identity.
+			default:
+				env[name] = value
+			}
+		}
+	}
+	data, _ := json.Marshal([]any{c.Command, c.Arguments, c.WorkDir, env})
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func (c ModelCatalogCommand) Output(ctx context.Context, arguments ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, c.Command, append(append([]string(nil), c.Arguments...), arguments...)...)
+	cmd.Dir = c.WorkDir
+	cmd.Env = MergeEnv(os.Environ(), c.Env)
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return nil, &ModelRefreshError{Reason: "timeout"}
+	}
+	if err != nil {
+		return nil, &ModelRefreshError{Reason: "cli"}
+	}
+	return out, nil
+}
+
 // FetchModelCatalog queries a /v1/models-compatible endpoint. Explicit refresh
 // never falls back to configured or built-in models on failure.
 func FetchModelCatalog(ctx context.Context, baseURL string, headers map[string]string) ([]ModelOption, error) {
@@ -47,6 +89,20 @@ func FetchModelCatalog(ctx context.Context, baseURL string, headers map[string]s
 	}
 	u.Path += "/models"
 	u.RawPath, u.Fragment = "", ""
+	return fetchModelCatalog(ctx, u, headers)
+}
+
+// FetchModelCatalogAt uses a configured models endpoint without modifying its
+// path. It is for adapters whose upstream model API is explicitly supplied.
+func FetchModelCatalogAt(ctx context.Context, endpoint string, headers map[string]string) ([]ModelOption, error) {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Fragment != "" {
+		return nil, &ModelRefreshError{Reason: "invalid_endpoint"}
+	}
+	return fetchModelCatalog(ctx, u, headers)
+}
+
+func fetchModelCatalog(ctx context.Context, u *url.URL, headers map[string]string) ([]ModelOption, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}

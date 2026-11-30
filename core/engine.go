@@ -4264,9 +4264,11 @@ func (e *Engine) getOrCreateWorkspaceAgent(workspace string) (Agent, *SessionMan
 	// workspace-specific overrides always win
 	opts["work_dir"] = workspace
 
+	var workspaceModel string
 	if e.projectState != nil {
-		if m := e.projectState.WorkspaceModelOverride(workspace); m != "" {
-			opts["model"] = m
+		workspaceModel = e.projectState.WorkspaceModelOverride(workspace)
+		if workspaceModel != "" {
+			opts["model"] = workspaceModel
 		}
 	}
 
@@ -4327,6 +4329,11 @@ func (e *Engine) getOrCreateWorkspaceAgent(workspace string) (Agent, *SessionMan
 		}
 	}
 
+	if switcher, ok := agent.(ModelSwitcher); ok && workspaceModel != "" {
+		// Reapply explicit selections after provider wiring; some adapters
+		// distinguish runtime selections from the provider's configured default.
+		switcher.SetModel(workspaceModel)
+	}
 	e.restoreAgentPreferences(agent, workspace)
 
 	// Create per-workspace session manager. An empty store path means "no
@@ -7351,8 +7358,12 @@ func (e *Engine) handleCommand(p Platform, msg *Message, raw string) bool {
 		if len(args) == 0 || !strings.EqualFold(args[0], "ls") {
 			e.cancelAutoRetry(msg.SessionKey)
 		}
-	case "provider", "model":
+	case "provider":
 		if len(args) > 0 {
+			e.cancelAutoRetry(msg.SessionKey)
+		}
+	case "model":
+		if len(args) > 0 && !strings.EqualFold(args[0], "refresh") {
 			e.cancelAutoRetry(msg.SessionKey)
 		}
 	}
@@ -10540,18 +10551,22 @@ func (e *Engine) cmdModel(p Platform, msg *Message, args []string) {
 		return
 	}
 
-	switcher, ok := agent.(ModelSwitcher)
-	if !ok {
-		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgModelNotSupported))
-		return
-	}
-
 	if len(args) > 0 && strings.EqualFold(args[0], "refresh") {
 		if len(args) != 1 {
 			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgModelUsage))
 			return
 		}
 		e.cmdModelRefresh(p, msg, agent)
+		return
+	}
+	switcher, ok := agent.(ModelSwitcher)
+	if !ok {
+		if refresher, ok := agent.(ModelRefresher); ok && len(args) == 0 {
+			catalog := e.modelCatalogStore().refreshedModels(modelRefreshScope(agent, refresher))
+			e.reply(p, msg.ReplyCtx, e.readOnlyModelCatalog(catalog.Models))
+			return
+		}
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgModelNotSupported))
 		return
 	}
 
@@ -10805,6 +10820,14 @@ func (e *Engine) cmdReasoning(p Platform, msg *Message, args []string) {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgReasoningNotSupported))
 		return
 	}
+	if err := e.refreshReasoningOptions(agent); err != nil {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgReasoningDiscoveryFailed))
+		return
+	}
+	if len(switcher.AvailableReasoningEfforts()) == 0 {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgReasoningFixedModel))
+		return
+	}
 
 	if len(args) == 0 {
 		if !supportsCards(p) {
@@ -10862,15 +10885,8 @@ func (e *Engine) cmdReasoning(p Platform, msg *Message, args []string) {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgAgentPreferencesSaveFailed))
 		return
 	}
-	e.cancelAutoRetry(msg.SessionKey)
-	e.cleanupInteractiveState(interactiveKey)
-
-	s := sessions.GetOrCreateActive(msg.SessionKey)
-	s.SetAgentSessionID("", "")
-	s.ClearHistory()
-	sessions.Save()
-
-	e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgReasoningChanged, target))
+	reply := e.afterReasoningChange(agent, sessions, interactiveKey, msg.SessionKey)
+	e.reply(p, msg.ReplyCtx, e.i18n.Tf(reply, target))
 }
 
 func (e *Engine) reasoningUsage(efforts []string) string {
@@ -11491,7 +11507,7 @@ func (e *Engine) cmdAllow(p Platform, msg *Message, args []string) {
 }
 
 func (e *Engine) cmdProvider(p Platform, msg *Message, args []string) {
-	agent, sessions, _, err := e.commandContext(p, msg)
+	agent, sessions, interactiveKey, err := e.commandContext(p, msg)
 	if err != nil {
 		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgWsResolutionError, err))
 		return
@@ -11505,7 +11521,7 @@ func (e *Engine) cmdProvider(p Platform, msg *Message, args []string) {
 
 	if len(args) == 0 {
 		if supportsCards(p) {
-			e.replyWithCard(p, msg.ReplyCtx, e.renderProviderCard())
+			e.replyWithCard(p, msg.ReplyCtx, e.renderProviderCard(agent))
 			return
 		}
 
@@ -11582,7 +11598,7 @@ func (e *Engine) cmdProvider(p Platform, msg *Message, args []string) {
 			e.reply(p, msg.ReplyCtx, "Usage: /provider switch <name>")
 			return
 		}
-		e.switchProvider(p, msg, sessions, switcher, args[1])
+		e.switchProvider(p, msg, sessions, interactiveKey, switcher, args[1])
 
 	case "current":
 		current := switcher.GetActiveProvider()
@@ -11593,26 +11609,10 @@ func (e *Engine) cmdProvider(p Platform, msg *Message, args []string) {
 		e.reply(p, msg.ReplyCtx, fmt.Sprintf(e.i18n.T(MsgProviderCurrent), current.Name))
 
 	case "clear", "reset", "none":
-		switcher.SetActiveProvider("")
-		e.cleanupInteractiveState(e.interactiveKeyForSessionKey(msg.SessionKey))
-		{
-			s := sessions.GetOrCreateActive(msg.SessionKey)
-			s.SetAgentSessionID("", "")
-			s.ClearHistory()
-			s.SetActiveProvider("")
-			sessions.Save()
-		}
-		// Only persist to global config when operating on the global agent;
-		// in workspace mode the provider state lives on the per-workspace agent.
-		if sessions == e.sessions && e.providerSaveFunc != nil {
-			if err := e.providerSaveFunc(""); err != nil {
-				slog.Error("failed to save provider", "error", err)
-			}
-		}
-		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgProviderCleared))
+		e.switchProvider(p, msg, sessions, interactiveKey, switcher, "")
 
 	default:
-		e.switchProvider(p, msg, sessions, switcher, args[0])
+		e.switchProvider(p, msg, sessions, interactiveKey, switcher, args[0])
 	}
 }
 
@@ -11754,14 +11754,25 @@ func (e *Engine) resetAllSessions() {
 	e.sessions.Save()
 }
 
-func (e *Engine) switchProvider(p Platform, msg *Message, sessions *SessionManager, switcher ProviderSwitcher, name string) {
-	if !switcher.SetActiveProvider(name) {
+func (e *Engine) switchProvider(p Platform, msg *Message, sessions *SessionManager, interactiveKey string, switcher ProviderSwitcher, name string) {
+	if !e.applyProviderSelection(sessions, interactiveKey, msg.SessionKey, switcher, name) {
 		e.reply(p, msg.ReplyCtx, fmt.Sprintf(e.i18n.T(MsgProviderNotFound), name))
 		return
 	}
-	e.cleanupInteractiveState(e.interactiveKeyForSessionKey(msg.SessionKey))
+	if name == "" {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgProviderCleared))
+		return
+	}
+	e.reply(p, msg.ReplyCtx, fmt.Sprintf(e.i18n.T(MsgProviderSwitched), name))
+}
 
-	s := sessions.GetOrCreateActive(msg.SessionKey)
+func (e *Engine) applyProviderSelection(sessions *SessionManager, interactiveKey, sessionKey string, switcher ProviderSwitcher, name string) bool {
+	if !switcher.SetActiveProvider(name) {
+		return false
+	}
+	e.cancelAutoRetry(sessionKey)
+	e.cleanupInteractiveState(interactiveKey)
+	s := sessions.GetOrCreateActive(sessionKey)
 	s.SetAgentSessionID("", "")
 	s.ClearHistory()
 	// Persist the provider choice so that a subsequent --resume after a
@@ -11781,7 +11792,7 @@ func (e *Engine) switchProvider(p Platform, msg *Message, sessions *SessionManag
 		}
 	}
 
-	e.reply(p, msg.ReplyCtx, fmt.Sprintf(e.i18n.T(MsgProviderSwitched), name))
+	return true
 }
 
 // handlePendingProviderAdd checks for a pending provider add state (from the
@@ -12985,6 +12996,9 @@ func (e *Engine) handleCardNav(action string, sessionKey string) *Card {
 	if prefix == "act" && (cmd == "/mode" || cmd == "/reasoning") {
 		return e.handleAgentPreferenceCardAction(cmd, args, sessionKey)
 	}
+	if cmd == "/provider" {
+		return e.handleProviderCard(prefix == "act", sessionKey, args)
+	}
 
 	if prefix == "act" {
 		e.cancelAutoRetry(sessionKey)
@@ -13030,8 +13044,6 @@ func (e *Engine) handleCardNav(action string, sessionKey string) *Card {
 		return e.renderCurrentCard(sessionKey)
 	case "/history":
 		return e.renderHistoryCard(sessionKey)
-	case "/provider":
-		return e.renderProviderCard()
 	case "/provider/add", "/provider/add-other", "/provider/add-cancel":
 		return e.renderProviderAddCard(sessionKey)
 	case "/cron":
@@ -13211,29 +13223,6 @@ func (e *Engine) executeCardAction(cmd, args, sessionKey string) {
 			return
 		}
 		e.i18n.SetLang(lang)
-
-	case "/provider":
-		if args == "" {
-			return
-		}
-		switcher, ok := e.agent.(ProviderSwitcher)
-		if !ok {
-			return
-		}
-		provName := args
-		if provName == "clear" {
-			provName = ""
-		}
-		if switcher.SetActiveProvider(provName) {
-			e.cleanupInteractiveState(interactiveKey)
-			s := e.sessions.GetOrCreateActive(sessionKey)
-			s.SetAgentSessionID("", "")
-			s.ClearHistory()
-			e.sessions.Save()
-			if e.providerSaveFunc != nil {
-				_ = e.providerSaveFunc(provName)
-			}
-		}
 
 	case "/provider/add":
 		if args == "" {
@@ -13913,6 +13902,11 @@ func (e *Engine) renderModelCard(sessionKey string) *Card {
 
 	switcher, ok := agent.(ModelSwitcher)
 	if !ok {
+		if refresher, ok := agent.(ModelRefresher); ok {
+			catalog := e.modelCatalogStore().refreshedModels(modelRefreshScope(agent, refresher))
+			return NewCard().Title(e.i18n.T(MsgCardTitleModel), "indigo").Markdown(e.readOnlyModelCatalog(catalog.Models)).
+				Buttons(DefaultBtn(e.i18n.T(MsgModelRefreshButton), "cmd:/model refresh"), e.cardBackButton()).Build()
+		}
 		return e.simpleCard(e.i18n.T(MsgCardTitleModel), "indigo", e.i18n.T(MsgModelNotSupported))
 	}
 
@@ -13990,6 +13984,9 @@ func (e *Engine) renderReasoningCard(agent Agent) *Card {
 	}
 
 	efforts := switcher.AvailableReasoningEfforts()
+	if len(efforts) == 0 {
+		return e.simpleCard(e.i18n.T(MsgCardTitleReasoning), "orange", e.i18n.T(MsgReasoningFixedModel))
+	}
 	current := switcher.GetReasoningEffort()
 
 	var sb strings.Builder
@@ -14312,8 +14309,25 @@ func (e *Engine) renderHistoryCard(sessionKey string) *Card {
 		Build()
 }
 
-func (e *Engine) renderProviderCard() *Card {
-	switcher, ok := e.agent.(ProviderSwitcher)
+func (e *Engine) handleProviderCard(apply bool, sessionKey, target string) *Card {
+	agent, sessions, interactiveKey, err := e.agentPreferenceCardContext(sessionKey)
+	if err != nil {
+		return e.simpleCard(e.i18n.T(MsgCardTitleProvider), "red", e.i18n.Tf(MsgWsResolutionError, err))
+	}
+	if switcher, ok := agent.(ProviderSwitcher); ok && apply && target != "" {
+		name := target
+		if target == "clear" {
+			name = ""
+		}
+		if !e.applyProviderSelection(sessions, interactiveKey, sessionKey, switcher, name) {
+			return e.simpleCard(e.i18n.T(MsgCardTitleProvider), "red", e.i18n.Tf(MsgProviderNotFound, target))
+		}
+	}
+	return e.renderProviderCard(agent)
+}
+
+func (e *Engine) renderProviderCard(agent Agent) *Card {
+	switcher, ok := agent.(ProviderSwitcher)
 	if !ok {
 		return e.simpleCard(e.i18n.T(MsgCardTitleProvider), "indigo", e.i18n.T(MsgProviderNotSupported))
 	}

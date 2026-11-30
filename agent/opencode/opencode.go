@@ -35,7 +35,7 @@ type Agent struct {
 	cmd                  string   // CLI binary name, default "opencode"
 	cliExtraArgs         []string // extra args from cmd after the binary name
 	configEnv            []string // env vars from [projects.agent.options.env]
-	agentName            string // passed as --agent to opencode (for plugin-defined agents)
+	agentName            string   // passed as --agent to opencode (for plugin-defined agents)
 	providers            []core.ProviderConfig
 	activeIdx            int
 	sessionEnv           []string
@@ -452,6 +452,32 @@ func (a *Agent) AvailableModels(ctx context.Context) []core.ModelOption {
 		{Name: "openai/gpt-4o", Desc: "GPT-4o"},
 		{Name: "openai/o3", Desc: "OpenAI o3"},
 	}
+}
+
+func (a *Agent) explicitCatalogCommand() core.ModelCatalogCommand {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	env := append([]string(nil), a.configEnv...)
+	env = append(env, a.providerEnvLocked()...)
+	return core.ModelCatalogCommand{Command: a.cmd, Arguments: a.cliExtraArgs, WorkDir: a.workDir, Env: append(env, a.sessionEnv...)}
+}
+
+func (a *Agent) ModelCatalogKey() string { return a.explicitCatalogCommand().Key() }
+
+func (a *Agent) RefreshModels(ctx context.Context) ([]core.ModelOption, error) {
+	out, err := a.explicitCatalogCommand().Output(ctx, "models", "--refresh")
+	if err != nil {
+		return nil, err
+	}
+	var models []core.ModelOption
+	for _, line := range strings.Split(string(out), "\n") {
+		id := strings.TrimSpace(line)
+		provider, model, ok := strings.Cut(id, "/")
+		if ok && provider != "" && model != "" && !strings.ContainsAny(id, " \t\r\x1b") && !strings.Contains(id, "://") {
+			models = append(models, core.ModelOption{Name: id})
+		}
+	}
+	return normalizeModelOptions(models), nil
 }
 
 func (a *Agent) SetSessionEnv(env []string) {

@@ -356,6 +356,7 @@ const (
 	MsgReplyFooterRemaining        MsgKey = "reply_footer_remaining"
 	MsgModelRefreshButton          MsgKey = "model_refresh_button"
 	MsgModelRefreshUnsupported     MsgKey = "model_refresh_unsupported"
+	MsgModelRefreshCLI             MsgKey = "model_refresh_cli"
 	MsgModelRefreshBusy            MsgKey = "model_refresh_busy"
 	MsgModelRefreshFailed          MsgKey = "model_refresh_failed"
 	MsgModelRefreshDone            MsgKey = "model_refresh_done"
@@ -379,6 +380,9 @@ const (
 	MsgModelNotSupported           MsgKey = "model_not_supported"
 	MsgReasoningCurrent            MsgKey = "reasoning_current"
 	MsgReasoningChanged            MsgKey = "reasoning_changed"
+	MsgReasoningNextTurn           MsgKey = "reasoning_next_turn"
+	MsgReasoningDiscoveryFailed    MsgKey = "reasoning_discovery_failed"
+	MsgReasoningFixedModel         MsgKey = "reasoning_fixed_model"
 	MsgReasoningNotSupported       MsgKey = "reasoning_not_supported"
 
 	MsgAgentPreferencesSaveFailed MsgKey = "agent_preferences_save_failed"
@@ -2889,11 +2893,18 @@ var messages = map[MsgKey]map[Language]string{
 		LangSpanish:            "Actualizar lista",
 	},
 	MsgModelRefreshUnsupported: {
-		LangEnglish:            "This agent does not support fetching a model list.",
-		LangChinese:            "当前 Agent 不支持拉取模型列表。",
-		LangTraditionalChinese: "目前 Agent 不支援取得模型列表。",
-		LangJapanese:           "このエージェントはモデル一覧の取得に対応していません。",
-		LangSpanish:            "Este agente no permite obtener la lista de modelos.",
+		LangEnglish:            "No read-only model catalog is available for this agent or provider configuration.",
+		LangChinese:            "当前 Agent 或供应商配置没有可用的只读模型目录。",
+		LangTraditionalChinese: "目前 Agent 或供應商設定沒有可用的唯讀模型目錄。",
+		LangJapanese:           "現在のエージェントまたはプロバイダー設定に参照可能なモデル一覧がありません。",
+		LangSpanish:            "No hay un catálogo de solo lectura para esta configuración de agente o proveedor.",
+	},
+	MsgModelRefreshCLI: {
+		LangEnglish:            "The agent CLI could not list models. Check its version and authentication.",
+		LangChinese:            "Agent CLI 没有返回模型列表，请检查 CLI 版本和登录状态。",
+		LangTraditionalChinese: "Agent CLI 沒有傳回模型清單，請檢查 CLI 版本和登入狀態。",
+		LangJapanese:           "CLI がモデル一覧を取得できませんでした。バージョンと認証を確認してください。",
+		LangSpanish:            "La CLI no pudo listar los modelos. Verifica su versión y autenticación.",
 	},
 	MsgModelRefreshBusy: {
 		LangEnglish:            "A model refresh is already in progress.",
@@ -3055,6 +3066,27 @@ var messages = map[MsgKey]map[Language]string{
 		LangTraditionalChinese: "推理強度已切換為 `%s`，新會話將使用此設定。",
 		LangJapanese:           "推論強度を `%s` に切り替えました。新しいセッションで使用されます。",
 		LangSpanish:            "Esfuerzo de razonamiento cambiado a `%s`. Las nuevas sesiones usarán esta configuración.",
+	},
+	MsgReasoningNextTurn: {
+		LangEnglish:            "Reasoning effort set to `%s` for the next turn. The current turn and conversation are unchanged.",
+		LangChinese:            "推理强度已设为 `%s`，下一轮生效，不影响当前回复或会话。",
+		LangTraditionalChinese: "推理強度已設為 `%s`，下一輪生效，不影響目前回覆或會話。",
+		LangJapanese:           "推論強度を `%s` に設定しました。次のターンから適用され、現在の応答と会話は変わりません。",
+		LangSpanish:            "Esfuerzo de razonamiento fijado en `%s` para el próximo turno. El turno actual y la conversación no cambian.",
+	},
+	MsgReasoningDiscoveryFailed: {
+		LangEnglish:            "Could not verify reasoning levels for the active model. The previous setting is unchanged.",
+		LangChinese:            "无法确认当前模型支持的推理强度，原设置未改变。",
+		LangTraditionalChinese: "無法確認目前模型支援的推理強度，原設定未改變。",
+		LangJapanese:           "現在のモデルの推論強度を確認できませんでした。設定は変更されていません。",
+		LangSpanish:            "No se pudieron verificar los niveles del modelo activo. La configuración anterior no cambia.",
+	},
+	MsgReasoningFixedModel: {
+		LangEnglish:            "The active model does not offer adjustable reasoning levels.",
+		LangChinese:            "当前模型的推理强度不可调整。",
+		LangTraditionalChinese: "目前模型的推理強度不可調整。",
+		LangJapanese:           "現在のモデルでは推論強度を調整できません。",
+		LangSpanish:            "El modelo activo no permite ajustar el esfuerzo de razonamiento.",
 	},
 	MsgAgentPreferencesSaveFailed: {
 		LangEnglish:            "Could not save the setting. The previous state is unchanged; check the service logs.",

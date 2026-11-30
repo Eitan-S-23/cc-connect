@@ -30,17 +30,23 @@ func init() {
 //   - "yolo":      auto-approve all tools (--dangerously-skip-permissions)
 //   - "plan":      read-only plan mode with terminal sandbox constraints (--sandbox)
 type Agent struct {
-	workDir      string
-	model        string
-	mode         string
-	cmd          string   // CLI binary name, default "agy"
-	cliExtraArgs []string // extra args from cmd after the binary name
-	configEnv    []string // env vars from [projects.agent.options.env]
-	timeout      time.Duration
-	providers    []core.ProviderConfig
-	activeIdx    int
-	sessionEnv   []string
-	mu           sync.RWMutex
+	workDir       string
+	model         string
+	modelOverride string
+	modelProvider string
+	effort        string
+	effortModel   string
+	effortKey     string
+	effortLevels  []string
+	mode          string
+	cmd           string   // CLI binary name, default "agy"
+	cliExtraArgs  []string // extra args from cmd after the binary name
+	configEnv     []string // env vars from [projects.agent.options.env]
+	timeout       time.Duration
+	providers     []core.ProviderConfig
+	activeIdx     int
+	sessionEnv    []string
+	mu            sync.RWMutex
 }
 
 func New(opts map[string]any) (core.Agent, error) {
@@ -49,6 +55,7 @@ func New(opts map[string]any) (core.Agent, error) {
 		workDir = "."
 	}
 	model, _ := opts["model"].(string)
+	effort, _ := opts["reasoning_effort"].(string)
 	mode, _ := opts["mode"].(string)
 	mode = normalizeMode(mode)
 	cmd, extraArgs := core.ParseCmdOpts(opts, "agy")
@@ -78,6 +85,7 @@ func New(opts map[string]any) (core.Agent, error) {
 	return &Agent{
 		workDir:      workDir,
 		model:        model,
+		effort:       canonicalEffort(effort),
 		mode:         mode,
 		cmd:          cmd,
 		cliExtraArgs: extraArgs,
@@ -116,14 +124,33 @@ func (a *Agent) GetWorkDir() string {
 func (a *Agent) SetModel(model string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.model = model
+	if a.activeIdx >= 0 && a.activeIdx < len(a.providers) {
+		a.modelOverride = model
+		a.modelProvider = a.providers[a.activeIdx].Name
+	} else {
+		a.model = model
+	}
 	slog.Info("antigravity: model changed", "model", model)
 }
 
 func (a *Agent) GetModel() string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return core.GetProviderModel(a.providers, a.activeIdx, a.model)
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.effectiveModelLocked()
+}
+
+func (a *Agent) effectiveModelLocked() string {
+	model := core.GetProviderModel(a.providers, a.activeIdx, a.model)
+	if a.activeIdx >= 0 && a.activeIdx < len(a.providers) && a.modelOverride != "" && a.providers[a.activeIdx].Name == a.modelProvider {
+		model = a.modelOverride
+	}
+	model = strings.TrimSpace(model)
+	for _, option := range core.GetProviderModels(a.providers, a.activeIdx) {
+		if option.Alias != "" && strings.EqualFold(model, option.Alias) {
+			return option.Name
+		}
+	}
+	return model
 }
 
 func (a *Agent) configuredModels() []core.ModelOption {
@@ -204,7 +231,7 @@ func (a *Agent) SetSessionEnv(env []string) {
 
 func (a *Agent) StartSession(ctx context.Context, sessionID string) (core.AgentSession, error) {
 	a.mu.Lock()
-	model := a.model
+	model := a.effectiveModelLocked()
 	mode := a.mode
 	cmd := a.cmd
 	extraArgs := append([]string{}, a.cliExtraArgs...)
@@ -213,14 +240,14 @@ func (a *Agent) StartSession(ctx context.Context, sessionID string) (core.AgentS
 	extraEnv := append([]string(nil), a.configEnv...)
 	extraEnv = append(extraEnv, a.providerEnvLocked()...)
 	extraEnv = append(extraEnv, a.sessionEnv...)
-	if a.activeIdx >= 0 && a.activeIdx < len(a.providers) {
-		if m := a.providers[a.activeIdx].Model; m != "" {
-			model = m
-		}
-	}
 	a.mu.Unlock()
 
-	return newAntigravitySession(ctx, cmd, extraArgs, workDir, model, mode, sessionID, extraEnv, timeout)
+	session, err := newAntigravitySession(ctx, cmd, extraArgs, workDir, model, mode, sessionID, extraEnv, timeout)
+	if err != nil {
+		return nil, err
+	}
+	session.resolveEffort = func(ctx context.Context) string { return a.turnEffort(ctx, model) }
+	return session, nil
 }
 
 func (a *Agent) ListSessions(_ context.Context) ([]core.AgentSessionInfo, error) {
