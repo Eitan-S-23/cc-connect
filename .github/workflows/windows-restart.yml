@@ -58,6 +58,20 @@ jobs:
           if ($code -eq 0) { throw 'Pre-fix Pi directory regression unexpectedly passed' }
           if (-not (Select-String -Path .cache/evidence/baseline-pi.log -SimpleMatch 'pi: read session dir: open')) { throw 'Pi baseline failed for an unrelated reason' }
           exit 0
+      - name: Verify interrupted model-refresh.2 upgrade recovery on original source
+        run: |
+          $baseline = '.cache/interrupted-upgrade-baseline'
+          git worktree add --detach $baseline 844779bed522c303914fc12b67cd08d486926ae3
+          if ($LASTEXITCODE -ne 0) { throw 'Could not check out the model-refresh.2 source' }
+          $fixture = 'legacy-interrupted-upgrade_windows_test.go'
+          Copy-Item -LiteralPath ".github/fixtures/$fixture" -Destination "$baseline/daemon/$fixture"
+          Push-Location -LiteralPath $baseline
+          try {
+            & "$env:GITHUB_WORKSPACE/.github/windows-ci-command.ps1" legacy-interrupted-upgrade go test -tags 'goolm,no_web' -count=1 -v -timeout 90s ./daemon -run '^TestWindowsLegacyInterruptedUpgradeRecovery$'
+            if ($LASTEXITCODE -ne 0) { throw 'Model-refresh.2 recovery regression failed' }
+          } finally {
+            Pop-Location
+          }
       - name: Windows process, backup and restart regressions
         run: .github/windows-ci-command.ps1 focused go test -tags 'goolm,no_web' -count=1 -v -timeout 12m ./core ./daemon ./cmd/cc-connect -run 'Test(Windows|UpdateTransaction|RestartNotify|CUJ_U1|RunCommandInKillJob|AcquireSupervisor|WaitForSupervisor|AdoptExisting)'
       - name: Build and vet on real Windows

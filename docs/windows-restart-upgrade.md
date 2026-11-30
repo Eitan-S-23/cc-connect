@@ -150,6 +150,44 @@ Publishing a Release does not authorize these steps. No local build, downloaded
 executable copy, alternate update channel, or direct overwrite substitutes for
 the built-in updater and the separate maintenance authorization.
 
+## Existing model-refresh.2 installation after a stop timeout
+
+The old release can boot the installed image after a full task restart but
+leave its receipt `installed`: a completed controller failure still takes
+precedence over activation at startup. A second installation remains blocked.
+`TestWindowsLegacyInterruptedUpgradeRecovery` runs on exact archived `.2`
+source with a real supervisor and child, synthetic files and no scheduled
+task. It verifies this failure and that the same program can mark its own
+receipt healthy on the next boot if the stale controller evidence has been
+archived. It does not establish that a live task is safe to stop.
+
+Only use this maintenance path with explicit authorization for the exact task,
+configuration and evidence directory, and when all of these conditions hold:
+
+1. The completed result belongs to its plan and shows a stop timeout before
+   replacement, with no rollback. The existing `installed` receipt matches the
+   plan's target, version, digest and backup. The actual installed and backup
+   bytes match their recorded digests and the installed image is from the
+   expected published Release.
+2. Revalidate the original task definition and current live instance using its
+   actual ancestry and process creation times. After stopping that exact task,
+   prove the business process, supervisor and old controller have exited and
+   no upgrade is in progress. Do not assume the old `.1` controller saved a
+   task instance GUID or infer one from an old PID.
+3. Archive the complete, finished `.<config basename>.restart` directory to a
+   previously unused sibling, keeping its contents and original ownership.
+   Reject reparse points. Keep `*.updates`, the receipt, executable, launcher,
+   configuration and application data untouched. Start the same original task
+   and let `.2` verify its running image and activate its own receipt.
+4. Confirm the expected supervisor and business instance, a `healthy` receipt,
+   and platform connectivity. If startup fails before the receipt changes,
+   stop that exact attempt and restore the archived directory only if the
+   original slot is still empty and no new operation has begun. If state has
+   changed, retain both forms of evidence and stop for review instead of
+   rewriting the receipt. After recovery, use `/upgrade` to check that the
+   built-in updater can see the new verified Release; this alone does not
+   prove that the old controller can complete the next task handoff.
+
 ## Windows full-suite portability follow-up
 
 The initial native Windows full suite had 56 failing test events, identical on

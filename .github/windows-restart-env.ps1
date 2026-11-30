@@ -25,7 +25,7 @@ foreach ($entry in $outputs.GetEnumerator()) {
  [Environment]::SetEnvironmentVariable($entry.Key,$path,'Process')
  "$($entry.Key)=$path" | Out-File -Encoding utf8 -Append $env:GITHUB_ENV
 }
-foreach ($path in @('.cache/evidence','.cache/baseline','.cache/bin')) { Assert-ProjectPath (Join-Path $projectRoot $path); New-Item -ItemType Directory -Force (Join-Path $projectRoot $path) | Out-Null }
+foreach ($path in @('.cache/evidence','.cache/baseline','.cache/interrupted-upgrade-baseline','.cache/bin')) { Assert-ProjectPath (Join-Path $projectRoot $path); New-Item -ItemType Directory -Force (Join-Path $projectRoot $path) | Out-Null }
 $archive=Join-Path $env:PROJECT_TOOL_CACHE 'go1.26.3.windows-amd64.zip'
 Invoke-WebRequest 'https://go.dev/dl/go1.26.3.windows-amd64.zip' -OutFile $archive
 if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '20d2ceafb4ed41b96b879010927b28bc92a5be57a7c1801ce365a9ca51d3224a') { throw 'Go checksum mismatch' }
