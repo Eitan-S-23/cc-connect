@@ -44,17 +44,8 @@ func TestCmdShell_WaitsForFinalWorkDirAfterProgress(t *testing.T) {
 		fmt.Println(wd)
 		os.Exit(0)
 	}
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	workDir := t.TempDir()
-	releaseFile := filepath.Join(workDir, "release")
-	t.Setenv("CC_SHELL_WORKDIR_RELEASE", releaseFile)
-	p := &shellProgressPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}, releaseFile: releaseFile}
-	e := NewEngine("test", &stubWorkDirAgent{workDir: workDir}, []Platform{p}, "", LangEnglish)
-	t.Cleanup(e.cancel)
-	e.SetShell(self, "-test.run=^TestCmdShell_WaitsForFinalWorkDirAfterProgress$", "")
+	e, p := newShellWorkDirFixture(t, &stubWorkDirAgent{workDir: workDir})
 	msg := &Message{SessionKey: "test:shell:user", Content: "/shell pwd", ReplyCtx: "ctx"}
 	e.cmdShell(p, msg, msg.Content)
 
@@ -66,6 +57,21 @@ func TestCmdShell_WaitsForFinalWorkDirAfterProgress(t *testing.T) {
 	if len(sent) != 2 || !strings.HasPrefix(sent[0], "\u23f3 ") {
 		t.Fatalf("expected progress before final result, got %q", sent)
 	}
+}
+
+func newShellWorkDirFixture(t *testing.T, agent Agent) (*Engine, *shellProgressPlatform) {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	releaseFile := filepath.Join(t.TempDir(), "release")
+	t.Setenv("CC_SHELL_WORKDIR_RELEASE", releaseFile)
+	p := &shellProgressPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}, releaseFile: releaseFile}
+	e := NewEngine("test", agent, []Platform{p}, "", LangEnglish)
+	t.Cleanup(e.cancel)
+	e.SetShell(self, "-test.run=^TestCmdShell_WaitsForFinalWorkDirAfterProgress$", "")
+	return e, p
 }
 
 func waitForShellResult(t *testing.T, p *stubPlatformEngine) string {

@@ -11396,8 +11396,13 @@ func TestCmdShell_EmptyCommand_ShowsUsage(t *testing.T) {
 }
 
 func TestCmdShell_MultiWorkspaceUsesSharedBindingWorkDir(t *testing.T) {
-	p := &stubPlatformEngine{n: "test"}
-	e := NewEngine("test", &stubAgent{}, []Platform{p}, "", LangEnglish)
+	agentName := "test-shell-shared-workdir"
+	RegisterAgent(agentName, func(opts map[string]any) (Agent, error) {
+		workDir, _ := opts["work_dir"].(string)
+		return &namedStubWorkDirAgent{name: agentName, stubWorkDirAgent: stubWorkDirAgent{workDir: workDir}}, nil
+	})
+	t.Cleanup(func() { delete(agentFactories, agentName) })
+	e, p := newShellWorkDirFixture(t, &namedStubWorkDirAgent{name: agentName})
 
 	baseDir := t.TempDir()
 	bindStore := filepath.Join(t.TempDir(), "bindings.json")
@@ -11417,16 +11422,15 @@ func TestCmdShell_MultiWorkspaceUsesSharedBindingWorkDir(t *testing.T) {
 	}
 	e.cmdShell(p, msg, "/shell pwd")
 
-	output := waitForShellResult(t, p)
+	output := waitForShellResult(t, &p.stubPlatformEngine)
 	if !strings.Contains(output, normalizedWsDir) {
 		t.Fatalf("expected shell output to contain shared workspace %q, got %q", normalizedWsDir, output)
 	}
 }
 
 func TestCmdShell_MultiWorkspaceIgnoresMissingSharedBinding(t *testing.T) {
-	p := &stubPlatformEngine{n: "test"}
 	agent := &stubWorkDirAgent{workDir: t.TempDir()}
-	e := NewEngine("test", agent, []Platform{p}, "", LangEnglish)
+	e, p := newShellWorkDirFixture(t, agent)
 
 	baseDir := t.TempDir()
 	bindStore := filepath.Join(t.TempDir(), "bindings.json")
@@ -11448,7 +11452,7 @@ func TestCmdShell_MultiWorkspaceIgnoresMissingSharedBinding(t *testing.T) {
 	// contain the resolved missing path.
 	expectedResolved := normalizeWorkspacePath(agent.workDir)
 	missingResolved := normalizeWorkspacePath(missingDir)
-	output := waitForShellResult(t, p)
+	output := waitForShellResult(t, &p.stubPlatformEngine)
 	if !strings.Contains(output, agent.workDir) && !strings.Contains(output, expectedResolved) {
 		t.Fatalf("expected shell output to fall back to agent work dir %q (resolved %q), got %q", agent.workDir, expectedResolved, output)
 	}
