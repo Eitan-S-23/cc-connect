@@ -18,6 +18,14 @@ for the default regressions.
 
 - Use the same effective `GOOGLE_GEMINI_BASE_URL` and API key as a turn. Agy's
   `models` command reports the native catalog, not a custom provider's catalog.
+- Map the active provider's nonempty `BaseURL` to `GOOGLE_GEMINI_BASE_URL`
+  unchanged, just as `APIKey` maps to `GEMINI_API_KEY`. Ordinary `/provider add
+  <name> <api_key> [base_url]` must work without JSON or duplicate `env` entries.
+  Explicit provider `Env` overrides these fields, and session env overrides
+  provider env. Empty fields preserve the configured/inherited fallback. Never
+  append `/v1`, mutate the parent environment, or retain the previous provider's
+  address after switching or clearing. Model refresh and reasoning probes use
+  the same precedence as new and resumed turns.
 - Probe `--model <id> --effort <level> -p /effort` with JSON output. Accept only
   zero-turn evidence. A rejected `max` can advertise a concrete level list;
   generic errors are not evidence. A saved, unverified level needs only its
@@ -36,6 +44,7 @@ for the default regressions.
 ## Regression Points
 
 Run `TestAgyRefreshUsesActiveProviderCatalog`, `TestAgyCatalogFailureLeavesNoPartialModels`,
+`TestAgyProviderBaseURLReachesTurnAndReasoning`,
 `TestAntigravityCatalogAndTurnFlags`, `TestAgyTurnEmitsOneTerminalEvent`, and
 `TestAgyStdoutFailureStopsChildAndOnlyReportsError`. Wait for the reader before
 counting terminal events; seeing `EventError` first does not prove there is no

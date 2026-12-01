@@ -37,7 +37,7 @@ func TestAgyRefreshUsesActiveProviderCatalog(t *testing.T) {
 	a := &Agent{
 		cmd: "must-not-run-agy-models", workDir: t.TempDir(), activeIdx: 0,
 		configEnv: []string{"GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:1", "GEMINI_API_KEY=inactive-key"},
-		providers: []core.ProviderConfig{{APIKey: "fixture-key", Env: map[string]string{"GOOGLE_GEMINI_BASE_URL": server.URL + "/tenant/v1beta/"}}},
+		providers: []core.ProviderConfig{{APIKey: "fixture-key", BaseURL: server.URL + "/tenant/v1beta/"}},
 	}
 	models, err := a.RefreshModels(t.Context())
 	if err != nil {
