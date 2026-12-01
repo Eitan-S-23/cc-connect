@@ -22,6 +22,13 @@ Feishu open IDs differ across applications: verify the actor independently in
 each bot; do not equate open IDs between apps. Card clicks use the clicker's
 identity, never the card owner's. Changing an inbox invalidates incoming links.
 
+Feishu/Lark lifecycle callbacks must report `dispatchPlatform()`, the exact
+platform object registered with the engine, for both readiness and unavailability.
+Interactive cards wrap the base platform; reporting the base object creates a
+different readiness-map entry and makes an online bot fail live relay admission.
+Shared WebSocket members, late joiners and reconnects obey the same identity
+contract. Keep readiness checks intact so disconnected targets remain rejected.
+
 Live dispatch reserves the entire target project only when no activity exists.
 Normal session locks and old relay calls participate even while the switch is
 off, so turning it on cannot hide existing work. Teardown holds activity until

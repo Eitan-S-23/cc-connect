@@ -579,7 +579,7 @@ func (p *Platform) notifyUnavailable(err error) {
 	handler := p.lifecycleHandler
 	p.mu.Unlock()
 	if handler != nil {
-		handler.OnPlatformUnavailable(p, err)
+		handler.OnPlatformUnavailable(p.dispatchPlatform(), err)
 	}
 }
 
@@ -593,7 +593,7 @@ func (p *Platform) notifyReady() {
 	handler := p.lifecycleHandler
 	p.mu.Unlock()
 	if handler != nil {
-		handler.OnPlatformReady(p)
+		handler.OnPlatformReady(p.dispatchPlatform())
 	}
 }
 

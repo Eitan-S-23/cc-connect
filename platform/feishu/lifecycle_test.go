@@ -10,10 +10,63 @@ import (
 
 var _ core.AsyncRecoverablePlatform = (*Platform)(nil)
 
-type lifecycleRecorder struct{ ready, unavailable int }
+type lifecycleRecorder struct {
+	ready, unavailable                   int
+	readyPlatforms, unavailablePlatforms []core.Platform
+}
 
-func (r *lifecycleRecorder) OnPlatformReady(core.Platform)              { r.ready++ }
-func (r *lifecycleRecorder) OnPlatformUnavailable(core.Platform, error) { r.unavailable++ }
+func (r *lifecycleRecorder) OnPlatformReady(p core.Platform) {
+	r.ready++
+	r.readyPlatforms = append(r.readyPlatforms, p)
+}
+func (r *lifecycleRecorder) OnPlatformUnavailable(p core.Platform, _ error) {
+	r.unavailable++
+	r.unavailablePlatforms = append(r.unavailablePlatforms, p)
+}
+
+func TestLifecycle_UsesRegisteredPlatformIdentity(t *testing.T) {
+	for _, name := range []string{"feishu", "lark"} {
+		for _, cards := range []bool{false, true} {
+			label := "plain"
+			if cards {
+				label = "cards"
+			}
+			t.Run(name+"/"+label, func(t *testing.T) {
+				p, err := newPlatform(name, "http://127.0.0.1:1", map[string]any{
+					"app_id": "lifecycle-fixture", "app_secret": "fixture-only",
+					"enable_feishu_card": cards, "allow_from": "admin",
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				base := lifecyclePlatformBase(p)
+				r := &lifecycleRecorder{}
+				base.SetLifecycleHandler(r)
+				g := &sharedWSGroup{platforms: []*Platform{base}}
+				g.setLifecycle(true, nil)
+				g.setLifecycle(false, errors.New("disconnect"))
+				g.setLifecycle(true, nil)
+				g.stopLifecycle(errors.New("stop"))
+				g.setLifecycle(true, nil)
+				if r.ready != 2 || r.unavailable != 2 {
+					t.Fatalf("ready=%d unavailable=%d", r.ready, r.unavailable)
+				}
+				for _, reported := range append(r.readyPlatforms, r.unavailablePlatforms...) {
+					if reported != p {
+						t.Fatalf("lifecycle reported %T %p, want registered platform %T %p", reported, reported, p, p)
+					}
+				}
+			})
+		}
+	}
+}
+
+func lifecyclePlatformBase(p core.Platform) *Platform {
+	if wrapped, ok := p.(*interactivePlatform); ok {
+		return wrapped.Platform
+	}
+	return p.(*Platform)
+}
 
 func TestLifecycle_DeduplicatesAndResets(t *testing.T) {
 	p := &Platform{}

@@ -21,6 +21,15 @@ events, and assert actual target output before producing the final EventResult.
 - Delayed inbox delivery: new user turns are rejected without queueing; both
   successful and failed delivery leave the next normal turn free of stale input.
 - Legacy relay tests continue to pass with default off.
+- `TestLifecycle_UsesRegisteredPlatformIdentity` checks the actual Feishu/Lark
+  constructor with cards enabled and disabled, including disconnect/reconnect
+  and shutdown callbacks. Assert object identity, not only the platform name.
+- `TestRelayLive_FeishuCardReadinessAndMutualBindings` uses three real Feishu
+  card adapters with a local HTTP transport fixture and real engines. Register
+  inboxes and all six directed links through commands; verify returned receipts
+  and target inbox output in all directions, offline rejection without agent
+  execution, and recovery for primary and late-joining shared-connection peers.
+  Never set the engine's readiness map directly in this regression.
 
 CI runs `go test -race -tags goolm -count=1 -timeout 10m ./...` and explicit CUJs,
 then cross builds all six existing release targets. Local execution of tests

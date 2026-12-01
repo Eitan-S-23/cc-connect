@@ -103,6 +103,7 @@ jobs:
           test -z "$(gofmt -l core/agent_preferences.go core/agent_preferences_test.go core/projectstate.go core/dir_list.go core/dir_list_test.go core/cuj_test.go core/engine.go core/i18n.go core/notify.go core/updater_fork_test.go platform/feishu/card.go platform/feishu/card_test.go platform/feishu/dir_list_test.go platform/feishu/feishu.go)"
           test -z "$(gofmt -l core/recovery_history*.go core/retry_support*.go core/session_recovery*.go cmd/cc-connect/retry_contract_test.go agent/tmux/recovery_retry_test.go agent/*/session.go)"
           test -z "$(gofmt -l agent/antigravity/*.go core/engine_test.go core/shell_workdir_test.go)"
+          test -z "$(gofmt -l platform/feishu/lifecycle_test.go platform/feishu/relay_readiness_test.go)"
 
       - name: Require tmux for real recovery window tests
         run: |
@@ -123,6 +124,9 @@ jobs:
 
       - name: Run full repository race tests
         run: bash .github/ci-command.sh tests go test -json -race -tags goolm -count=1 -timeout 10m ./...
+
+      - name: Verify Feishu card readiness and mutual live relay
+        run: bash .github/ci-command.sh feishu-relay go test -json -race -tags goolm -count=1 -timeout 1m ./platform/feishu -run 'TestLifecycle_UsesRegisteredPlatformIdentity|TestRelayLive_FeishuCardReadinessAndMutualBindings'
 
       - name: Verify all-agent recovery and successful automatic continuation
         run: |
@@ -153,7 +157,7 @@ jobs:
       - name: Record recovery, retry and CUJ results
         if: always()
         run: |
-          for label in recovery-retry-contracts tmux-recovery cuj; do
+          for label in recovery-retry-contracts tmux-recovery cuj feishu-relay; do
             python3 -B .github/summarize-restart-tests.py ".cache/verification/$label.log"
           done
 
