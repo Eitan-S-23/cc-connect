@@ -102,7 +102,7 @@ jobs:
           test -z "$(gofmt -l core/relay*.go core/session.go core/message.go core/interfaces.go core/auto_retry.go core/webhook.go config/config.go cmd/cc-connect/main.go platform/feishu/relay_live_test.go)"
           test -z "$(gofmt -l core/agent_preferences.go core/agent_preferences_test.go core/projectstate.go core/dir_list.go core/dir_list_test.go core/cuj_test.go core/engine.go core/i18n.go core/notify.go core/updater_fork_test.go platform/feishu/card.go platform/feishu/card_test.go platform/feishu/dir_list_test.go platform/feishu/feishu.go)"
           test -z "$(gofmt -l core/recovery_history*.go core/retry_support*.go core/session_recovery*.go cmd/cc-connect/retry_contract_test.go agent/tmux/recovery_retry_test.go agent/*/session.go)"
-          test -z "$(gofmt -l agent/antigravity/*.go)"
+          test -z "$(gofmt -l agent/antigravity/*.go core/engine_test.go core/shell_workdir_test.go)"
 
       - name: Require tmux for real recovery window tests
         run: |
