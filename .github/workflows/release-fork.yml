@@ -137,15 +137,22 @@ jobs:
           set -euo pipefail
           test "$(id -u)" -ne 0
           bash .github/ci-command.sh cuj go test -json -race -tags goolm -count=1 ./core -run TestCUJ
-          go test -race -tags goolm -count=1 -v ./core -run '^TestDirListCardAction_UnreadableChildPreservesSessionAndRetry$' | tee .cache/permission.log
-          grep -q '^--- PASS: TestDirListCardAction_UnreadableChildPreservesSessionAndRetry' .cache/permission.log
-          CC_DIR_LIST_SMOKE_DIR="$GITHUB_WORKSPACE/.." go test -race -tags goolm -count=1 -v ./core -run '^TestDirListCardAction_RealFilesystemSmoke$' | tee .cache/directory-smoke.log
-          grep -q '^--- PASS: TestDirListCardAction_RealFilesystemSmoke' .cache/directory-smoke.log
+          bash .github/ci-command.sh permission go test -race -tags goolm -count=1 -v ./core -run '^TestDirListCardAction_UnreadableChildPreservesSessionAndRetry$'
+          grep -q '^--- PASS: TestDirListCardAction_UnreadableChildPreservesSessionAndRetry' .cache/verification/permission.log
+          CC_DIR_LIST_SMOKE_DIR="$(dirname "$GITHUB_WORKSPACE")" bash .github/ci-command.sh directory-smoke go test -race -tags goolm -count=1 -v ./core -run '^TestDirListCardAction_RealFilesystemSmoke$'
+          grep -q '^--- PASS: TestDirListCardAction_RealFilesystemSmoke' .cache/verification/directory-smoke.log
 
       - name: Record Linux test results and skips
         if: always()
         run: |
-          for label in default-tests tests recovery-retry-contracts tmux-recovery cuj; do
+          for label in default-tests tests; do
+            python3 -B .github/summarize-restart-tests.py ".cache/verification/$label.log"
+          done
+
+      - name: Record recovery, retry and CUJ results
+        if: always()
+        run: |
+          for label in recovery-retry-contracts tmux-recovery cuj; do
             python3 -B .github/summarize-restart-tests.py ".cache/verification/$label.log"
           done
 
@@ -154,10 +161,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: linux-recovery-retry-evidence
-          path: |
-            .cache/verification/
-            .cache/permission.log
-            .cache/directory-smoke.log
+          path: .cache/verification/
           if-no-files-found: error
           retention-days: 14
 
