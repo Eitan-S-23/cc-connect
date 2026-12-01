@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -137,7 +138,7 @@ func TestRecoverySessionRejectsSelectionOrBindingChangedDuringExport(t *testing.
 			}
 			current := e.sessions.GetOrCreateActive("test:user")
 			target := recoveryTarget{ID: "broken-thread", Name: source.GetName(), Provider: source.GetActiveProvider()}
-			if e.sessions.newRecoverySession("test:user", source, "broken-thread", target, "prior work") != nil ||
+			if e.sessions.newRecoverySession("test:user", source, "broken-thread", target, SessionRecoveryContext{Text: "prior work"}, source.GetExplicitActivatedAt()) != nil ||
 				e.sessions.GetOrCreateActive("test:user") != current {
 				t.Fatal("recovery overrode a newer session selection or binding")
 			}
@@ -208,7 +209,7 @@ func TestRecoveryOfferOnlyForSupportedErrorAndIncludesPinnedButton(t *testing.T)
 	}
 	for _, element := range p.sentCards[0].Elements {
 		if actions, ok := element.(CardActions); ok && len(actions.Buttons) == 1 &&
-			actions.Buttons[0].Value == "cmd:/recover broken-thread" {
+			actions.Buttons[0].Value == recoveryAction("broken-thread", source) {
 			return
 		}
 	}
@@ -300,7 +301,7 @@ func TestRecoveryModeCardOffersPerRowRecoverButton(t *testing.T) {
 	if got := countCardActionValues(card, "cmd:/recover "); got != 2 {
 		t.Fatalf("recover buttons = %d, want 2", got)
 	}
-	if _, ok := findCardAction(card, "cmd:/recover older-thread"); !ok {
+	if _, ok := findCardAction(card, recoveryAction("older-thread", e.sessions.GetOrCreateActive("test:user"))); !ok {
 		t.Fatal("older session has no recover button")
 	}
 	if _, ok := findCardAction(card, "nav:/list 1"); !ok {
@@ -375,5 +376,63 @@ func TestRecoveryTargetHonorsConversationOwnership(t *testing.T) {
 	got, err = e.matchRecoveryTarget(a, e.sessions, "test:mine", "other")
 	if err != nil || got != nil {
 		t.Fatal("another conversation's session was exposed", got, err)
+	}
+}
+
+func TestRecoverySyntheticCompletionRetainsPendingContext(t *testing.T) {
+	a := &recoveryTestAgent{}
+	e, p, source := newRecoveryTestEngine(t, a)
+	source.RecoveryContext = "pending recovered context"
+	e.ReceiveMessage(p, recoveryUserMessage("first request"))
+	waitAttentionSessionIdle(t, e, "test:user")
+	a.mu.Lock()
+	s := a.live[0]
+	a.mu.Unlock()
+	s.mu.Lock()
+	s.pendingEvents = []Event{{Type: EventResult, Done: true, Synthetic: true}}
+	s.mu.Unlock()
+	e.ReceiveMessage(p, recoveryUserMessage("attempt again"))
+	waitAttentionSessionIdle(t, e, "test:user")
+	if !source.hasRecoveryContext() {
+		t.Fatal("synthetic completion discarded pending recovered context")
+	}
+	reloaded := NewSessionManager(e.sessions.storePath).GetOrCreateActive("test:user")
+	if !reloaded.hasRecoveryContext() {
+		t.Fatal("pending context did not survive reload")
+	}
+}
+
+type unsafeResumeAgent struct {
+	*recoveryTestAgent
+	freshStarts int
+}
+
+func (a *unsafeResumeAgent) StartSession(ctx context.Context, id string) (AgentSession, error) {
+	if id != "" {
+		return nil, ErrSessionResumeUnsafe
+	}
+	a.freshStarts++
+	return a.recoveryTestAgent.StartSession(ctx, id)
+}
+
+func TestRecoveryUnsafeResumeRetainsSelectionAndPendingContextCanRestart(t *testing.T) {
+	for _, pending := range []bool{false, true} {
+		t.Run(fmt.Sprint(pending), func(t *testing.T) {
+			a := &unsafeResumeAgent{recoveryTestAgent: &recoveryTestAgent{}}
+			e, p, source := newRecoveryTestEngine(t, a)
+			if pending {
+				source.RecoveryContext = "pending requirement"
+				source.RecoveredFrom = "earlier"
+			}
+			e.ReceiveMessage(p, recoveryUserMessage("continue task"))
+			waitAttentionSessionIdle(t, e, "test:user")
+			if pending {
+				if a.freshStarts != 1 || source.hasRecoveryContext() {
+					t.Fatal("pending context could not complete in a fresh backend")
+				}
+			} else if a.freshStarts != 0 || source.GetAgentSessionID() != "broken-thread" {
+				t.Fatal("unverifiable backend identity silently replaced the selected session")
+			}
+		})
 	}
 }

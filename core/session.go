@@ -32,8 +32,9 @@ type Session struct {
 	PastAgentSessionIDs []string `json:"past_agent_session_ids,omitempty"`
 	// RecoveryContext is a pending readable export, not backend encrypted state.
 	// Retain it until a successful turn has a durable backend session ID.
-	RecoveredFrom   string `json:"recovered_from,omitempty"`
-	RecoveryContext string `json:"recovery_context,omitempty"`
+	RecoveredFrom     string `json:"recovered_from,omitempty"`
+	RecoveryContext   string `json:"recovery_context,omitempty"`
+	RecoveryTruncated bool   `json:"recovery_truncated,omitempty"`
 	// ActiveProvider is the agent provider name that was active when this
 	// session last took a turn. It is restored before --resume so that a
 	// cc-connect process restart does not silently drop a user's
@@ -839,6 +840,7 @@ func (sm *SessionManager) saveLocked() {
 			PastAgentSessionIDs: append([]string(nil), s.PastAgentSessionIDs...),
 			RecoveredFrom:       s.RecoveredFrom,
 			RecoveryContext:     s.RecoveryContext,
+			RecoveryTruncated:   s.RecoveryTruncated,
 			ActiveProvider:      s.ActiveProvider,
 			History:             append([]HistoryEntry(nil), s.History...),
 			CreatedAt:           s.CreatedAt,

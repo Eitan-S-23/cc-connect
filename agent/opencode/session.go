@@ -24,6 +24,7 @@ import (
 // Each Send() launches a new `opencode run --format json` process
 // with --session for conversation continuity.
 type opencodeSession struct {
+	core.RetrySupport
 	cmd               string
 	extraArgs         []string // extra args from cmd, prepended before opencode args
 	workDir           string
@@ -38,6 +39,7 @@ type opencodeSession struct {
 	wg                sync.WaitGroup
 	alive             atomic.Bool
 	expectingContinue atomic.Bool // true when compaction_continue received, waiting for next step
+	turnFailed        atomic.Bool
 	resultSent        atomic.Bool // true when EventResult has been sent for this turn
 }
 
@@ -66,6 +68,9 @@ func newOpencodeSession(ctx context.Context, cmd string, extraArgs []string, wor
 }
 
 func (s *opencodeSession) Send(prompt string, messageID string, images []core.ImageAttachment, files []core.FileAttachment) error {
+	s.BeginRetryWork()
+	defer s.EndRetryWork()
+
 	if len(files) > 0 {
 		filePaths := core.SaveFilesToDisk(s.workDir, messageID, files)
 		prompt = core.AppendFileRefs(prompt, filePaths)
@@ -79,6 +84,7 @@ func (s *opencodeSession) Send(prompt string, messageID string, images []core.Im
 	}
 
 	s.resultSent.Store(false)
+	s.turnFailed.Store(false)
 	s.expectingContinue.Store(false)
 
 	chatID := s.CurrentSessionID()
@@ -109,6 +115,7 @@ func (s *opencodeSession) Send(prompt string, messageID string, images []core.Im
 		return fmt.Errorf("opencodeSession: start: %w", err)
 	}
 
+	s.BeginRetryWork()
 	s.wg.Add(1)
 	go s.readLoop(cmd, stdout, &stderrBuf)
 
@@ -192,8 +199,8 @@ func (s *opencodeSession) buildRunArgs(prompt string, imagePaths []string, chatI
 }
 
 func (s *opencodeSession) readLoop(cmd *exec.Cmd, stdout io.ReadCloser, stderrBuf *bytes.Buffer) {
+	defer s.EndRetryWork()
 	defer s.wg.Done()
-	defer func() { _ = cmd.Wait() }()
 
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 0, 64*1024), 10*1024*1024)
@@ -213,6 +220,7 @@ func (s *opencodeSession) readLoop(cmd *exec.Cmd, stdout io.ReadCloser, stderrBu
 		s.handleEvent(raw)
 	}
 
+	exitErr := cmd.Wait()
 	if err := scanner.Err(); err != nil {
 		slog.Error("opencodeSession: scanner error", "error", err)
 		evt := core.Event{Type: core.EventError, Error: fmt.Errorf("read stdout: %w", err)}
@@ -225,6 +233,12 @@ func (s *opencodeSession) readLoop(cmd *exec.Cmd, stdout io.ReadCloser, stderrBu
 	}
 
 	stderrMsg := stderrBuf.String()
+	if exitErr != nil && stderrMsg == "" && s.turnFailed.Load() {
+		return // The structured failure already carries the real provider error.
+	}
+	if stderrMsg == "" && exitErr != nil {
+		stderrMsg = exitErr.Error()
+	}
 	if stderrMsg != "" {
 		slog.Error("opencodeSession: process error", "stderr", truncate(stderrMsg, 500))
 		if strings.Contains(stderrMsg, "Session not found") {
@@ -338,7 +352,7 @@ func (s *opencodeSession) handleToolUse(raw map[string]any) {
 		}
 
 		output, _ := state["output"].(string)
-		resultEvt := core.Event{Type: core.EventToolResult, ToolName: toolName, Content: truncate(output, 500)}
+		resultEvt := core.Event{Type: core.EventToolResult, ToolName: toolName, Content: truncate(output, 500), ToolStatus: status}
 		select {
 		case s.events <- resultEvt:
 		case <-s.ctx.Done():
@@ -414,6 +428,7 @@ func (s *opencodeSession) handleReasoning(raw map[string]any) {
 }
 
 func (s *opencodeSession) handleError(raw map[string]any) {
+	s.turnFailed.Store(true)
 	errMsg := extractErrorMessage(raw)
 	slog.Error("opencodeSession: agent error", "error", errMsg)
 	evt := core.Event{Type: core.EventError, Error: fmt.Errorf("%s", errMsg)}
@@ -466,6 +481,7 @@ func extractErrorMessage(raw map[string]any) string {
 }
 
 func (s *opencodeSession) handleStepStart(raw map[string]any) {
+	s.turnFailed.Store(false)
 	sessionID, _ := raw["sessionID"].(string)
 	if sessionID == "" {
 		part, _ := raw["part"].(map[string]any)
@@ -499,7 +515,7 @@ func (s *opencodeSession) sendEventResult() {
 	}
 	s.resultSent.Store(true)
 	sid := s.CurrentSessionID()
-	evt := core.Event{Type: core.EventResult, SessionID: sid, Done: true}
+	evt := core.Event{Type: core.EventResult, SessionID: sid, Done: true, Synthetic: s.turnFailed.Load()}
 	select {
 	case s.events <- evt:
 	case <-s.ctx.Done():
@@ -547,3 +563,5 @@ func truncate(s string, maxRunes int) string {
 	}
 	return string([]rune(s)[:maxRunes]) + "..."
 }
+
+var _ core.RateLimitRetrySession = (*opencodeSession)(nil)

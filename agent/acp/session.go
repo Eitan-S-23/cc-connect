@@ -23,6 +23,7 @@ import (
 const toolInputCacheMaxEntries = 1000
 
 type acpSession struct {
+	core.RetrySupport
 	workDir string
 	events  chan core.Event
 	ctx     context.Context
@@ -536,8 +537,10 @@ func (s *acpSession) handlePermissionRequest(id json.RawMessage, params json.Raw
 	// but tool_call_update (which arrives right after) has the real input.
 	// Emit in a goroutine so we don't block the read loop, and wait briefly
 	// for tool_call_update to populate the cache.
+	s.BeginRetryWork()
 	s.wg.Add(1)
 	go func() {
+		defer s.EndRetryWork()
 		defer s.wg.Done()
 		for i := 0; i < 10; i++ {
 			s.toolInputMu.Lock()
@@ -588,6 +591,9 @@ func (s *acpSession) emit(ev core.Event) {
 }
 
 func (s *acpSession) Send(prompt string, messageID string, images []core.ImageAttachment, files []core.FileAttachment) error {
+	s.BeginRetryWork()
+	defer s.EndRetryWork()
+
 	if !s.alive.Load() {
 		return fmt.Errorf("acp: session closed")
 	}
@@ -782,3 +788,5 @@ func summarizeACPToolInput(kind string, raw json.RawMessage) string {
 	b, _ := json.MarshalIndent(m, "", "  ")
 	return string(b)
 }
+
+var _ core.RateLimitRetrySession = (*acpSession)(nil)

@@ -146,6 +146,34 @@ func New(opts map[string]any) (core.Agent, error) {
 func (a *Agent) Name() string { return "tmux" }
 
 func (a *Agent) StartSession(ctx context.Context, sessionID string) (core.AgentSession, error) {
+	return a.startSession(ctx, sessionID, false)
+}
+
+func (a *Agent) ValidateRecoverySession() error {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if strings.TrimSpace(a.initCmd) == "" {
+		return fmt.Errorf("tmux: configure init_command to start the agent in a fresh recovery window")
+	}
+	// Simple executable commands can be checked without launching the agent.
+	// Shell compositions are checked when tmux executes them in the new pane.
+	first := strings.Fields(a.initCmd)[0]
+	if !strings.ContainsAny(a.initCmd, "='\"$();|&<>") && first != "exec" && first != "command" {
+		if _, err := exec.LookPath(first); err != nil {
+			return fmt.Errorf("tmux: init_command executable %q is unavailable: %w", first, err)
+		}
+	}
+	return nil
+}
+
+func (a *Agent) StartRecoverySession(ctx context.Context) (core.AgentSession, error) {
+	if err := a.ValidateRecoverySession(); err != nil {
+		return nil, err
+	}
+	return a.startSession(ctx, "", true)
+}
+
+func (a *Agent) startSession(ctx context.Context, sessionID string, recovery bool) (core.AgentSession, error) {
 	a.mu.RLock()
 	sessionName := a.sessionName
 	pane := a.pane
@@ -168,9 +196,51 @@ func (a *Agent) StartSession(ctx context.Context, sessionID string) (core.AgentS
 	//   - else: the legacy session:pane target.
 	// windowForSession may allocate a fresh window name when sessionID is empty;
 	// the returned ID is persisted by the engine so resumes reuse the same window.
-	windowName, effectiveSessionID := a.windowForSession(sessionName, pane, workDir, sessionID)
+	var windowName, effectiveSessionID string
+	if recovery {
+		windowName = "cc-recover-" + core.GenerateToken(16)
+		effectiveSessionID = windowName
+	} else {
+		windowName, effectiveSessionID = a.windowForSession(sessionName, pane, workDir, sessionID)
+	}
 	sessionID = effectiveSessionID
 	target := sessionName + ":" + windowName
+	if recovery {
+		// Run init_command as the pane's foreground command. Typing it into a
+		// shell cannot distinguish a live agent from 'command not found'.
+		args := []string{"new-window", "-d", "-t", sessionName + ":", "-n", windowName}
+		if !tmuxSessionExists(sessionName) {
+			if !autoCreate {
+				return nil, fmt.Errorf("tmux: session %q does not exist and auto_create is disabled", sessionName)
+			}
+			args = []string{"new-session", "-d", "-s", sessionName, "-n", windowName}
+		}
+		if workDir != "" && workDir != "." {
+			args = append(args, "-c", workDir)
+		}
+		args = append(args, initCmd)
+		if output, err := exec.CommandContext(ctx, "tmux", args...).CombinedOutput(); err != nil {
+			return nil, fmt.Errorf("tmux: start recovery init_command: %w: %s", err, strings.TrimSpace(string(output)))
+		}
+		if startupWaitMs > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(time.Duration(startupWaitMs) * time.Millisecond):
+			}
+		}
+		status, err := exec.CommandContext(ctx, "tmux", "display-message", "-p", "-t", target, "#{pane_dead}").Output()
+		if err != nil || strings.TrimSpace(string(status)) == "1" {
+			return nil, fmt.Errorf("tmux: recovery init_command is not running; check init_command and startup_wait_ms")
+		}
+		if _, err := capturePane(target); err != nil {
+			return nil, fmt.Errorf("tmux: recovery init_command exited before accepting input; check init_command and startup_wait_ms: %w", err)
+		}
+		return newTmuxSession(ctx, target, sessionID, promptPat, time.Duration(pollMs)*time.Millisecond, stripInputBlock, stripPatterns, workDir)
+	}
+	if strings.HasPrefix(sessionID, "cc-recover-") && !tmuxWindowExists(target) {
+		return nil, fmt.Errorf("tmux: recovery window %q no longer exists; use /recover to prepare a new window", windowName)
+	}
 
 	sessionExists := tmuxSessionExists(sessionName)
 	windowExists := sessionExists && tmuxWindowExists(target)
@@ -239,6 +309,10 @@ func (a *Agent) resolveTarget(sessionName, pane, workDir string) (target, window
 // name doubles as the agent session ID (persisted by the engine for resumes).
 // When disabled, behaviour is unchanged (per-workDir window or legacy pane).
 func (a *Agent) windowForSession(sessionName, pane, workDir, sessionID string) (windowName, effectiveID string) {
+	// Recovery windows stay isolated when resumed, even in shared-pane mode.
+	if strings.HasPrefix(sessionID, "cc-recover-") && sanitizeWindowName(sessionID) == sessionID {
+		return sessionID, sessionID
+	}
 	if a.windowPerSession {
 		if sessionID != "" {
 			return sessionID, sessionID
@@ -247,7 +321,7 @@ func (a *Agent) windowForSession(sessionName, pane, workDir, sessionID string) (
 		return name, name
 	}
 	_, windowName = a.resolveTarget(sessionName, pane, workDir)
-	return windowName, sessionID
+	return windowName, windowName
 }
 
 // allocateWindowName returns a fresh window name not currently present in the

@@ -2,9 +2,14 @@ package pi
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/chenhg5/cc-connect/core"
 )
 
 // ── buildJSONArgs (Issue #1723) ────────────────────────────────
@@ -342,5 +347,49 @@ func TestComposeRPCPrompt_AcceptsNULInOriginalPrompt(t *testing.T) {
 	got := composeRPCPrompt(prompt, []string{"/tmp/x.png"})
 	if !strings.Contains(got, "hi\x00there") {
 		t.Errorf("NUL stripped from prompt: %q", got)
+	}
+}
+func TestRPCRetryWaitsForPromptReplyAndNativeRetries(t *testing.T) {
+	s := &piSession{rpc: true, ctx: context.Background(), events: make(chan core.Event, 32)}
+	s.StartRetryTurn()
+	s.BeginRetryWork()
+	s.retryPromptID = "request-1"
+	s.handleEvent(map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant", "errorMessage": "HTTP 429 Too Many Requests"}})
+	s.handleEvent(map[string]any{"type": "agent_end", "willRetry": true})
+	if len(s.events) != 0 {
+		t.Fatal("native retry surfaced as a terminal error")
+	}
+	checkBlocked := func() {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+		defer cancel()
+		if err := s.PrepareRetry(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal("premature retry", err)
+		}
+	}
+	checkBlocked()
+	s.handleEvent(map[string]any{"type": "agent_end"})
+	checkBlocked() // late prompt acceptance is still outstanding
+	s.handleEvent(map[string]any{"type": "response", "command": "prompt", "id": "request-1", "success": true})
+	if err := s.PrepareRetry(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s.StartRetryTurn()
+	s.BeginRetryWork()
+	s.retryPromptID = "request-2"
+	s.handleEvent(map[string]any{"type": "response", "command": "prompt", "id": "request-1", "success": false, "error": "HTTP 429"})
+	// Remove the previous terminal events, then inspect the actual core event.
+	for len(s.events) > 0 {
+		<-s.events
+	}
+	s.handleEvent(map[string]any{"type": "compaction_end"})
+	if event := <-s.events; event.Done || !event.Synthetic {
+		t.Fatal("background compaction ended the user turn", event)
+	}
+	checkBlocked() // neither the old reply nor a background compaction ends this turn
+	s.handleEvent(map[string]any{"type": "response", "command": "prompt", "id": "request-2", "success": true})
+	s.handleEvent(map[string]any{"type": "agent_end"})
+	if err := s.PrepareRetry(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -15,6 +15,7 @@ import (
 )
 
 type tmuxSession struct {
+	core.RetrySupport
 	target          string // e.g., "mywork:0"
 	sessionID       string
 	workDir         string
@@ -27,10 +28,12 @@ type tmuxSession struct {
 	cancel          context.CancelFunc
 	alive           atomic.Bool
 	closeOnce       sync.Once
+	eventMu         sync.Mutex
 
 	mu              sync.Mutex
 	pollCancel      context.CancelFunc
 	baselineCapture string // full captureScrollback output at the time of the last Send()
+	retryCapture    string // exact prompt-ready pane observed with a terminal error
 }
 
 func newTmuxSession(ctx context.Context, target, sessionID, promptPattern string, pollInt time.Duration, stripInputBlock bool, stripPatternStrs []string, workDir string) (*tmuxSession, error) {
@@ -73,6 +76,8 @@ func newTmuxSession(ctx context.Context, target, sessionID, promptPattern string
 }
 
 func (s *tmuxSession) Send(prompt string, messageID string, _ []core.ImageAttachment, files []core.FileAttachment) error {
+	s.BeginRetryWork()
+	defer s.EndRetryWork()
 	if !s.alive.Load() {
 		return fmt.Errorf("tmux: session closed")
 	}
@@ -98,6 +103,7 @@ func (s *tmuxSession) Send(prompt string, messageID string, _ []core.ImageAttach
 	baseline, _ := captureScrollback(s.target)
 	visibleBase, _ := capturePane(s.target) // for poll stability comparison
 	s.baselineCapture = baseline
+	s.retryCapture = ""
 
 	pollCtx, pollCancel := context.WithCancel(s.ctx)
 	s.pollCancel = pollCancel
@@ -108,7 +114,11 @@ func (s *tmuxSession) Send(prompt string, messageID string, _ []core.ImageAttach
 		return fmt.Errorf("tmux: send-keys: %w", err)
 	}
 
-	go s.poll(pollCtx, visibleBase)
+	s.BeginRetryWork()
+	go func() {
+		defer s.EndRetryWork()
+		s.poll(pollCtx, visibleBase)
+	}()
 	return nil
 }
 
@@ -159,7 +169,19 @@ func (s *tmuxSession) poll(ctx context.Context, baseline string) {
 						slog.Info("tmux: idle-done (prompt pattern did not match)", "target", s.target, "last_line", lastLine)
 					}
 					response := s.extractResponse()
-					s.safeSend(core.Event{Type: core.EventResult, Content: response, Done: true})
+					evt := core.Event{Type: core.EventResult, Content: response, Done: true, SessionID: s.sessionID}
+					// Idle fallback alone is not evidence that the underlying agent stopped.
+					// Retry only an explicit error line followed by the configured prompt.
+					if s.retryPromptReady(current) {
+						raw, captureErr := s.captureResponse()
+						if err := terminalRateLimitError(raw); captureErr == nil && err != nil {
+							s.mu.Lock()
+							s.retryCapture = current
+							s.mu.Unlock()
+							evt.Type, evt.Error, evt.Content = core.EventError, err, ""
+						}
+					}
+					s.safeSend(evt)
 					return
 				}
 			}
@@ -168,7 +190,11 @@ func (s *tmuxSession) poll(ctx context.Context, baseline string) {
 }
 
 func (s *tmuxSession) safeSend(ev core.Event) {
-	defer func() { _ = recover() }() // channel may be closed on session teardown
+	s.eventMu.Lock()
+	defer s.eventMu.Unlock()
+	if !s.alive.Load() {
+		return
+	}
 	select {
 	case s.events <- ev:
 	case <-s.ctx.Done():
@@ -183,6 +209,36 @@ func (s *tmuxSession) Events() <-chan core.Event { return s.events }
 
 func (s *tmuxSession) CurrentSessionID() string { return s.sessionID }
 
+func (s *tmuxSession) PrepareRetry(ctx context.Context) error {
+	if err := s.RetrySupport.PrepareRetry(ctx); err != nil {
+		return err
+	}
+	// The terminal may have started a native retry during our cooldown. Verify
+	// it still shows the same error and input prompt immediately before sending.
+	out, err := exec.CommandContext(ctx, "tmux", "capture-pane", "-t", s.target, "-p").Output()
+	if err != nil {
+		return fmt.Errorf("tmux: cannot confirm input prompt: %w", err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current := normalizeCapture(string(out))
+	if s.retryCapture == "" || current != s.retryCapture || !s.retryPromptReady(current) {
+		return fmt.Errorf("tmux: terminal changed or has not returned to prompt_pattern")
+	}
+	return nil
+}
+
+// A match in old scrollback is insufficient; the configured prompt must
+// reach the end of the visible nonempty terminal output.
+func (s *tmuxSession) retryPromptReady(capture string) bool {
+	if s.promptPat == nil {
+		return false
+	}
+	trimmed := strings.TrimSpace(capture)
+	matches := s.promptPat.FindAllStringIndex(trimmed, -1)
+	return len(matches) > 0 && matches[len(matches)-1][1] == len(trimmed)
+}
+
 func (s *tmuxSession) Alive() bool { return s.alive.Load() }
 
 func (s *tmuxSession) Close() error {
@@ -195,7 +251,9 @@ func (s *tmuxSession) Close() error {
 		}
 		s.mu.Unlock()
 		s.cancel()
+		s.eventMu.Lock()
 		close(s.events)
+		s.eventMu.Unlock()
 	})
 	return nil
 }
@@ -281,22 +339,29 @@ func sendKeys(target, keys string) error {
 //     first response line), so extractNew returns everything from that point —
 //     no lines are skipped.
 func (s *tmuxSession) extractResponse() string {
-	current, err := captureScrollback(s.target)
+	response, err := s.captureResponse()
 	if err != nil {
 		slog.Warn("tmux: captureScrollback failed", "err", err)
 		pane, _ := capturePane(s.target)
 		return s.cleanTUIContent(pane)
+	}
+	if response != "" {
+		return "```\n" + response + "\n```"
+	}
+	return response
+}
+
+func (s *tmuxSession) captureResponse() (string, error) {
+	current, err := captureScrollback(s.target)
+	if err != nil {
+		return "", err
 	}
 
 	s.mu.Lock()
 	baseline := s.baselineCapture
 	s.mu.Unlock()
 
-	response := s.cleanTUIContent(extractNew(baseline, current))
-	if response != "" {
-		response = "```\n" + response + "\n```"
-	}
-	return response
+	return s.cleanTUIContent(extractNew(baseline, current)), nil
 }
 
 // captureScrollback captures the full scrollback history plus the visible pane.
@@ -436,3 +501,32 @@ func extractNew(baseline, current string) string {
 
 	return current
 }
+
+// Only explicit terminal error lines qualify; ordinary explanations mentioning
+// a rate limit must never cause a second prompt to be typed into a live agent.
+var terminalHTTPErrorLine = regexp.MustCompile(`(?i)^http 429(?:[ :]+too many requests)?(?:[;,:].*)?$`)
+
+var terminalErrorLine = regexp.MustCompile(`(?i)^(?:[!✗×]\s*)?(?:api error|error|rate limit exceeded|too many requests|http 429)\b[^\n]*`)
+
+func terminalRateLimitError(response string) error {
+	text := strings.TrimSpace(response)
+	if strings.Contains(text, "```") || strings.Contains(text, "~~~") {
+		return nil
+	}
+	// Keep the full error when classifying exclusions and Retry-After headers.
+	err := fmt.Errorf("%s", text)
+	// Inspect the first nonempty output line; do not search prose/code examples.
+	if i := strings.IndexByte(text, '\n'); i >= 0 {
+		text = text[:i]
+	}
+	if !terminalErrorLine.MatchString(text) || (strings.HasPrefix(strings.ToLower(text), "http 429") && !terminalHTTPErrorLine.MatchString(text)) {
+		return nil
+	}
+	if _, eligible := core.RateLimitRetryDelay(err); !eligible {
+		return nil
+	}
+	return err
+}
+
+var _ core.RateLimitRetrySession = (*tmuxSession)(nil)
+var _ core.RecoverySessionStarter = (*Agent)(nil)

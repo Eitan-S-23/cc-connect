@@ -9974,6 +9974,10 @@ func TestProcessInteractiveMessageWith_NilAgentSession_NoPanic(t *testing.T) {
 		t.Fatalf("expected MsgFailedToStartAgentSession, got %q", sent[0])
 	}
 
+	if len(sent) != 1 || !strings.Contains(sent[0], "simulated agent start failure") {
+		t.Fatalf("startup failure must have one receipt with the specific cause: %q", sent)
+	}
+
 	// State must still be present (cleanup did NOT run) and agentSession must
 	// still be nil — the user should be able to retry with a fresh message.
 	e.interactiveMu.Lock()

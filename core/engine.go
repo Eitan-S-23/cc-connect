@@ -594,6 +594,7 @@ type queuedMessage struct {
 // interactiveState tracks a running interactive agent session and its permission state.
 type interactiveState struct {
 	agentSession AgentSession
+	startError   error // startup failure retained for the user-facing receipt
 	// busySession is the core.Session whose busy lock guards the in-flight
 	// turn. Set by getOrCreateInteractiveStateWith so /stop can release the
 	// lock after tearing the turn down (#1830).
@@ -4139,7 +4140,11 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 	defer stopRecallMonitor()
 
 	if state.agentSession == nil {
-		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgFailedToStartAgentSession))
+		message := e.i18n.T(MsgFailedToStartAgentSession)
+		if state.startError != nil {
+			message += "\n" + e.i18n.Tf(MsgError, state.startError)
+		}
+		e.reply(p, msg.ReplyCtx, message)
 		attention := e.newAttentionTurn(state, msg.ReplyCtx, turnStart)
 		attention.failure = MsgAttentionStartFailed
 		attention.finish(false, false)
@@ -4538,11 +4543,11 @@ func (e *Engine) getOrCreateInteractiveStateWith(sessionKey string, p Platform, 
 
 	isResume := startSessionID != ""
 	startAt := time.Now()
-	agentSession, err := agent.StartSession(e.ctx, startSessionID)
+	agentSession, err := startSessionForRecovery(e.ctx, agent, session, startSessionID)
 	startElapsed := time.Since(startAt)
 	if err != nil {
 		// If resume/continue failed, try a fresh session as fallback.
-		if startSessionID != "" {
+		if startSessionID != "" && (!errors.Is(err, ErrSessionResumeUnsafe) || session.hasRecoveryContext()) && (!session.wasRecovered() || session.hasRecoveryContext()) {
 			slog.Error("session resume failed, falling back to fresh session",
 				"session_key", sessionKey, "failed_session_id", startSessionID,
 				"error", err, "elapsed", startElapsed)
@@ -4551,7 +4556,7 @@ func (e *Engine) getOrCreateInteractiveStateWith(sessionKey string, p Platform, 
 			session.SetAgentSessionID("", agent.Name())
 			sessions.Save()
 			startAt = time.Now()
-			agentSession, err = agent.StartSession(e.ctx, "")
+			agentSession, err = startSessionForRecovery(e.ctx, agent, session, "")
 			startElapsed = time.Since(startAt)
 			if err == nil {
 				slog.Info("fresh session started after resume failure",
@@ -4566,7 +4571,7 @@ func (e *Engine) getOrCreateInteractiveStateWith(sessionKey string, p Platform, 
 				Platform:   p.Name(),
 				Error:      fmt.Sprintf("failed to start session: %v", err),
 			})
-			newState := &interactiveState{platform: p, replyCtx: replyCtx, agent: agent, eventsNeedResync: true, busySession: session}
+			newState := &interactiveState{platform: p, replyCtx: replyCtx, agent: agent, eventsNeedResync: true, busySession: session, startError: err}
 			adoptPendingFromPlaceholder(e.interactiveStates[sessionKey], newState)
 			state = newState
 			e.interactiveStates[sessionKey] = state
@@ -5411,7 +5416,7 @@ var agentErrorHandlers = []agentErrorHandler{
 	{"Session not found", MsgSessionNotFound},
 }
 
-func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Session, sessions *SessionManager, sessionKey string, msgID string, turnStart time.Time, stopTypingFn func(), sendDone <-chan error, replyCtx any, retry *autoRetryRun, lockGen uint64) (retryErr error) {
+func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Session, sessions *SessionManager, sessionKey string, msgID string, turnStart time.Time, stopTypingFn func(), sendDone <-chan error, replyCtx any, retry *autoRetryRun, lockGen uint64, bufferedEvents []Event) (retryErr error) {
 	if msgID != "" {
 		state.mu.Lock()
 		state.currentMessageID = msgID
@@ -5435,7 +5440,6 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 	var partialText string
 	triggerAutoCompress := false
 	pendingSend := sendDone
-	var bufferedEvents []Event
 	eventsClosed := false
 
 	// stopTyping tracks the current turn's typing indicator so it can be
@@ -6299,6 +6303,14 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				)
 				continue
 			}
+			if session.hasRecoveryContext() && !event.Synthetic {
+				if err := settleRecoveryTurn(e.ctx, state.agentSession, pendingSend); err != nil {
+					pendingSend = nil
+					bufferedEvents = append([]Event{{Type: EventError, Error: err}}, bufferedEvents...)
+					continue
+				}
+				pendingSend = nil
+			}
 			cp.Finalize(ProgressCardStateCompleted)
 			// Use state.agentSession.CurrentSessionID() instead of event.SessionID.
 			// event.SessionID may be empty in some cases, causing the agent_session_id
@@ -6315,7 +6327,9 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 							}
 						}
 					}
-					session.clearRecoveryContext()
+					if !event.Synthetic && currentID != ContinueSession {
+						session.clearRecoveryContext()
+					}
 					sessions.Save()
 				}
 			}
@@ -7795,13 +7809,13 @@ func (e *Engine) applySessionFilter(sessions []AgentSessionInfo, sm *SessionMana
 		sessions = filterOwnedSessions(sessions, sm.KnownAgentSessionIDs())
 	}
 	if !e.multiWorkspace || sm == nil || sessionKey == "" {
-		return sessions
+		return appendRecordedSessions(sessions, sm, sessionKey)
 	}
 	// A nil map means the store predates ID tracking, so ownership cannot be
 	// established and passing everything through is the only safe answer.
 	owners := sm.AgentSessionOwners()
 	if owners == nil {
-		return sessions
+		return appendRecordedSessions(sessions, sm, sessionKey)
 	}
 	filtered := make([]AgentSessionInfo, 0, len(sessions))
 	for _, s := range sessions {
@@ -7811,7 +7825,7 @@ func (e *Engine) applySessionFilter(sessions []AgentSessionInfo, sm *SessionMana
 			filtered = append(filtered, s)
 		}
 	}
-	return filtered
+	return appendRecordedSessions(filtered, sm, sessionKey)
 }
 
 // filterOwnedSessions removes agent sessions that are not tracked by cc-connect's
@@ -7889,12 +7903,11 @@ func (e *Engine) cmdList(p Platform, msg *Message, args []string) {
 	}
 
 	if !supportsCards(p) {
-		agentSessions, err := e.listAgentSessions(agent)
+		agentSessions, err := e.listSessionsForChat(agent, sessions, msg.SessionKey)
 		if err != nil {
 			e.reply(p, msg.ReplyCtx, fmt.Sprintf(e.i18n.T(MsgListError), err))
 			return
 		}
-		agentSessions = e.applySessionFilter(agentSessions, sessions, msg.SessionKey)
 		if len(agentSessions) == 0 {
 			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgListEmpty))
 			return
@@ -7921,7 +7934,7 @@ func (e *Engine) cmdList(p Platform, msg *Message, args []string) {
 
 		agentName := agent.Name()
 		activeSession := sessions.GetOrCreateActive(msg.SessionKey)
-		activeAgentID := activeSession.GetAgentSessionID()
+		activeAgentID := recordedSessionID(activeSession)
 
 		var sb strings.Builder
 		if totalPages > 1 {
@@ -7986,12 +7999,11 @@ func (e *Engine) cmdSwitch(p Platform, msg *Message, args []string) {
 		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgWsResolutionError, err))
 		return
 	}
-	agentSessions, err := e.listAgentSessions(agent)
+	agentSessions, err := e.listSessionsForChat(agent, sessions, msg.SessionKey)
 	if err != nil {
 		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgError, err))
 		return
 	}
-	agentSessions = e.applySessionFilter(agentSessions, sessions, msg.SessionKey)
 
 	matched := e.matchSession(agentSessions, sessions, query)
 	if matched == nil {
@@ -8009,7 +8021,13 @@ func (e *Engine) cmdSwitch(p Platform, msg *Message, args []string) {
 	// original conversation; wiping it makes /history return empty after a
 	// /switch round-trip. When SwitchToAgentSession creates a fresh Session
 	// (no prior match), History is already nil, so preserving is a no-op.
-	_ = sessions.SwitchToAgentSession(msg.SessionKey, matched.ID, agent.Name(), matched.Summary)
+	if strings.HasPrefix(matched.ID, "local:") {
+		if local := findRecordedSession(sessions, msg.SessionKey, matched.ID); local != nil {
+			_, _ = sessions.SwitchSession(msg.SessionKey, local.ID)
+		}
+	} else {
+		_ = sessions.SwitchToAgentSession(msg.SessionKey, matched.ID, agent.Name(), matched.Summary)
+	}
 
 	shortID := matched.ID
 	if len(shortID) > 12 {
@@ -9338,12 +9356,11 @@ func (e *Engine) cmdSearch(p Platform, msg *Message, args []string) {
 		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgWsResolutionError, err))
 		return
 	}
-	agentSessions, err := e.listAgentSessions(agent)
+	agentSessions, err := e.listSessionsForChat(agent, sessions, msg.SessionKey)
 	if err != nil {
 		e.reply(p, msg.ReplyCtx, fmt.Sprintf(e.i18n.T(MsgSearchError), err))
 		return
 	}
-	agentSessions = e.applySessionFilter(agentSessions, sessions, msg.SessionKey)
 
 	type searchResult struct {
 		id           string
@@ -9432,12 +9449,11 @@ func (e *Engine) cmdName(p Platform, msg *Message, args []string) {
 			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgNameUsage))
 			return
 		}
-		agentSessions, err := e.listAgentSessions(agent)
+		agentSessions, err := e.listSessionsForChat(agent, sessions, msg.SessionKey)
 		if err != nil {
 			e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgError, err))
 			return
 		}
-		agentSessions = e.applySessionFilter(agentSessions, sessions, msg.SessionKey)
 		if idx > len(agentSessions) {
 			e.reply(p, msg.ReplyCtx, fmt.Sprintf(e.i18n.T(MsgSwitchNoSession), idx))
 			return
@@ -9462,6 +9478,12 @@ func (e *Engine) cmdName(p Platform, msg *Message, args []string) {
 	}
 
 	sessions.SetSessionName(targetID, name)
+	if strings.HasPrefix(targetID, "local:") {
+		if local := findRecordedSession(sessions, msg.SessionKey, targetID); local != nil {
+			local.SetName(name)
+			sessions.Save()
+		}
+	}
 
 	shortID := targetID
 	if len(shortID) > 12 {
@@ -13280,11 +13302,10 @@ func (e *Engine) executeCardAction(cmd, args, sessionKey string) {
 			return
 		}
 		agent, sessions := e.sessionContextForKey(sessionKey)
-		agentSessions, err := e.listAgentSessions(agent)
+		agentSessions, err := e.listSessionsForChat(agent, sessions, sessionKey)
 		if err != nil || len(agentSessions) == 0 {
 			return
 		}
-		agentSessions = e.applySessionFilter(agentSessions, sessions, sessionKey)
 		matched := e.matchSession(agentSessions, sessions, args)
 		if matched == nil {
 			return
@@ -13295,7 +13316,13 @@ func (e *Engine) executeCardAction(cmd, args, sessionKey string) {
 		// original conversation. Clearing it makes /status and /history report
 		// zero messages right after a successful card switch. A fresh Session
 		// already has nil History, so leaving it alone is a no-op there.
-		sessions.SwitchToAgentSession(sessionKey, matched.ID, agent.Name(), matched.Summary)
+		if strings.HasPrefix(matched.ID, "local:") {
+			if local := findRecordedSession(sessions, sessionKey, matched.ID); local != nil {
+				_, _ = sessions.SwitchSession(sessionKey, local.ID)
+			}
+		} else {
+			sessions.SwitchToAgentSession(sessionKey, matched.ID, agent.Name(), matched.Summary)
+		}
 
 	case "/dir":
 		fields := strings.Fields(args)
@@ -13457,11 +13484,10 @@ func (e *Engine) getModelSwitchState(sessionKey string) *modelSwitchState {
 
 func (e *Engine) renderDeleteModeCard(sessionKey string) *Card {
 	agent, sessions := e.sessionContextForKey(sessionKey)
-	agentSessions, err := e.listAgentSessions(agent)
+	agentSessions, err := e.listSessionsForChat(agent, sessions, sessionKey)
 	if err != nil {
 		return e.simpleCard(e.i18n.T(MsgDeleteModeTitle), "red", err.Error())
 	}
-	agentSessions = e.applySessionFilter(agentSessions, sessions, sessionKey)
 	dm := e.getDeleteModeState(sessionKey)
 	if dm == nil {
 		return e.simpleCard(e.i18n.T(MsgDeleteModeTitle), "red", e.i18n.T(MsgDeleteUsage))
@@ -13832,11 +13858,10 @@ func (e *Engine) submitDeleteModeSelection(sessionKey string, selectedIDs map[st
 	if !ok {
 		return []string{e.i18n.T(MsgDeleteNotSupported)}
 	}
-	agentSessions, err := e.listAgentSessions(agent)
+	agentSessions, err := e.listSessionsForChat(agent, sessions, sessionKey)
 	if err != nil {
 		return []string{e.i18n.Tf(MsgError, err)}
 	}
-	agentSessions = e.applySessionFilter(agentSessions, sessions, sessionKey)
 	seen := make(map[string]struct{}, len(agentSessions))
 	lines := make([]string, 0, len(selectedIDs))
 	for i := range agentSessions {
@@ -14061,11 +14086,10 @@ func (e *Engine) renderModeCard(agent Agent) *Card {
 
 func (e *Engine) renderListCard(sessionKey string, page int) (*Card, error) {
 	agent, sessions := e.sessionContextForKey(sessionKey)
-	agentSessions, err := e.listAgentSessions(agent)
+	agentSessions, err := e.listSessionsForChat(agent, sessions, sessionKey)
 	if err != nil {
 		return nil, fmt.Errorf(e.i18n.T(MsgListError), err)
 	}
-	agentSessions = e.applySessionFilter(agentSessions, sessions, sessionKey)
 	if len(agentSessions) == 0 {
 		return e.simpleCard(e.i18n.Tf(MsgCardTitleSessions, agent.Name(), 0), "turquoise", e.i18n.T(MsgListEmpty)), nil
 	}
@@ -14084,7 +14108,7 @@ func (e *Engine) renderListCard(sessionKey string, page int) (*Card, error) {
 
 	agentName := agent.Name()
 	activeSession := sessions.GetOrCreateActive(sessionKey)
-	activeAgentID := activeSession.GetAgentSessionID()
+	activeAgentID := recordedSessionID(activeSession)
 
 	var titleStr string
 	if totalPages > 1 {
@@ -14113,11 +14137,8 @@ func (e *Engine) renderListCard(sessionKey string, page int) (*Card, error) {
 		)
 	}
 
-	// 只有支持导出可读上下文的 Agent 才显示恢复模式入口。
-	var navBtns []CardButton
-	if _, ok := agent.(SessionRecoveryProvider); ok {
-		navBtns = append(navBtns, DefaultBtn(e.i18n.T(MsgRecoveryModeDesc), fmt.Sprintf("nav:/list-recover %d", page)))
-	}
+	// Recovery is shared by all agents; native exporters provide richer context.
+	navBtns := []CardButton{DefaultBtn(e.i18n.T(MsgRecoveryModeDesc), fmt.Sprintf("nav:/list-recover %d", page))}
 	if page > 1 {
 		navBtns = append(navBtns, e.cardPrevButton(fmt.Sprintf("nav:/list %d", page-1)))
 	}
@@ -16438,12 +16459,11 @@ func (e *Engine) cmdDelete(p Platform, msg *Message, args []string) {
 		return
 	}
 
-	agentSessions, err := e.listAgentSessions(agent)
+	agentSessions, err := e.listSessionsForChat(agent, sessions, msg.SessionKey)
 	if err != nil {
 		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgError, err))
 		return
 	}
-	agentSessions = e.applySessionFilter(agentSessions, sessions, msg.SessionKey)
 
 	prefix := strings.TrimSpace(args[0])
 	if isExplicitDeleteBatchArg(prefix) {
@@ -16575,12 +16595,19 @@ func (e *Engine) deleteSingleSessionReply(msg *Message, deleter SessionDeleter, 
 	// Prevent deleting the currently active session
 	_, sessions := e.sessionContextForKey(msg.SessionKey)
 	activeSession := sessions.GetOrCreateActive(msg.SessionKey)
-	if activeSession.GetAgentSessionID() == matched.ID {
+	if recordedSessionID(activeSession) == matched.ID {
 		return e.i18n.T(MsgDeleteActiveDenied)
 	}
 
 	displayName := e.deleteSessionDisplayName(sessions, matched)
 
+	if strings.HasPrefix(matched.ID, "local:") {
+		if local := findRecordedSession(sessions, msg.SessionKey, matched.ID); local != nil {
+			sessions.DeleteByID(local.ID)
+			return e.i18n.Tf(MsgDeleteSuccess, displayName)
+		}
+		return e.i18n.Tf(MsgSwitchNoMatch, matched.ID)
+	}
 	if err := deleter.DeleteSession(e.ctx, matched.ID); err != nil {
 		return e.i18n.Tf(MsgFailedToDeleteSession, displayName, err)
 	}
@@ -16839,16 +16866,16 @@ func (e *Engine) HandleRelay(ctx context.Context, fromProject, sourceSessionKey,
 	// Use the engine context (not the relay timeout context) so that the
 	// agent process is not killed when the relay deadline fires. The relay
 	// timeout only controls how long we *wait* for the response.
-	agentSession, err := agent.StartSession(e.ctx, session.GetAgentSessionID())
+	agentSession, err := startSessionForRecovery(e.ctx, agent, session, session.GetAgentSessionID())
 	if err != nil {
 		// Resume failed — fall back to a fresh session so the relay is not
 		// permanently broken by a corrupted/stale session ID.
-		if session.GetAgentSessionID() != "" {
+		if session.GetAgentSessionID() != "" && (!errors.Is(err, ErrSessionResumeUnsafe) || session.hasRecoveryContext()) && (!session.wasRecovered() || session.hasRecoveryContext()) {
 			slog.Warn("relay: session resume failed, trying fresh session",
 				"relay_key", relaySessionKey, "error", err)
 			session.SetAgentSessionID("", agent.Name())
 			sessions.Save()
-			agentSession, err = agent.StartSession(e.ctx, "")
+			agentSession, err = startSessionForRecovery(e.ctx, agent, session, "")
 		}
 		if err != nil {
 			return "", fmt.Errorf("start relay session: %w", err)

@@ -24,10 +24,13 @@ func init() {
 // Agent drives a remote reasonix serve instance.
 type Agent struct {
 	core.ConfiguredModelCatalog
-	mu       sync.RWMutex
-	serveURL string // e.g. "http://localhost:8080"
-	workDir  string // local project directory (for /dir and display)
-	mode     string // permission mode: "default", "yolo", "plan"
+	mu        sync.RWMutex
+	sessionMu sync.Mutex
+	currentID string
+	active    *reasonixSession
+	serveURL  string // e.g. "http://localhost:8080"
+	workDir   string // local project directory (for /dir and display)
+	mode      string // permission mode: "default", "yolo", "plan"
 }
 
 // New creates a Reasonix agent.
@@ -89,10 +92,25 @@ func (a *Agent) WorkspaceAgentOptions() map[string]any {
 func (a *Agent) StartSession(ctx context.Context, sessionID string) (core.AgentSession, error) {
 	slog.Info("reasonix: starting session", "session_id", sessionID)
 
-	s, err := newSession(ctx, a.serveURL, a.workDir, sessionID, a.mode)
+	a.sessionMu.Lock()
+	defer a.sessionMu.Unlock()
+	// This protocol exposes one conversation per serve endpoint, with no
+	// load-session operation. A local token is valid only while this adapter
+	// can vouch for that endpoint's current conversation.
+	if a.active != nil && a.active.Alive() {
+		return nil, fmt.Errorf("reasonix: serve_url already has an attached conversation; use a dedicated serve instance per active chat: %w", core.ErrSessionResumeUnsafe)
+	}
+	if sessionID != "" && sessionID != "new" && (sessionID != a.currentID || (a.active != nil && a.active.streamBroken.Load())) {
+		return nil, fmt.Errorf("reasonix: cannot resume this saved conversation; use /recover to carry its recorded history into a new conversation: %w", core.ErrSessionResumeUnsafe)
+	}
+	a.mu.RLock()
+	serveURL, workDir, mode := a.serveURL, a.workDir, a.mode
+	a.mu.RUnlock()
+	s, err := newSession(ctx, serveURL, workDir, sessionID, mode)
 	if err != nil {
 		return nil, fmt.Errorf("reasonix: start session: %w", err)
 	}
+	a.currentID, a.active = s.CurrentSessionID(), s
 	return s, nil
 }
 
@@ -102,7 +120,14 @@ func (a *Agent) ListSessions(_ context.Context) ([]core.AgentSessionInfo, error)
 }
 
 // Stop shuts down the agent.
-func (a *Agent) Stop() error { return nil }
+func (a *Agent) Stop() error {
+	a.sessionMu.Lock()
+	defer a.sessionMu.Unlock()
+	if a.active != nil {
+		return a.active.Close()
+	}
+	return nil
+}
 
 // ── WorkDirSwitcher ──────────────────────────────────────────────
 

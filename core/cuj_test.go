@@ -2905,3 +2905,36 @@ func TestCUJ_M1_ModelRefreshPersistsAndFailureKeepsList(t *testing.T) {
 		t.Fatal("failure lost the old catalog", text)
 	}
 }
+
+// All adapters can recover using cc-connect's own recorded conversation.
+func TestCUJ_B4_RecordedHistoryRecoveryAcrossAgentCapabilities(t *testing.T) {
+	impl := &recoveryTestAgent{}
+	agent := struct{ Agent }{impl} // Deliberately no HistoryProvider/SessionRecoveryProvider.
+	e, p, source := newRecoveryTestEngine(t, agent)
+	e.ReceiveMessage(p, recoveryUserMessage("/list"))
+	if !strings.Contains(strings.Join(p.getSent(), "\n"), "default") {
+		t.Fatal("recorded conversation missing from list")
+	}
+	e.ReceiveMessage(p, recoveryUserMessage("/recover 1"))
+	if !strings.Contains(strings.Join(p.getSent(), "\n"), e.i18n.T(MsgRecoveryChatOnly)) {
+		t.Fatal("user not told the scope of recovery")
+	}
+	e.ReceiveMessage(p, recoveryUserMessage("inspect remaining work"))
+	waitAttentionSessionIdle(t, e, "test:user")
+	e.ReceiveMessage(p, recoveryUserMessage("/history"))
+	if !strings.Contains(strings.Join(p.getSent(), "\n"), "inspect remaining work") {
+		t.Fatal("new conversation unavailable to user")
+	}
+	impl.mu.Lock()
+	defer impl.mu.Unlock()
+	if len(impl.starts) != 1 || impl.starts[0] != "" {
+		t.Fatal("recovery resumed the old backend")
+	}
+	prompts := impl.live[0].getSentPrompts()
+	if len(prompts) != 1 || !strings.Contains(prompts[0], "original task") {
+		t.Fatal("fresh turn lost the recorded task")
+	}
+	if source.HistoryLen() != 1 {
+		t.Fatal("recovery changed original records")
+	}
+}

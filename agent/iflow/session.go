@@ -40,6 +40,7 @@ var iflowPendingToolTimeoutDefaultMode = 6 * time.Second
 // Each Send() launches a fresh interactive `iflow -i` process inside a PTY,
 // then tails the transcript JSONL to recover structured assistant/tool events.
 type iflowSession struct {
+	core.RetrySupport
 	cmd            string
 	extraArgs      []string // extra args from cmd, prepended before iflow args
 	workDir        string
@@ -89,8 +90,9 @@ type iflowToolUse struct {
 }
 
 type iflowToolResult struct {
-	ID     string
-	Output string
+	Success *bool
+	ID      string
+	Output  string
 }
 
 func newIFlowSession(ctx context.Context, cmd string, extraArgs []string, workDir, model, mode, resumeID string, extraEnv []string, toolTimeoutSec int) (*iflowSession, error) {
@@ -119,6 +121,9 @@ func newIFlowSession(ctx context.Context, cmd string, extraArgs []string, workDi
 }
 
 func (s *iflowSession) Send(prompt string, messageID string, images []core.ImageAttachment, files []core.FileAttachment) error {
+	s.BeginRetryWork()
+	defer s.EndRetryWork()
+
 	if len(images) > 0 {
 		slog.Warn("iflowSession: images are not supported, ignoring")
 	}
@@ -202,12 +207,14 @@ func (s *iflowSession) Send(prompt string, messageID string, images []core.Image
 	}
 
 	s.sentOnce.Store(true)
+	s.BeginRetryWork()
 	s.wg.Add(1)
 	go s.readLoop(turn, cmd, ptmx)
 	return nil
 }
 
 func (s *iflowSession) readLoop(turn *iflowTurn, cmd *exec.Cmd, ptmx *os.File) {
+	defer s.EndRetryWork()
 	defer s.wg.Done()
 	defer s.turnActive.Store(false)
 	defer turn.cancel()
@@ -403,6 +410,9 @@ func (s *iflowSession) handleTranscriptLine(turn *iflowTurn, line string) {
 	case "user":
 		toolResults := extractIFlowToolResults(item.Message.Content)
 		_ = turn.completeTools(toolResults)
+		for _, result := range toolResults {
+			s.emitEvent(core.Event{Type: core.EventToolResult, ToolName: result.ID, ToolSuccess: result.Success})
+		}
 	}
 }
 
@@ -504,9 +514,15 @@ func extractIFlowToolResults(content any) []iflowToolResult {
 			continue
 		}
 		if toolID, _ := item["tool_use_id"].(string); toolID != "" {
+			var success *bool
+			if failed, ok := item["is_error"].(bool); ok {
+				value := !failed
+				success = &value
+			}
 			results = append(results, iflowToolResult{
-				ID:     toolID,
-				Output: summarizeIFlowToolResult(item["content"]),
+				Success: success,
+				ID:      toolID,
+				Output:  summarizeIFlowToolResult(item["content"]),
 			})
 		}
 	}
@@ -905,3 +921,5 @@ func (s *iflowSession) Close() error {
 	}
 	return nil
 }
+
+var _ core.RateLimitRetrySession = (*iflowSession)(nil)

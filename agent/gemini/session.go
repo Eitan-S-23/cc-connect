@@ -25,6 +25,7 @@ import (
 // with --resume for conversation continuity. The prompt is passed via stdin
 // (using -p - flag) to preserve newlines in multi-line messages.
 type geminiSession struct {
+	core.RetrySupport
 	cmd       string
 	extraArgs []string // extra args from cmd, prepended before gemini args
 	workDir   string
@@ -67,6 +68,9 @@ func newGeminiSession(ctx context.Context, cmd string, extraArgs []string, workD
 }
 
 func (gs *geminiSession) Send(prompt string, messageID string, images []core.ImageAttachment, files []core.FileAttachment) (err error) {
+	gs.BeginRetryWork()
+	defer gs.EndRetryWork()
+
 	if !gs.alive.Load() {
 		return fmt.Errorf("session is closed")
 	}
@@ -195,6 +199,7 @@ func (gs *geminiSession) Send(prompt string, messageID string, images []core.Ima
 	}
 
 	started = true
+	gs.BeginRetryWork()
 	gs.wg.Add(1)
 	go func() {
 		defer cancel()
@@ -205,6 +210,7 @@ func (gs *geminiSession) Send(prompt string, messageID string, images []core.Ima
 }
 
 func (gs *geminiSession) readLoop(ctx context.Context, cmd *exec.Cmd, stdout io.ReadCloser, stderrBuf *bytes.Buffer, tempImages []string) {
+	defer gs.EndRetryWork()
 	defer gs.wg.Done()
 	defer func() {
 		// Clean up temp image files
@@ -330,6 +336,7 @@ func (gs *geminiSession) handleMessage(raw map[string]any) {
 		return
 	}
 
+	gs.ReportRetryProgress(content)
 	gs.pendingMsgs = append(gs.pendingMsgs, content)
 }
 
@@ -368,8 +375,8 @@ func (gs *geminiSession) handleToolResult(raw map[string]any) {
 		}
 	}
 
-	if output != "" {
-		evt := core.Event{Type: core.EventToolResult, ToolName: toolID, Content: truncate(output, 500)}
+	if output != "" || status != "" {
+		evt := core.Event{Type: core.EventToolResult, ToolName: toolID, Content: truncate(output, 500), ToolStatus: status}
 		select {
 		case gs.events <- evt:
 		case <-gs.ctx.Done():
@@ -698,3 +705,5 @@ func truncate(s string, maxRunes int) string {
 	}
 	return string([]rune(s)[:maxRunes]) + "..."
 }
+
+var _ core.RateLimitRetrySession = (*geminiSession)(nil)

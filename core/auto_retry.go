@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -11,7 +10,8 @@ import (
 
 // RateLimitRetrySession opts an adapter into same-session continuation. A delay
 // is a server-specified minimum. PrepareRetry must quiesce the failed producer
-// before the engine drains its events and sends another prompt.
+// before the engine drains its events and sends another prompt. The check is
+// idempotent: the engine repeats it after the cooldown to validate readiness.
 type RateLimitRetrySession interface {
 	RateLimitRetryDelay(error) (time.Duration, bool)
 	PrepareRetry(context.Context) error
@@ -19,14 +19,15 @@ type RateLimitRetrySession interface {
 }
 
 type autoRetryRun struct {
-	mu       sync.Mutex
-	ctx      context.Context
-	cancel   context.CancelFunc
-	userKey  string
-	threadID string
-	attempts int
-	next     time.Time
-	delays   [3]time.Duration
+	mu        sync.Mutex
+	ctx       context.Context
+	cancel    context.CancelFunc
+	userKey   string
+	threadID  string
+	attempts  int
+	next      time.Time
+	delays    [3]time.Duration
+	completed []Event // late native completion, replayed without sending another prompt
 }
 
 func (e *Engine) resetAutoRetryForQueued(r *autoRetryRun) {
@@ -79,8 +80,12 @@ func (e *Engine) beginAutoRetry(key string, session *Session, sessions *SessionM
 	return r
 }
 
+func isRetryProgressText(text string) bool {
+	return strings.TrimSpace(text) != "" && !isSilentReply(text) && strings.TrimSpace(text) != heartbeatCompletionMarker
+}
+
 func (r *autoRetryRun) progressText(text string) {
-	if strings.TrimSpace(text) == "" || isSilentReply(text) {
+	if !isRetryProgressText(text) {
 		return
 	}
 	r.mu.Lock()
@@ -96,18 +101,25 @@ func (r *autoRetryRun) observe(event Event) {
 	case EventText:
 		r.progressText(event.Content)
 	case EventToolResult:
-		status := strings.ToLower(strings.TrimSpace(event.ToolStatus))
-		switch status {
-		case "canceled", "aborted", "interrupted", "timeout", "timed_out":
-			return
-		}
-		if (event.ToolSuccess != nil && !*event.ToolSuccess) || (event.ToolExitCode != nil && *event.ToolExitCode != 0) || status == "failed" || status == "error" || status == "cancelled" {
-			return
-		}
-		if (event.ToolSuccess != nil && *event.ToolSuccess) || (event.ToolExitCode != nil && *event.ToolExitCode == 0) || status == "completed" || status == "success" || status == "succeeded" {
+		if retryToolSucceeded(event) {
 			r.progressText("tool completed")
 		}
 	}
+}
+
+func retryToolSucceeded(event Event) bool {
+	if event.Type != EventToolResult || event.Error != nil || event.Synthetic {
+		return false
+	}
+	status := strings.ToLower(strings.TrimSpace(event.ToolStatus))
+	switch status {
+	case "canceled", "cancelled", "aborted", "interrupted", "timeout", "timed_out", "failed", "error":
+		return false
+	}
+	if (event.ToolSuccess != nil && !*event.ToolSuccess) || (event.ToolExitCode != nil && *event.ToolExitCode != 0) {
+		return false
+	}
+	return (event.ToolSuccess != nil && *event.ToolSuccess) || (event.ToolExitCode != nil && *event.ToolExitCode == 0) || status == "completed" || status == "success" || status == "succeeded"
 }
 
 func (e *Engine) retryStillCurrent(r *autoRetryRun, state *interactiveState, session *Session, sessions *SessionManager, as AgentSession) bool {
@@ -132,7 +144,16 @@ func (e *Engine) retryStillCurrent(r *autoRetryRun, state *interactiveState, ses
 
 func (e *Engine) waitAutoRetry(r *autoRetryRun, state *interactiveState, session *Session, sessions *SessionManager, as AgentSession, policy RateLimitRetrySession, err error) bool {
 	delay, eligible := policy.RateLimitRetryDelay(err)
-	if !eligible || !e.retryStillCurrent(r, state, session, sessions, as) {
+	if !eligible {
+		return false
+	}
+	if !e.retryStillCurrent(r, state, session, sessions, as) {
+		if r.ctx.Err() == nil && e.autoRetryEnabled() {
+			state.mu.Lock()
+			p, replyCtx := state.platform, state.replyCtx
+			state.mu.Unlock()
+			e.send(p, replyCtx, e.i18n.T(MsgAutoRetryUnavailable))
+		}
 		return false
 	}
 	r.mu.Lock()
@@ -156,15 +177,128 @@ func (e *Engine) waitAutoRetry(r *autoRetryRun, state *interactiveState, session
 	stop := state.stopCh
 	state.mu.Unlock()
 	e.send(p, replyCtx, e.i18n.Tf(MsgAutoRetryScheduled, attempt, delay.Round(time.Second).String()))
+	// Keep consuming the old producer while waiting. It may still emit enough
+	// events to fill its channel, or finish its own native retry successfully.
+	ctx, cancel := context.WithTimeout(r.ctx, 30*time.Second)
+	defer cancel()
+	prepared := make(chan error, 1)
+	prepareDeadline := ctx.Done()
+	go func(ctx context.Context, result chan<- error) { result <- policy.PrepareRetry(ctx) }(ctx, prepared)
+	var late []Event
+	lateBytes := 0
+	completed, rejected, lateProgress := false, false, false
+	observe := func(event Event) {
+		r.observe(event)
+		if event.Error != nil {
+			completed, lateProgress = false, false
+			if minimum, ok := policy.RateLimitRetryDelay(event.Error); !ok {
+				rejected = true
+			} else if minimum > 0 {
+				r.mu.Lock()
+				r.next = maxTime(r.next, time.Now().Add(minimum))
+				r.mu.Unlock()
+			}
+			return
+		}
+		if event.Synthetic {
+			return
+		}
+		if (event.Type == EventText && isRetryProgressText(event.Content)) || retryToolSucceeded(event) {
+			lateProgress = true
+		}
+		if event.Type == EventResult && event.Done && (lateProgress || isRetryProgressText(event.Content)) {
+			completed = true
+		}
+		lateBytes += len(event.Content) + len(event.ToolResult)
+		if len(late) >= 256 || lateBytes > recoveryHistoryLimit {
+			rejected = true
+			return
+		}
+		late = append(late, event)
+	}
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	selectionCheck := time.NewTicker(250 * time.Millisecond)
 	defer selectionCheck.Stop()
-waiting:
+	ready, elapsed, rechecked := false, false, false
+	events := as.Events()
 	for {
+		if ready && completed && !rejected {
+			if !e.retryStillCurrent(r, state, session, sessions, as) {
+				return false
+			}
+			r.completed = late
+			return true
+		}
+		if ready && elapsed {
+			if rechecked {
+				break
+			}
+			// A terminal pane or persistent connection can change during the
+			// cooldown. Revalidate immediately before claiming the next Send.
+			cancel()
+			ctx, cancel = context.WithTimeout(r.ctx, 30*time.Second)
+			defer cancel()
+			prepared = make(chan error, 1)
+			prepareDeadline = ctx.Done()
+			go func(ctx context.Context, result chan<- error) { result <- policy.PrepareRetry(ctx) }(ctx, prepared)
+			ready, rechecked = false, true
+		}
 		select {
 		case <-timer.C:
-			break waiting
+			r.mu.Lock()
+			remaining := time.Until(r.next)
+			r.mu.Unlock()
+			if remaining > 0 {
+				timer.Reset(remaining)
+			} else {
+				elapsed = true
+			}
+		case event, open := <-events:
+			if !open {
+				events = nil
+				rejected = true
+			} else {
+				observe(event)
+			}
+		case err := <-prepared:
+			prepared = nil
+			prepareDeadline = nil
+			if err != nil {
+				if r.ctx.Err() == nil {
+					e.send(p, replyCtx, e.i18n.T(MsgAutoRetryNotReady))
+				}
+				return false
+			}
+			ready = true
+			// PrepareRetry guarantees no more events from this producer. Drain
+			// its buffered tail before considering either completion or retry.
+		drain:
+			for events != nil {
+				select {
+				case event, open := <-events:
+					if !open {
+						events = nil
+						rejected = true
+					} else {
+						observe(event)
+					}
+				default:
+					break drain
+				}
+			}
+			r.mu.Lock()
+			remaining := time.Until(r.next)
+			r.mu.Unlock()
+			if remaining > 0 {
+				timer.Reset(remaining)
+				elapsed = false
+			}
+		case <-prepareDeadline:
+			if r.ctx.Err() == nil {
+				e.send(p, replyCtx, e.i18n.T(MsgAutoRetryNotReady))
+			}
+			return false
 		case <-r.ctx.Done():
 			return false
 		case <-stop:
@@ -174,25 +308,22 @@ waiting:
 				return false
 			}
 		}
-	}
-	if !e.retryStillCurrent(r, state, session, sessions, as) {
-		return false
-	}
-	// Bound adapter teardown separately; it must not leave a busy session stuck.
-	ctx, cancel := context.WithTimeout(r.ctx, 30*time.Second)
-	defer cancel()
-	if err := policy.PrepareRetry(ctx); err != nil {
-		slog.Warn("autoretry: adapter not ready", "project", e.name)
-		if r.ctx.Err() == nil {
+		if rejected {
 			e.send(p, replyCtx, e.i18n.T(MsgAutoRetryNotReady))
+			return false
 		}
-		return false
 	}
 	if !e.retryStillCurrent(r, state, session, sessions, as) {
 		return false
 	}
-	drainEvents(as.Events())
 	return true
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 // Serialize the dispatch decision with new-input/off cancellation. Once claimed,
@@ -210,7 +341,7 @@ func (e *Engine) dispatchAutoRetry(r *autoRetryRun, state *interactiveState, ses
 	session.AddHistory("user", prompt)
 	sessions.Save()
 	next := make(chan error, 1)
-	go func() { next <- as.Send(prompt, "", nil, nil) }()
+	go func() { next <- as.Send(session.withRecoveryContext(prompt), "", nil, nil) }()
 	return next
 }
 
@@ -236,13 +367,21 @@ func (e *Engine) processInteractiveEvents(state *interactiveState, session *Sess
 		}()
 	}
 	for {
-		err := e.processInteractiveAttempt(state, session, sessions, sessionKey, msgID, turnStart, stopTyping, sendDone, replyCtx, r, lockGen)
+		var buffered []Event
+		if r != nil {
+			buffered, r.completed = r.completed, nil
+		}
+		err := e.processInteractiveAttempt(state, session, sessions, sessionKey, msgID, turnStart, stopTyping, sendDone, replyCtx, r, lockGen, buffered)
 		if r == nil || !e.waitAutoRetry(r, state, session, sessions, as, policy, err) {
 			if err == nil {
 				err = fmt.Errorf("%s", e.i18n.T(MsgRelayLiveInterrupted))
 			}
 			state.completeRelay("", err)
 			return
+		}
+		if len(r.completed) > 0 {
+			sendDone = nil
+			continue
 		}
 		next := e.dispatchAutoRetry(r, state, session, sessions, as)
 		if next == nil {

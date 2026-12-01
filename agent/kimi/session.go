@@ -27,6 +27,7 @@ import (
 // CLI, #1561) for conversation continuity. The exact flag surface is decided
 // by the Agent's one-shot probe; see kimiFlagSupport.
 type kimiSession struct {
+	core.RetrySupport
 	cmd         string
 	extraArgs   []string // extra args from cmd, prepended before kimi args
 	workDir     string
@@ -120,6 +121,9 @@ func (ks *kimiSession) buildArgs(prompt string) []string {
 }
 
 func (ks *kimiSession) Send(prompt string, messageID string, images []core.ImageAttachment, files []core.FileAttachment) error {
+	ks.BeginRetryWork()
+	defer ks.EndRetryWork()
+
 	if !ks.alive.Load() {
 		return fmt.Errorf("session is closed")
 	}
@@ -221,6 +225,7 @@ func (ks *kimiSession) Send(prompt string, messageID string, images []core.Image
 	}
 
 	started = true
+	ks.BeginRetryWork()
 	ks.wg.Add(1)
 	go func() {
 		defer cancel()
@@ -231,6 +236,7 @@ func (ks *kimiSession) Send(prompt string, messageID string, images []core.Image
 }
 
 func (ks *kimiSession) readLoop(ctx context.Context, cmd *exec.Cmd, stdout io.ReadCloser, stderrBuf *bytes.Buffer, tempFiles []string) {
+	defer ks.EndRetryWork()
 	defer ks.wg.Done()
 	defer func() {
 		for _, f := range tempFiles {
@@ -394,6 +400,7 @@ func (ks *kimiSession) handleAssistant(raw map[string]any) {
 	if text, ok := raw["content"].(string); ok {
 		// Kimi Code CLI shape: content is a plain string (#1561).
 		if text != "" {
+			ks.ReportRetryProgress(text)
 			ks.pendingMsgs = append(ks.pendingMsgs, text)
 		}
 	} else {
@@ -416,6 +423,7 @@ func (ks *kimiSession) handleAssistant(raw map[string]any) {
 				}
 			case "text":
 				if text, ok := block["text"].(string); ok && text != "" {
+					ks.ReportRetryProgress(text)
 					ks.pendingMsgs = append(ks.pendingMsgs, text)
 				}
 			}
@@ -479,12 +487,21 @@ func (ks *kimiSession) handleTool(raw map[string]any) {
 		output = strings.Join(outputParts, "")
 	}
 
+	var success *bool
+	if failed, ok := raw["is_error"].(bool); ok {
+		value := !failed
+		success = &value
+		if value {
+			ks.ReportRetryProgress("tool completed")
+		}
+	}
 	if output != "" && !ks.suppressIntermediateEvents() {
 		slog.Debug("kimiSession: tool result", "tool_call_id", toolCallID)
 		evt := core.Event{
-			Type:       core.EventToolResult,
-			ToolName:   toolCallID,
-			ToolResult: truncate(strings.TrimSpace(output), 500),
+			Type:        core.EventToolResult,
+			ToolName:    toolCallID,
+			ToolResult:  truncate(strings.TrimSpace(output), 500),
+			ToolSuccess: success,
 		}
 		select {
 		case ks.events <- evt:
@@ -569,3 +586,5 @@ func truncate(s string, maxRunes int) string {
 	}
 	return string([]rune(s)[:maxRunes]) + "..."
 }
+
+var _ core.RateLimitRetrySession = (*kimiSession)(nil)

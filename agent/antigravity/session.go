@@ -22,6 +22,7 @@ import (
 
 // antigravitySession manages multi-turn conversations with the Antigravity CLI (agy).
 type antigravitySession struct {
+	core.RetrySupport
 	cmd              string
 	extraArgs        []string // extra args from cmd, prepended before agy args
 	workDir          string
@@ -74,6 +75,9 @@ func newAntigravitySession(ctx context.Context, cmd string, extraArgs []string, 
 }
 
 func (as *antigravitySession) Send(prompt string, messageID string, images []core.ImageAttachment, files []core.FileAttachment) error {
+	as.BeginRetryWork()
+	defer as.EndRetryWork()
+
 	if !as.alive.Load() {
 		return fmt.Errorf("session is closed")
 	}
@@ -199,6 +203,7 @@ func (as *antigravitySession) Send(prompt string, messageID string, images []cor
 	}
 
 	started = true
+	as.BeginRetryWork()
 	as.wg.Add(1)
 	go func() {
 		defer cancel()
@@ -236,6 +241,7 @@ func (as *antigravitySession) buildAntigravityArgs(chatID string, isResume bool,
 }
 
 func (as *antigravitySession) readLoop(ctx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, stdout io.ReadCloser, stderrBuf *bytes.Buffer, tempFiles []string, preEntries map[string]bool, sendStartedAt time.Time) {
+	defer as.EndRetryWork()
 	defer as.wg.Done()
 	var readErr error
 	defer func() {
@@ -440,3 +446,5 @@ func (as *antigravitySession) Close() error {
 	}
 	return nil
 }
+
+var _ core.RateLimitRetrySession = (*antigravitySession)(nil)

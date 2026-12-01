@@ -1,6 +1,7 @@
 package claudecode
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -935,5 +936,37 @@ func TestNew_WorkDirDoesNotExist(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "does not exist") {
 		t.Fatalf("expected 'does not exist' in error, got: %v", err)
+	}
+}
+
+func TestRecoveryHistoryPreservesTextBlocksAndCompaction(t *testing.T) {
+	work := t.TempDir()
+	userDir, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(userDir, ".claude", "projects", encodeClaudeProjectKey(work))
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	path := filepath.Join(dir, "recovery-test.jsonl")
+	data := `{"type":"user","message":{"content":"initial requirement"}}
+{"type":"system","subtype":"compact_boundary"}
+{"type":"assistant","message":{"content":[{"type":"text","text":"first block"},{"type":"tool_use","name":"do not replay"},{"type":"text","text":"second block"}]}}
+`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a := &Agent{workDir: work}
+	entries, err := a.GetSessionHistory(context.Background(), "recovery-test", 0)
+	if err != nil || len(entries) != 2 || !entries[0].Compacted || entries[1].Content != "first block\nsecond block" {
+		t.Fatalf("history=%+v err=%v", entries, err)
+	}
+	if err := os.WriteFile(path, []byte(strings.Repeat("x", 300*1024)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.GetSessionHistory(context.Background(), "recovery-test", 0); err == nil {
+		t.Fatal("scanner failure returned a seemingly complete history")
 	}
 }

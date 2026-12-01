@@ -2792,3 +2792,23 @@ func TestHandleAgentEnd_SkipsAssistantWithoutUsage(t *testing.T) {
 		t.Errorf("InputTokens = %d, want 3000", usage.InputTokens)
 	}
 }
+
+func TestRecoveryHistoryReadsAllBlocksAndCompaction(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.jsonl")
+	data := `{"type":"message","message":{"role":"user","content":"initial requirement"}}
+{"type":"compaction","summary":"previous progress"}
+{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"first"},{"type":"text","text":"last"}]}}
+`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := readPiHistory(context.Background(), path, 0)
+	if err != nil || len(entries) != 3 || !entries[1].Compacted || entries[1].Content != "previous progress" || entries[2].Content != "first\nlast" {
+		t.Fatalf("history=%+v err=%v", entries, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := readPiHistory(ctx, path, 0); err == nil {
+		t.Fatal("cancelled history read succeeded")
+	}
+}

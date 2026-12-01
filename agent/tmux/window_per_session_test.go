@@ -39,13 +39,13 @@ func TestNewParsesWindowPerSession(t *testing.T) {
 func TestWindowForSession_Disabled(t *testing.T) {
 	a := &Agent{windowPerSession: false}
 
-	// Real workDir -> per-directory window, sessionID passes through unchanged.
+	// A shared workspace still needs a stable identity for same-session retries.
 	win, id := a.windowForSession("claude-work", "0", "/repo/app", "")
 	if win != uniqueWindowName("/repo/app") {
 		t.Errorf("window = %q, want %q", win, uniqueWindowName("/repo/app"))
 	}
-	if id != "" {
-		t.Errorf("effectiveID = %q, want empty (unchanged)", id)
+	if id != win {
+		t.Errorf("effectiveID = %q, want workspace window %q", id, win)
 	}
 
 	// No workDir -> legacy pane.

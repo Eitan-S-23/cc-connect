@@ -122,3 +122,20 @@ func TestAppServerAutoRetryLateStartReplyCannotResurrectFailedTurn(t *testing.T)
 		t.Fatal("new turn was not started")
 	}
 }
+
+func TestAppServerRetryWaitsForTerminalAfterErrorNotification(t *testing.T) {
+	s := &appServerSession{events: make(chan core.Event, 8), currentTurn: "failed-turn"}
+	s.handleNotification("error", json.RawMessage(`{"turnId":"failed-turn","error":{"message":"HTTP 429 Too Many Requests"}}`))
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := s.PrepareRetry(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("error notification allowed premature resend", err)
+	}
+	s.handleNotification("turn/completed", json.RawMessage(`{"turn":{"id":"failed-turn","status":"failed"}}`))
+	if err := s.PrepareRetry(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.events) != 1 {
+		t.Fatal("completion duplicated error", len(s.events))
+	}
+}

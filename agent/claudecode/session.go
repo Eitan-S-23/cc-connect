@@ -28,6 +28,7 @@ import (
 // In "auto" mode, permission requests are auto-approved internally
 // (avoiding --dangerously-skip-permissions which fails under root).
 type claudeSession struct {
+	core.RetrySupport
 	cmd             *exec.Cmd
 	stdin           io.WriteCloser
 	stdinMu         sync.Mutex
@@ -501,6 +502,7 @@ func newClaudeSession(ctx context.Context, workDir, cliBin string, cliExtraArgs 
 }
 
 func (cs *claudeSession) readLoop(stdout io.ReadCloser, stderrBuf *bytes.Buffer) {
+	defer cs.FinishRetryTurn()
 	waitErrCh, waitDone := cs.startReadLoopWait(stdout)
 	defer cs.finishReadLoop(waitErrCh, stderrBuf)
 
@@ -726,6 +728,8 @@ func (cs *claudeSession) handleAssistant(raw map[string]any) {
 		}
 	}
 
+	synthetic, _ := raw["isApiErrorMessage"].(bool)
+	synthetic = synthetic || msg["model"] == "<synthetic>"
 	contentArr, ok := msg["content"].([]any)
 	if !ok {
 		return
@@ -760,7 +764,7 @@ func (cs *claudeSession) handleAssistant(raw map[string]any) {
 			}
 		case "text":
 			if text, ok := item["text"].(string); ok && text != "" {
-				evt := core.Event{Type: core.EventText, Content: text}
+				evt := core.Event{Type: core.EventText, Content: text, Synthetic: synthetic}
 				select {
 				case cs.events <- evt:
 				case <-cs.ctx.Done():
@@ -842,6 +846,11 @@ func (cs *claudeSession) handleResult(raw map[string]any) {
 	// Done=true would make the engine's processInteractiveEvents return
 	// early and drop the rest of the turn (issue #481).
 	isCompaction := isCompactionResult(raw)
+	if !isCompaction {
+		cs.BeginRetryWork()
+		defer cs.EndRetryWork()
+		cs.FinishRetryTurn()
+	}
 	if isCompaction {
 		slog.Info("claudeSession: mid-turn compaction event; continuing turn", "subtype", resultSubtype(raw))
 	}
@@ -1002,7 +1011,16 @@ func (cs *claudeSession) handleControlRequest(raw map[string]any) {
 // Images are sent as base64 in the multimodal content array.
 // Files are saved to local temp files and referenced in the text prompt
 // so Claude Code can read them with its built-in tools.
-func (cs *claudeSession) Send(prompt string, messageID string, images []core.ImageAttachment, files []core.FileAttachment) error {
+func (cs *claudeSession) Send(prompt string, messageID string, images []core.ImageAttachment, files []core.FileAttachment) (sendErr error) {
+	cs.BeginRetryWork()
+	defer cs.EndRetryWork()
+	cs.StartRetryTurn()
+	defer func() {
+		if sendErr != nil {
+			cs.FinishRetryTurn()
+		}
+	}()
+
 	if !cs.alive.Load() {
 		return fmt.Errorf("session process is not running")
 	}
@@ -1396,3 +1414,5 @@ func filterEnv(env []string, key string) []string {
 	}
 	return out
 }
+
+var _ core.RateLimitRetrySession = (*claudeSession)(nil)

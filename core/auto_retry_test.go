@@ -13,13 +13,14 @@ import (
 
 type retryTestSession struct {
 	*attentionControlledSession
-	mu        sync.Mutex
-	progress  func(string)
-	prompts   chan string
-	id        string
-	minimum   time.Duration
-	prepare   func()
-	failSends int
+	mu           sync.Mutex
+	progress     func(string)
+	prompts      chan string
+	id           string
+	minimum      time.Duration
+	prepareError func(context.Context) error
+	prepare      func()
+	failSends    int
 }
 
 func (s *retryTestSession) Send(prompt, _ string, images []ImageAttachment, files []FileAttachment) error {
@@ -42,6 +43,9 @@ func (s *retryTestSession) RateLimitRetryDelay(err error) (time.Duration, bool) 
 func (s *retryTestSession) PrepareRetry(ctx context.Context) error {
 	if s.prepare != nil {
 		s.prepare()
+	}
+	if s.prepareError != nil {
+		return s.prepareError(ctx)
 	}
 	return ctx.Err()
 }
@@ -187,7 +191,7 @@ func TestAutoRetryIgnoresNonProgress(t *testing.T) {
 	zero, one := 0, 1
 	yes, no := true, false
 	for _, event := range []Event{
-		{Type: EventThinking, Content: "Reconnecting"}, {Type: EventText, Content: "NO_REPLY"},
+		{Type: EventThinking, Content: "Reconnecting"}, {Type: EventText, Content: "NO_REPLY"}, {Type: EventText, Content: heartbeatCompletionMarker},
 		{Type: EventText, Content: "retrying", Synthetic: true}, {Type: EventError, Error: errors.New("rate limit")},
 		{Type: EventToolUse, ToolName: "Bash"}, {Type: EventToolResult, ToolResult: "unknown"},
 		{Type: EventToolResult, ToolStatus: "failed", ToolExitCode: &zero}, {Type: EventToolResult, ToolSuccess: &no},
@@ -455,7 +459,7 @@ func TestAutoRetryButtonsTranslationsAndMenu(t *testing.T) {
 		}
 	}
 	for _, lang := range []Language{LangEnglish, LangChinese, LangTraditionalChinese, LangJapanese, LangSpanish} {
-		for _, key := range []MsgKey{MsgAutoRetryTitle, MsgAutoRetryStatus, MsgAutoRetryUsage, MsgAutoRetryCount, MsgAutoRetryNext, MsgAutoRetryPrompt, MsgAutoRetryScheduled, MsgAutoRetryExhausted, MsgBuiltinCmdAutoRetry} {
+		for _, key := range []MsgKey{MsgAutoRetryTitle, MsgAutoRetryStatus, MsgAutoRetryUsage, MsgAutoRetryCount, MsgAutoRetryNext, MsgAutoRetryPrompt, MsgAutoRetryScheduled, MsgAutoRetryExhausted, MsgBuiltinCmdAutoRetry, MsgAutoRetryNotReady, MsgAutoRetryUnavailable, MsgRecoveryChatOnly, MsgRecoveryTruncated} {
 			if messages[key][lang] == "" {
 				t.Fatalf("missing translation %s/%s", key, lang)
 			}
@@ -558,4 +562,91 @@ func TestAutoRetryImmediateSendFailureCanResumeKnownThread(t *testing.T) {
 	}
 	s.events <- Event{Type: EventResult, Done: true, Content: "done"}
 	waitAttentionIdle(t, e)
+}
+
+func TestAutoRetryDrainsLateProducerAndAcceptsNativeSuccess(t *testing.T) {
+	for _, mode := range []string{"success", "tool-success", "permanent", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			e, p, s := newAutoRetryEngine(t)
+			done := make(chan struct{})
+			s.prepare = func() { <-done }
+			r := startAutoRetryTest(t, e, p, s)
+			s.events <- Event{Type: EventError, Error: errors.New("rate limit exceeded")}
+			awaitAutoRetry(t, func() bool { r.mu.Lock(); defer r.mu.Unlock(); return !r.next.IsZero() })
+			// More events than the adapter channel capacity; readiness must not
+			// deadlock waiting for a producer blocked on an undrained event.
+			go func() {
+				for i := 0; i < 150; i++ {
+					s.events <- Event{Type: EventThinking, Content: "native retry still running"}
+				}
+				switch mode {
+				case "success":
+					s.events <- Event{Type: EventText, Content: "native retry finished the task"}
+					s.events <- Event{Type: EventResult, Done: true}
+				case "tool-success":
+					s.events <- Event{Type: EventToolResult, ToolStatus: "completed"}
+					s.events <- Event{Type: EventResult, Done: true}
+				case "permanent":
+					s.events <- Event{Type: EventError, Error: errors.New("invalid API key")}
+				case "cancel":
+					e.cancelAutoRetry("test:attention")
+				}
+				close(done)
+			}()
+			waitAttentionIdle(t, e)
+			if len(s.prompts) != 0 {
+				t.Fatal("sent a duplicate continuation after late outcome")
+			}
+			if mode == "success" && !strings.Contains(strings.Join(p.getSent(), "\n"), "native retry finished the task") {
+				t.Fatal("lost native successful continuation")
+			}
+		})
+	}
+}
+
+func TestAutoRetryRechecksReadinessAfterCooldown(t *testing.T) {
+	e, p, s := newAutoRetryEngine(t)
+	checks := make(chan time.Time, 2)
+	s.prepareError = func(context.Context) error {
+		checks <- time.Now()
+		if len(checks) == 2 {
+			return errors.New("terminal changed during cooldown")
+		}
+		return nil
+	}
+	r := startAutoRetryTest(t, e, p, s)
+	r.mu.Lock()
+	r.delays[0] = 40 * time.Millisecond
+	r.mu.Unlock()
+	s.events <- Event{Type: EventError, Error: errors.New("rate limit exceeded")}
+	waitAttentionIdle(t, e)
+	if len(checks) != 2 || len(s.prompts) != 0 {
+		t.Fatalf("checks=%d sends=%d; changed terminal must not receive continuation", len(checks), len(s.prompts))
+	}
+	first, second := <-checks, <-checks
+	if second.Sub(first) < 30*time.Millisecond {
+		t.Fatal("readiness was not checked after cooldown")
+	}
+	if !strings.Contains(strings.Join(p.getSent(), "\n"), e.i18n.T(MsgAutoRetryNotReady)) {
+		t.Fatal("missing reason for stopping")
+	}
+}
+
+func TestAutoRetryRetainsPendingRecoveryInContinuationPrompt(t *testing.T) {
+	e, p, s := newAutoRetryEngine(t)
+	session := e.sessions.GetOrCreateActive("test:attention")
+	session.RecoveryContext = "original recovered requirement"
+	sendAttentionMessage(e, p, "request", "admin")
+	if prompt := retryPrompt(t, s); !strings.Contains(prompt, "original recovered requirement") {
+		t.Fatal("missing first context", prompt)
+	}
+	s.events <- Event{Type: EventError, Error: errors.New("rate limit exceeded")}
+	if prompt := retryPrompt(t, s); !strings.Contains(prompt, "original recovered requirement") || !strings.Contains(prompt, e.i18n.T(MsgAutoRetryPrompt)) {
+		t.Fatal("retry omitted pending recovery", prompt)
+	}
+	s.events <- Event{Type: EventResult, Done: true, Content: "task completed"}
+	waitAttentionIdle(t, e)
+	if session.hasRecoveryContext() {
+		t.Fatal("successful retry did not consume pending injection")
+	}
 }

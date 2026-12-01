@@ -22,19 +22,22 @@ import (
 // copilotSession manages a long-running Copilot CLI process using
 // JSON-RPC 2.0 over Content-Length framed stdio.
 type copilotSession struct {
-	cmd       *exec.Cmd
-	rpc       *rpcClient
-	reader    *lspReader
-	events    chan core.Event
-	sessionID atomic.Value // stores string - Copilot session ID
-	mode      string       // permission mode
-	model     string
-	provider  *copilotWireProviderConfig
-	workDir   string
-	ctx       context.Context
-	cancel    context.CancelFunc
-	done      chan struct{}
-	alive     atomic.Bool
+	core.RetrySupport
+	turnFailure  error // read-loop owned; only session.idle is terminal
+	messageDelta bool
+	cmd          *exec.Cmd
+	rpc          *rpcClient
+	reader       *lspReader
+	events       chan core.Event
+	sessionID    atomic.Value // stores string - Copilot session ID
+	mode         string       // permission mode
+	model        string
+	provider     *copilotWireProviderConfig
+	workDir      string
+	ctx          context.Context
+	cancel       context.CancelFunc
+	done         chan struct{}
+	alive        atomic.Bool
 
 	// autoApprove is set when mode == "bypassPermissions"
 	autoApprove atomic.Bool
@@ -238,6 +241,7 @@ func newCopilotSessionID() string {
 }
 
 func (cs *copilotSession) readLoop(stderrBuf *bytes.Buffer) {
+	defer cs.FinishRetryTurn()
 	defer func() {
 		cs.alive.Store(false)
 		cs.rpc.cancelAll(fmt.Errorf("process exited"))
@@ -389,6 +393,9 @@ func (cs *copilotSession) handleSessionEvent(params json.RawMessage) {
 		slog.Debug("copilotSession: failed to parse session.event", "error", err)
 		return
 	}
+	if evt.SessionID != "" && evt.SessionID != cs.CurrentSessionID() {
+		return
+	}
 
 	eventType := evt.Event.Type
 	if eventType == "" {
@@ -402,6 +409,7 @@ func (cs *copilotSession) handleSessionEvent(params json.RawMessage) {
 	case "assistant.message_delta":
 		content := copilotEventText(evt.Event.Data)
 		if content != "" {
+			cs.messageDelta = true
 			e := core.Event{Type: core.EventText, Content: content}
 			select {
 			case cs.events <- e:
@@ -410,6 +418,16 @@ func (cs *copilotSession) handleSessionEvent(params json.RawMessage) {
 		}
 
 	case "assistant.message":
+		if content := copilotEventText(evt.Event.Data); content != "" && !cs.messageDelta {
+			select {
+			case cs.events <- core.Event{Type: core.EventText, Content: content}:
+			case <-cs.ctx.Done():
+			}
+		}
+		if cs.messageDelta || strings.TrimSpace(copilotEventText(evt.Event.Data)) != "" {
+			cs.turnFailure = nil // A native retry produced an actual assistant message.
+		}
+		cs.messageDelta = false
 		usage := copilotEventUsage(evt.Event.Data)
 		if len(evt.Event.Data) > 0 {
 			cs.addContextUsage(usage.inputTokens, usage.outputTokens)
@@ -417,7 +435,7 @@ func (cs *copilotSession) handleSessionEvent(params json.RawMessage) {
 			e := core.Event{
 				Type:         core.EventResult,
 				SessionID:    cs.CurrentSessionID(),
-				Done:         true,
+				Done:         false,
 				OutputTokens: usage.outputTokens,
 			}
 			select {
@@ -439,8 +457,41 @@ func (cs *copilotSession) handleSessionEvent(params json.RawMessage) {
 	case "assistant.turn_end":
 		slog.Debug("copilotSession: turn ended")
 
+	case "session.error":
+		var failure struct {
+			Message   string `json:"message"`
+			ErrorType string `json:"errorType"`
+		}
+		if err := json.Unmarshal(evt.Event.Data, &failure); err != nil {
+			slog.Warn("copilot: invalid session error", "error", err)
+			return
+		}
+		cs.turnFailure = fmt.Errorf("%s: %s", failure.ErrorType, failure.Message)
 	case "session.idle":
+		cs.BeginRetryWork()
+		defer cs.EndRetryWork()
+		cs.FinishRetryTurn()
+		result := core.Event{Type: core.EventResult, Done: true, SessionID: cs.CurrentSessionID()}
+		if cs.turnFailure != nil {
+			result.Type, result.Error = core.EventError, cs.turnFailure
+		}
+		cs.turnFailure, cs.messageDelta = nil, false
+		select {
+		case cs.events <- result:
+		case <-cs.ctx.Done():
+		}
 		slog.Debug("copilotSession: session idle")
+	case "tool.execution_complete":
+		var result struct {
+			ToolName string `json:"toolName"`
+			Success  *bool  `json:"success"`
+		}
+		if json.Unmarshal(evt.Event.Data, &result) == nil {
+			select {
+			case cs.events <- core.Event{Type: core.EventToolResult, ToolName: result.ToolName, ToolSuccess: result.Success}:
+			case <-cs.ctx.Done():
+			}
+		}
 
 	case "session.skills_loaded", "session.mcp_servers_loaded", "session.tools_updated", "session.usage_info", "session.title_changed":
 		slog.Debug("copilotSession: capabilities updated", "type", eventType)
@@ -683,7 +734,16 @@ func summarizeToolInput(tool string, input map[string]any) string {
 }
 
 // Send sends a user message to the running Copilot process.
-func (cs *copilotSession) Send(prompt string, messageID string, images []core.ImageAttachment, files []core.FileAttachment) error {
+func (cs *copilotSession) Send(prompt string, messageID string, images []core.ImageAttachment, files []core.FileAttachment) (sendErr error) {
+	cs.BeginRetryWork()
+	defer cs.EndRetryWork()
+	cs.StartRetryTurn()
+	defer func() {
+		if sendErr != nil {
+			cs.FinishRetryTurn()
+		}
+	}()
+
 	if !cs.alive.Load() {
 		return fmt.Errorf("session process is not running")
 	}
@@ -716,11 +776,14 @@ func (cs *copilotSession) Send(prompt string, messageID string, images []core.Im
 
 	_, sendCh := cs.rpc.call("session.send", params)
 
-	// Don't block - just validate the send was accepted
+	// Count the acceptance response as well as the session.idle turn boundary.
+	cs.BeginRetryWork()
 	go func() {
+		defer cs.EndRetryWork()
 		select {
 		case resp := <-sendCh:
 			if resp.Error != nil {
+				defer cs.FinishRetryTurn()
 				slog.Error("copilotSession: send failed", "error", resp.Error)
 				if cs.alive.Load() {
 					evt := core.Event{Type: core.EventError, Error: fmt.Errorf("send: %s", resp.Error.Message)}
@@ -889,3 +952,5 @@ func imageExt(mimeType string) string {
 		return ".jpg"
 	}
 }
+
+var _ core.RateLimitRetrySession = (*copilotSession)(nil)

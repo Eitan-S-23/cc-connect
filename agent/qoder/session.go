@@ -23,6 +23,7 @@ import (
 // Each Send() spawns `qodercli -p <prompt> -f stream-json -q`.
 // Subsequent turns use `-r <sessionID>` to resume the conversation.
 type qoderSession struct {
+	core.RetrySupport
 	cmd            string
 	extraArgs      []string // extra args from cmd, prepended before qoder args
 	workDir        string
@@ -81,6 +82,9 @@ func newQoderSession(ctx context.Context, cmd string, extraArgs []string, workDi
 }
 
 func (qs *qoderSession) Send(prompt string, messageID string, images []core.ImageAttachment, files []core.FileAttachment) error {
+	qs.BeginRetryWork()
+	defer qs.EndRetryWork()
+
 	if len(images) > 0 {
 		slog.Warn("qoderSession: images not supported, ignoring")
 	}
@@ -131,6 +135,7 @@ func (qs *qoderSession) Send(prompt string, messageID string, images []core.Imag
 		return fmt.Errorf("qoderSession: start: %w", err)
 	}
 
+	qs.BeginRetryWork()
 	qs.wg.Add(1)
 	go qs.readLoop(cmd, stdout, &stderrBuf)
 
@@ -138,6 +143,7 @@ func (qs *qoderSession) Send(prompt string, messageID string, images []core.Imag
 }
 
 func (qs *qoderSession) readLoop(cmd *exec.Cmd, stdout io.ReadCloser, stderrBuf *bytes.Buffer) {
+	defer qs.EndRetryWork()
 	defer qs.wg.Done()
 
 	var gotResult bool
@@ -234,6 +240,8 @@ type streamEvent struct {
 	SessionID string         `json:"session_id"`
 	Done      bool           `json:"done"`
 	Message   *streamMessage `json:"message"`
+	IsError   bool           `json:"is_error"`
+	Errors    []string       `json:"errors"`
 	Result    string         `json:"result"` // qodercli 0.2.x: final text in top-level result field
 }
 
@@ -388,6 +396,16 @@ func (qs *qoderSession) handleResult(ev *streamEvent) {
 	}
 
 	evt := core.Event{Type: core.EventResult, Content: finalText, SessionID: qs.CurrentSessionID(), Done: true}
+	if ev.IsError || strings.HasPrefix(ev.Subtype, "error") {
+		detail := finalText
+		if len(ev.Errors) > 0 {
+			detail = strings.Join(ev.Errors, "; ")
+		}
+		if detail == "" {
+			detail = "turn failed"
+		}
+		evt.Type, evt.Error, evt.Content = core.EventError, fmt.Errorf("%s", detail), ""
+	}
 	select {
 	case qs.events <- evt:
 	case <-qs.ctx.Done():
@@ -458,3 +476,5 @@ func truncStr(s string, maxRunes int) string {
 	}
 	return string([]rune(s)[:maxRunes]) + "..."
 }
+
+var _ core.RateLimitRetrySession = (*qoderSession)(nil)

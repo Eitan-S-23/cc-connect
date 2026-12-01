@@ -312,6 +312,7 @@ func TestAgyStdoutFailureStopsChildAndOnlyReportsError(t *testing.T) {
 		t.Fatal(err)
 	}
 	stdout := io.NopCloser(iotest.ErrReader(io.ErrUnexpectedEOF))
+	s.BeginRetryWork()
 	s.wg.Add(1)
 	go s.readLoop(ctx, cancel, cmd, stdout, &stderr, nil, nil, time.Now())
 	terminal := collectTurnTerminalEvents(t, s)

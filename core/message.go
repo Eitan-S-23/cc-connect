@@ -505,7 +505,8 @@ type Event struct {
 
 // HistoryEntry is one turn in a conversation.
 type HistoryEntry struct {
-	Role      string    `json:"role"` // "user" or "assistant"
+	Compacted bool      `json:"compacted,omitempty"` // native compaction or a bounded recovery excerpt
+	Role      string    `json:"role"`                // "user", "assistant", or recovered "context"
 	Content   string    `json:"content"`
 	Timestamp time.Time `json:"timestamp"`
 }

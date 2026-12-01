@@ -297,7 +297,7 @@ func (a *Agent) GetWorkDir() string { return a.workDir }
 
 // ── HistoryProvider ──────────────────────────────────────────
 
-func (a *Agent) GetSessionHistory(_ context.Context, sessionID string, limit int) ([]core.HistoryEntry, error) {
+func (a *Agent) GetSessionHistory(ctx context.Context, sessionID string, limit int) ([]core.HistoryEntry, error) {
 	sessDir := piSessionDir(a.workDir)
 	if sessDir == "" {
 		return nil, nil
@@ -308,7 +308,7 @@ func (a *Agent) GetSessionHistory(_ context.Context, sessionID string, limit int
 		return nil, nil
 	}
 
-	return readPiHistory(sessFile, limit)
+	return readPiHistory(ctx, sessFile, limit)
 }
 
 // ── SkillProvider ────────────────────────────────────────────
@@ -630,7 +630,7 @@ func scanPiSession(path string) (sessionID, summary string, msgCount int) {
 }
 
 // readPiHistory reads user/assistant messages from a pi session file.
-func readPiHistory(path string, limit int) ([]core.HistoryEntry, error) {
+func readPiHistory(ctx context.Context, path string, limit int) ([]core.HistoryEntry, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -642,8 +642,16 @@ func readPiHistory(path string, limit int) ([]core.HistoryEntry, error) {
 
 	var all []core.HistoryEntry
 	for scanner.Scan() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		var entry map[string]any
 		if err := json.Unmarshal(scanner.Bytes(), &entry); err != nil {
+			continue
+		}
+		if entry["type"] == "compaction" {
+			summary, _ := entry["summary"].(string)
+			all = append(all, core.HistoryEntry{Role: "context", Content: summary, Compacted: true})
 			continue
 		}
 		if entry["type"] != "message" {
@@ -658,14 +666,16 @@ func readPiHistory(path string, limit int) ([]core.HistoryEntry, error) {
 			continue
 		}
 
-		var text string
+		text, _ := msg["content"].(string)
 		content, _ := msg["content"].([]any)
 		for _, c := range content {
 			item, _ := c.(map[string]any)
 			if item != nil {
 				if t, ok := item["text"].(string); ok && t != "" {
-					text = t
-					break
+					if text != "" {
+						text += "\n"
+					}
+					text += t
 				}
 			}
 		}

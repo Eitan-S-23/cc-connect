@@ -2,12 +2,7 @@ package codex
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net/http"
-	"regexp"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -36,45 +31,8 @@ func (p *retryProgress) reportRetryProgress(text string) {
 	}
 }
 
-var retryAfterPattern = regexp.MustCompile(`(?i)(?:retry[-_ ]?after|try again in)["\s:=]+([0-9]+(?:\.[0-9]+)?)\s*(ms|milliseconds?|s|seconds?|m|minutes?)?`)
-var retryAfterDatePattern = regexp.MustCompile(`(?i)retry[-_ ]?after["\s:=]+([a-z]{3},\s*[0-9]{1,2}\s+[a-z]{3}\s+[0-9]{4}\s+[0-9]{2}:[0-9]{2}:[0-9]{2}\s+GMT)`)
-
 func codexRateLimitRetryDelay(err error) (time.Duration, bool) {
-	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return 0, false
-	}
-	text := strings.ToLower(err.Error())
-	for _, permanent := range []string{"insufficient_quota", "quota_exceeded", "quota exhausted", "exceeded your current quota", "billing", "insufficient balance", "insufficient credit", "invalid_api_key", "invalid api key", "unauthorized", "unauthenticated", "model_not_found", "model not found", "unrecognized_model", "invalid_encrypted_content"} {
-		if strings.Contains(text, permanent) {
-			return 0, false
-		}
-	}
-	if !strings.Contains(text, "rate limit") && !strings.Contains(text, "rate_limit_exceeded") && !strings.Contains(text, "rate_limit_error") {
-		return 0, false
-	}
-	var serverDelay interface{ RetryAfter() time.Duration }
-	if errors.As(err, &serverDelay) {
-		return max(0, serverDelay.RetryAfter()), true
-	}
-	if match := retryAfterDatePattern.FindStringSubmatch(err.Error()); len(match) > 0 {
-		if reset, parseErr := http.ParseTime(match[1]); parseErr == nil {
-			return max(0, time.Until(reset)), true
-		}
-	}
-	if match := retryAfterPattern.FindStringSubmatch(text); len(match) > 0 {
-		value, _ := strconv.ParseFloat(match[1], 64)
-		unit := time.Second
-		if strings.HasPrefix(match[2], "ms") || strings.HasPrefix(match[2], "millisecond") {
-			unit = time.Millisecond
-		} else if strings.HasPrefix(match[2], "m") {
-			unit = time.Minute
-		}
-		if value > float64((1<<63-1)/int64(unit)) {
-			return 0, false // Do not retry earlier than an unrepresentable minimum.
-		}
-		return time.Duration(value * float64(unit)), true
-	}
-	return 0, true
+	return core.RateLimitRetryDelay(err)
 }
 
 func (cs *codexSession) RateLimitRetryDelay(err error) (time.Duration, bool) {
@@ -129,11 +87,16 @@ func (s *appServerSession) PrepareRetry(ctx context.Context) error {
 		return err
 	}
 	s.stateMu.Lock()
-	defer s.stateMu.Unlock()
-	if s.currentTurn != "" {
+	active := s.currentTurn != ""
+	s.stateMu.Unlock()
+	if active {
 		return fmt.Errorf("previous turn is still active")
 	}
-	return nil
+	return waitRetryReady(ctx, func() bool {
+		s.stateMu.Lock()
+		defer s.stateMu.Unlock()
+		return s.retryAwaitTurn == ""
+	})
 }
 
 // The read loop can finish a fast failed turn before Send processes the RPC
@@ -150,3 +113,8 @@ func (s *appServerSession) recordStartedTurn(id string) {
 
 var _ core.RateLimitRetrySession = (*codexSession)(nil)
 var _ core.RateLimitRetrySession = (*appServerSession)(nil)
+
+func (cs *codexSession) WaitForTurnCompletion(ctx context.Context) error { return cs.PrepareRetry(ctx) }
+func (s *appServerSession) WaitForTurnCompletion(ctx context.Context) error {
+	return s.PrepareRetry(ctx)
+}

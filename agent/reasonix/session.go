@@ -69,6 +69,7 @@ type wireAskOption struct {
 // reasonixSession manages a single conversation session with reasonix serve.
 // It maintains one persistent SSE connection and turns are driven by Send().
 type reasonixSession struct {
+	core.RetrySupport
 	serveURL  string
 	workDir   string
 	sessionID string
@@ -82,10 +83,13 @@ type reasonixSession struct {
 	closeOnce sync.Once
 
 	// SSE reader state
-	mu           sync.Mutex
-	sseClient    *http.Client
-	sseCancel    context.CancelFunc
-	readLoopDone chan struct{}
+	mu              sync.Mutex
+	sseClient       *http.Client
+	sseCancel       context.CancelFunc
+	readLoopDone    chan struct{}
+	streamReady     chan struct{}
+	streamReadyOnce sync.Once
+	streamBroken    atomic.Bool
 
 	// Turn synchronization
 	turnDone chan struct{} // signaled when turn_done event received
@@ -116,6 +120,7 @@ func newSession(ctx context.Context, serveURL, workDir, sessionID, mode string) 
 		events:        make(chan core.Event, 128),
 		turnDone:      make(chan struct{}, 1),
 		readLoopDone:  make(chan struct{}),
+		streamReady:   make(chan struct{}),
 		maxReconnects: 5,
 		sseClient: &http.Client{
 			Timeout: 0, // no timeout for SSE
@@ -132,6 +137,7 @@ func newSession(ctx context.Context, serveURL, workDir, sessionID, mode string) 
 			cancel()
 			return nil, fmt.Errorf("reasonix: new session: %w", err)
 		}
+		s.sessionID = "cc-" + core.GenerateToken(16)
 		slog.Info("reasonix: created new session")
 	}
 
@@ -146,8 +152,14 @@ func newSession(ctx context.Context, serveURL, workDir, sessionID, mode string) 
 // ── core.AgentSession implementation ─────────────────────────────
 
 func (s *reasonixSession) Send(prompt string, messageID string, images []core.ImageAttachment, files []core.FileAttachment) error {
+	s.BeginRetryWork()
+	defer s.EndRetryWork()
+
 	if !s.alive.Load() {
 		return fmt.Errorf("reasonix: session is closed")
+	}
+	if s.streamBroken.Load() {
+		return fmt.Errorf("reasonix: event stream continuity was lost; use /recover before continuing: %w", core.ErrSessionResumeUnsafe)
 	}
 
 	// Save images/files to disk and append references
@@ -164,6 +176,17 @@ func (s *reasonixSession) Send(prompt string, messageID string, images []core.Im
 		return s.httpPost("/compact", nil)
 	}
 
+	// Establish the event stream before submitting; otherwise a fast reply
+	// can be lost between POST /submit and subscribing to /events.
+	timer := time.NewTimer(30 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-s.streamReady:
+	case <-s.ctx.Done():
+		return s.ctx.Err()
+	case <-timer.C:
+		return fmt.Errorf("reasonix: event stream did not become ready")
+	}
 	// Submit to reasonix
 	s.inTurn.Store(true)
 	body := map[string]string{"input": prompt}
@@ -173,7 +196,11 @@ func (s *reasonixSession) Send(prompt string, messageID string, images []core.Im
 	}
 
 	// Wait for turn to complete
-	<-s.turnDone
+	select {
+	case <-s.turnDone:
+	case <-s.ctx.Done():
+		return s.ctx.Err()
+	}
 
 	s.mu.Lock()
 	err := s.errTurn
@@ -181,6 +208,18 @@ func (s *reasonixSession) Send(prompt string, messageID string, images []core.Im
 	s.mu.Unlock()
 
 	return err
+}
+
+// A reconnect cannot prove that no old terminal events will be replayed or
+// that the server kept the same conversation. Never auto-send across that gap.
+func (s *reasonixSession) PrepareRetry(ctx context.Context) error {
+	if err := s.RetrySupport.PrepareRetry(ctx); err != nil {
+		return err
+	}
+	if s.streamBroken.Load() || !s.Alive() {
+		return fmt.Errorf("reasonix: event stream continuity was lost")
+	}
+	return nil
 }
 
 func (s *reasonixSession) RespondPermission(requestID string, result core.PermissionResult) error {
@@ -209,8 +248,8 @@ func (s *reasonixSession) Close() error {
 	s.closeOnce.Do(func() {
 		s.alive.Store(false)
 		s.sseCancel()
-		<-s.readLoopDone
 		s.cancel()
+		<-s.readLoopDone
 		slog.Info("reasonix: session closed")
 	})
 	return nil
@@ -258,10 +297,14 @@ func (s *reasonixSession) readLoop(ctx context.Context) {
 		}
 
 		slog.Info("reasonix: SSE connected")
+		s.streamReadyOnce.Do(func() { close(s.streamReady) })
 		s.alive.Store(true)
 		backoff = 1 * time.Second // reset backoff on successful connection
 		s.reconnectCount = 0      // reset reconnect count on successful connection
 		s.readSSE(ctx, resp.Body)
+		if ctx.Err() == nil {
+			s.streamBroken.Store(true)
+		}
 		_ = resp.Body.Close()
 
 		// Connection dropped; if context is still alive, reconnect
@@ -422,8 +465,10 @@ func (s *reasonixSession) dispatchEvent(data []byte) {
 		})
 
 	case "turn_done":
+		if !s.inTurn.Swap(false) {
+			return // Duplicate/unsolicited completion must not finish the next Send.
+		}
 		s.flushThinking()
-		s.inTurn.Store(false)
 		s.mu.Lock()
 		if we.Err != "" {
 			s.errTurn = fmt.Errorf("%s", we.Err)
@@ -436,7 +481,7 @@ func (s *reasonixSession) dispatchEvent(data []byte) {
 
 	case "notice":
 		s.flushThinking()
-		s.emit(core.Event{Type: core.EventText, Content: "[Notice] " + we.Text})
+		s.emit(core.Event{Type: core.EventText, Content: "[Notice] " + we.Text, Synthetic: true})
 
 	case "usage", "compaction_started", "compaction_done":
 		// Informational, no user-visible event needed
@@ -500,7 +545,7 @@ func (s *reasonixSession) httpPost(path string, body any) error {
 	if resp.StatusCode >= 400 {
 		// Include response body (first 512 bytes) in error for debugging.
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("reasonix: POST %s returned %d: %s", path, resp.StatusCode, strings.TrimSpace(string(errBody)))
+		return fmt.Errorf("reasonix: POST %s returned HTTP %d: %s; Retry-After: %s", path, resp.StatusCode, strings.TrimSpace(string(errBody)), resp.Header.Get("Retry-After"))
 	}
 	return nil
 }
@@ -523,3 +568,5 @@ func formatImages(images []core.ImageAttachment) string {
 
 // Static interface assertion — ensure reasonixSession satisfies core.AgentSession.
 var _ core.AgentSession = (*reasonixSession)(nil)
+
+var _ core.RateLimitRetrySession = (*reasonixSession)(nil)

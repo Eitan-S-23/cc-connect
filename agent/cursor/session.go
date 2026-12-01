@@ -22,6 +22,7 @@ import (
 // cursorSession manages multi-turn conversations with the Cursor Agent CLI.
 // Each Send() launches a new `agent --print` process with --resume for continuity.
 type cursorSession struct {
+	core.RetrySupport
 	cmd       string   // CLI binary name
 	extraArgs []string // extra args from cmd, prepended before agent args
 	workDir   string
@@ -76,6 +77,9 @@ func newCursorSession(ctx context.Context, cmd string, extraArgs []string, workD
 }
 
 func (cs *cursorSession) Send(prompt string, messageID string, images []core.ImageAttachment, files []core.FileAttachment) error {
+	cs.BeginRetryWork()
+	defer cs.EndRetryWork()
+
 	if len(images) > 0 {
 		// The Cursor Agent CLI has no image flag, but it can open image files
 		// from disk and see their content. So route images through the same
@@ -164,6 +168,7 @@ func (cs *cursorSession) Send(prompt string, messageID string, images []core.Ima
 	cs.stdin = stdin
 	cs.stdinMu.Unlock()
 
+	cs.BeginRetryWork()
 	cs.wg.Add(1)
 	go cs.readLoop(cmd, stdout, &stderrBuf)
 
@@ -171,6 +176,7 @@ func (cs *cursorSession) Send(prompt string, messageID string, images []core.Ima
 }
 
 func (cs *cursorSession) readLoop(cmd *exec.Cmd, stdout io.ReadCloser, stderrBuf *bytes.Buffer) {
+	defer cs.EndRetryWork()
 	defer cs.wg.Done()
 	defer func() {
 		// Close stdin so Cursor knows the input stream is finished.
@@ -249,7 +255,7 @@ func (cs *cursorSession) handleEvent(raw map[string]any) {
 	case "interaction_query":
 		cs.handleInteractionQuery(raw)
 
-	case "result":
+	case "result", "error":
 		cs.handleResult(raw)
 
 	default:
@@ -343,6 +349,15 @@ func (cs *cursorSession) handleToolCall(raw map[string]any) {
 	if subtype == "completed" {
 		name, _ := extractToolInfo(tc)
 		slog.Debug("cursorSession: tool completed", "tool", name)
+		for _, item := range tc {
+			call, _ := item.(map[string]any)
+			result, _ := call["result"].(map[string]any)
+			if success, ok := result["success"].(map[string]any); ok {
+				if exit, present := success["exitCode"].(float64); !present || exit == 0 {
+					cs.ReportRetryProgress("tool completed")
+				}
+			}
+		}
 	}
 }
 
@@ -569,6 +584,29 @@ func (cs *cursorSession) handleResult(raw map[string]any) {
 		cs.chatID.Store(sid)
 	}
 	evt := core.Event{Type: core.EventResult, Content: content, SessionID: cs.CurrentSessionID(), Done: true}
+	isError, _ := raw["is_error"].(bool)
+	subtype, _ := raw["subtype"].(string)
+	if isError || raw["type"] == "error" || strings.HasPrefix(subtype, "error") {
+		detail := content
+		if message, ok := raw["message"].(string); ok && message != "" {
+			detail = message
+		}
+		if failures, ok := raw["errors"].([]any); ok && len(failures) > 0 {
+			parts := make([]string, 0, len(failures))
+			for _, failure := range failures {
+				if text, ok := failure.(string); ok {
+					parts = append(parts, text)
+				}
+			}
+			if len(parts) > 0 {
+				detail = strings.Join(parts, "; ")
+			}
+		}
+		if detail == "" {
+			detail = "turn failed"
+		}
+		evt.Type, evt.Error, evt.Content = core.EventError, fmt.Errorf("%s", detail), ""
+	}
 	select {
 	case cs.events <- evt:
 	case <-cs.ctx.Done():
@@ -634,3 +672,5 @@ func truncateStr(s string, maxRunes int) string {
 	}
 	return string([]rune(s)[:maxRunes]) + "..."
 }
+
+var _ core.RateLimitRetrySession = (*cursorSession)(nil)

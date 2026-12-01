@@ -1057,3 +1057,20 @@ func itoa(i int) string {
 	}
 	return string(buf[pos:])
 }
+
+func TestAssistantAPIErrorIsSyntheticRetryProgress(t *testing.T) {
+	for _, apiError := range []bool{false, true} {
+		cs := &claudeSession{ctx: context.Background(), events: make(chan core.Event, 4)}
+		model := "claude-model"
+		if !apiError {
+			model = "<synthetic>"
+		}
+		cs.handleAssistant(map[string]any{
+			"isApiErrorMessage": apiError,
+			"message":           map[string]any{"model": model, "content": []any{map[string]any{"type": "text", "text": "API Error: HTTP 429"}}},
+		})
+		if event := <-cs.events; !event.Synthetic {
+			t.Fatal("synthetic API error would reset retry budget", event)
+		}
+	}
+}

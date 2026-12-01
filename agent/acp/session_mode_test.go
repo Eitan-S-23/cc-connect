@@ -277,13 +277,21 @@ func TestProbeListSessions_parsesSessions(t *testing.T) {
 // fakeCallbacks captures reportModes / reportListSupported invocations
 // so tests can assert on them deterministically.
 type fakeCallbacks struct {
-	mu         sync.Mutex
-	modes      []acpModesBlock
-	listCalls  []bool
+	mu        sync.Mutex
+	modes     []acpModesBlock
+	listCalls []bool
 }
 
-func (f *fakeCallbacks) reportModes(b acpModesBlock)       { f.mu.Lock(); f.modes = append(f.modes, b); f.mu.Unlock() }
-func (f *fakeCallbacks) reportListSupported(supported bool) { f.mu.Lock(); f.listCalls = append(f.listCalls, supported); f.mu.Unlock() }
+func (f *fakeCallbacks) reportModes(b acpModesBlock) {
+	f.mu.Lock()
+	f.modes = append(f.modes, b)
+	f.mu.Unlock()
+}
+func (f *fakeCallbacks) reportListSupported(supported bool) {
+	f.mu.Lock()
+	f.listCalls = append(f.listCalls, supported)
+	f.mu.Unlock()
+}
 func (f *fakeCallbacks) lastModes() (acpModesBlock, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -493,5 +501,32 @@ func TestSession_maybeAbsorbCurrentModeUpdate(t *testing.T) {
 	last, ok := cb.lastModes()
 	if !ok || last.CurrentModeID != "plan" {
 		t.Fatalf("callback should have been fired with currentModeId=plan, got %+v ok=%v", last, ok)
+	}
+}
+
+func TestRetryWaitsForDelayedPermissionProducer(t *testing.T) {
+	s, _, _ := newTestSession(t, nil)
+	params := json.RawMessage(`{"sessionId":"test-session-id","toolCall":{"toolCallId":"late-tool","title":"Run"},"options":[]}`)
+	s.handlePermissionRequest(json.RawMessage(`1`), params)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := s.PrepareRetry(ctx); err == nil {
+		t.Fatal("a delayed permission event could arrive after the next prompt")
+	}
+	s.toolInputMu.Lock()
+	s.toolInputByID["late-tool"] = "resolved input"
+	s.toolInputMu.Unlock()
+	ctx, cancel2 := context.WithTimeout(context.Background(), time.Second)
+	defer cancel2()
+	if err := s.PrepareRetry(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case event := <-s.Events():
+		if event.Type != core.EventPermissionRequest {
+			t.Fatal(event)
+		}
+	default:
+		t.Fatal("barrier returned before the delayed event was emitted")
 	}
 }

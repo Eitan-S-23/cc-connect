@@ -173,8 +173,11 @@ func TestReasonixSession_Send_PostsToSubmitEndpoint(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = sess.Close() }()
 
-	// Feed turn_done so Send() can return
+	// Feed turn_done only after the request is accepted.
 	go func() {
+		for !submitCalled.Load() {
+			time.Sleep(time.Millisecond)
+		}
 		sseCh <- mustJSON(wireEvent{Kind: "turn_done"})
 	}()
 
@@ -518,4 +521,39 @@ func TestReasonixSession_ThinkingAccumulator(t *testing.T) {
 	}
 	assert.Equal(t, "Let me think about this.", thinkingContent,
 		"thinking accumulator should aggregate reasoning chunks before text")
+}
+
+func TestReasonixAgentRejectsUnverifiableOrConcurrentResume(t *testing.T) {
+	ts := mockReasonixServe(t)
+	defer ts.Close()
+	a, err := New(map[string]any{"serve_url": ts.URL})
+	require.NoError(t, err)
+	defer a.Stop()
+	_, err = a.StartSession(context.Background(), "saved-but-unverifiable")
+	require.ErrorIs(t, err, core.ErrSessionResumeUnsafe)
+	first, err := a.StartSession(context.Background(), "")
+	require.NoError(t, err)
+	id := first.CurrentSessionID()
+	require.NotEmpty(t, id)
+	_, err = a.StartSession(context.Background(), "")
+	require.ErrorIs(t, err, core.ErrSessionResumeUnsafe, "another chat must not reset an attached serve conversation")
+	require.NoError(t, first.Close())
+	resumed, err := a.StartSession(context.Background(), id)
+	require.NoError(t, err)
+	require.Equal(t, id, resumed.CurrentSessionID())
+	require.NoError(t, resumed.Close())
+	fresh, err := a.StartSession(context.Background(), "")
+	require.NoError(t, err)
+	require.NotEqual(t, id, fresh.CurrentSessionID())
+	require.NoError(t, fresh.Close())
+	_, err = a.StartSession(context.Background(), id)
+	require.ErrorIs(t, err, core.ErrSessionResumeUnsafe, "old selection must not attach to the new conversation")
+}
+
+func TestReasonixRetryRejectsLostStreamContinuity(t *testing.T) {
+	s := &reasonixSession{}
+	s.alive.Store(true)
+	require.NoError(t, s.PrepareRetry(context.Background()))
+	s.streamBroken.Store(true)
+	require.Error(t, s.PrepareRetry(context.Background()))
 }

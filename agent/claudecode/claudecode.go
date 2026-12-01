@@ -713,7 +713,7 @@ func stripXMLTags(s string) string {
 }
 
 // GetSessionHistory reads the Claude Code JSONL transcript and returns user/assistant messages.
-func (a *Agent) GetSessionHistory(_ context.Context, sessionID string, limit int) ([]core.HistoryEntry, error) {
+func (a *Agent) GetSessionHistory(ctx context.Context, sessionID string, limit int) ([]core.HistoryEntry, error) {
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
@@ -738,11 +738,17 @@ func (a *Agent) GetSessionHistory(_ context.Context, sessionID string, limit int
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 256*1024), 256*1024)
 
+	compacted := false
 	for scanner.Scan() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		var raw struct {
-			Type      string `json:"type"`
-			Timestamp string `json:"timestamp"`
-			Message   struct {
+			Type             string `json:"type"`
+			Subtype          string `json:"subtype"`
+			IsCompactSummary bool   `json:"isCompactSummary"`
+			Timestamp        string `json:"timestamp"`
+			Message          struct {
 				Role    string          `json:"role"`
 				Content json.RawMessage `json:"content"`
 			} `json:"message"`
@@ -750,6 +756,7 @@ func (a *Agent) GetSessionHistory(_ context.Context, sessionID string, limit int
 		if json.Unmarshal(scanner.Bytes(), &raw) != nil {
 			continue
 		}
+		compacted = compacted || raw.IsCompactSummary || raw.Subtype == "compact_boundary"
 		if raw.Type != "user" && raw.Type != "assistant" {
 			continue
 		}
@@ -767,6 +774,12 @@ func (a *Agent) GetSessionHistory(_ context.Context, sessionID string, limit int
 		})
 	}
 
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("claudecode: read history: %w", err)
+	}
+	if compacted && len(entries) > 0 {
+		entries[0].Compacted = true
+	}
 	if limit > 0 && len(entries) > limit {
 		entries = entries[len(entries)-limit:]
 	}
@@ -796,12 +809,13 @@ func extractTextContent(raw json.RawMessage) string {
 		return ""
 	}
 
+	var text []string
 	for _, b := range blocks {
 		if b.Type == "text" && b.Text != "" {
-			return b.Text
+			text = append(text, b.Text)
 		}
 	}
-	return ""
+	return strings.Join(text, "\n")
 }
 
 func (a *Agent) Stop() error { return nil }

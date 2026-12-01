@@ -172,17 +172,15 @@ func mapToolCallUpdate(sessionID string, update json.RawMessage) []core.Event {
 
 	switch {
 	case st == "completed" || st == "failed":
-		if body == "" && st == "completed" {
-			return nil
-		}
 		if st == "failed" && body == "" {
 			body = "(failed)"
 		}
 		return []core.Event{{
-			Type:      core.EventToolResult,
-			ToolName:  toolLabel,
-			Content:   truncateRunes(body, 800),
-			SessionID: sessionID,
+			Type:       core.EventToolResult,
+			ToolStatus: st,
+			ToolName:   toolLabel,
+			Content:    truncateRunes(body, 800),
+			SessionID:  sessionID,
 		}}
 	case st == "in_progress" || st == "pending":
 		// Stream intermediate tool output to IM (ACP allows content while not terminal).
@@ -190,18 +188,20 @@ func mapToolCallUpdate(sessionID string, update json.RawMessage) []core.Event {
 			return nil
 		}
 		return []core.Event{{
-			Type:      core.EventToolResult,
-			ToolName:  toolLabel,
-			Content:   truncateRunes(body, 800),
-			SessionID: sessionID,
+			Type:       core.EventToolResult,
+			ToolStatus: st,
+			ToolName:   toolLabel,
+			Content:    truncateRunes(body, 800),
+			SessionID:  sessionID,
 		}}
 	default:
 		if body != "" {
 			return []core.Event{{
-				Type:      core.EventToolResult,
-				ToolName:  toolLabel,
-				Content:   truncateRunes(body, 800),
-				SessionID: sessionID,
+				Type:       core.EventToolResult,
+				ToolStatus: st,
+				ToolName:   toolLabel,
+				Content:    truncateRunes(body, 800),
+				SessionID:  sessionID,
 			}}
 		}
 		return nil

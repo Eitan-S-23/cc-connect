@@ -2,7 +2,10 @@ package core
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -11,6 +14,12 @@ func (s *Session) hasRecoveryContext() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.RecoveryContext != ""
+}
+
+func (s *Session) wasRecovered() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.RecoveredFrom != ""
 }
 
 func (s *Session) withRecoveryContext(prompt string) string {
@@ -32,6 +41,9 @@ func (s *Session) clearRecoveryContext() bool {
 	if s.RecoveryContext == "" {
 		return false
 	}
+	// Retain the readable excerpt as historical reference for adapters without
+	// native history. Only the pending injection is consumed after success.
+	s.History = append([]HistoryEntry{{Role: "context", Content: s.RecoveryContext, Compacted: s.RecoveryTruncated}}, s.History...)
 	s.RecoveryContext = ""
 	return true
 }
@@ -43,6 +55,7 @@ type recoveryTarget struct {
 	ID       string
 	Name     string
 	Provider string
+	local    *Session
 }
 
 // newRecoverySession atomically checks the source selection and prepares the
@@ -50,15 +63,16 @@ type recoveryTarget struct {
 // active/activeID guard the selection that existed when the export started: if
 // the user switched conversations in the meantime, the stale action is dropped
 // instead of overwriting the newer choice.
-func (sm *SessionManager) newRecoverySession(key string, active *Session, activeID string, target recoveryTarget, text string) *Session {
+func (sm *SessionManager) newRecoverySession(key string, active *Session, activeID string, target recoveryTarget, history SessionRecoveryContext, selection time.Time) *Session {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
-	if sm.activeSession[key] != active.ID || active.GetAgentSessionID() != activeID {
+	if sm.activeSession[key] != active.ID || active.GetAgentSessionID() != activeID || !active.GetExplicitActivatedAt().Equal(selection) {
 		return nil
 	}
 	s := sm.createLocked(key, target.Name)
 	s.RecoveredFrom = target.ID
-	s.RecoveryContext = text
+	s.RecoveryContext = history.Text
+	s.RecoveryTruncated = history.Truncated
 	s.ActiveProvider = target.Provider
 	s.markExplicitlyActivatedLocked()
 	_, _ = s.TryLock()
@@ -78,7 +92,7 @@ func (e *Engine) sendSessionRecoveryOffer(p Platform, replyCtx any, agent Agent,
 	card := NewCard().Title(e.i18n.T(MsgRecoveryTitle), "orange").
 		Markdown(message).
 		Markdown(e.i18n.Tf(MsgRecoveryOffer, id)).
-		Buttons(PrimaryBtn(e.i18n.T(MsgRecoveryButton), "cmd:/recover "+id)).Build()
+		Buttons(PrimaryBtn(e.i18n.T(MsgRecoveryButton), recoveryAction(id, session))).Build()
 	e.sendWithCard(p, replyCtx, card)
 	return true
 }
@@ -87,11 +101,18 @@ func (e *Engine) sendSessionRecoveryOffer(p Platform, replyCtx any, agent Agent,
 // name) against the same filtered list /list renders, so indices stay in sync
 // with what the user clicked.
 func (e *Engine) matchRecoveryTarget(agent Agent, sessions *SessionManager, sessionKey, query string) (*AgentSessionInfo, error) {
-	agentSessions, err := e.listAgentSessions(agent)
+	agentSessions, err := e.listSessionsForChat(agent, sessions, sessionKey)
 	if err != nil {
 		return nil, err
 	}
-	agentSessions = e.applySessionFilter(agentSessions, sessions, sessionKey)
+	if strings.HasPrefix(query, "~") {
+		for i := range agentSessions {
+			if recoveryTargetReference(agentSessions[i].ID) == query {
+				return &agentSessions[i], nil
+			}
+		}
+		return nil, nil
+	}
 	return e.matchSession(agentSessions, sessions, query), nil
 }
 
@@ -101,16 +122,25 @@ func (e *Engine) cmdRecover(p Platform, msg *Message, args []string) {
 		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgWsResolutionError, err))
 		return
 	}
-	recovery, ok := agent.(SessionRecoveryProvider)
-	if !ok {
-		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgRecoveryUnsupported))
-		return
+	if starter, ok := agent.(RecoverySessionStarter); ok {
+		if err := starter.ValidateRecoverySession(); err != nil {
+			e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgRecoveryFailed, err))
+			return
+		}
 	}
-
 	active := sessions.GetOrCreateActive(msg.SessionKey)
 	activeID := active.GetAgentSessionID()
-	target := recoveryTarget{ID: activeID, Name: active.GetName(), Provider: active.GetActiveProvider()}
-	if query := strings.TrimSpace(strings.Join(args, " ")); query != "" && query != activeID {
+	selection := active.GetExplicitActivatedAt()
+	if len(args) > 1 && strings.HasPrefix(args[len(args)-1], "@") {
+		expected := strings.TrimPrefix(args[len(args)-1], "@")
+		args = args[:len(args)-1]
+		if expected != recoverySelectionToken(active) {
+			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgRecoveryStale))
+			return
+		}
+	}
+	target := recoveryTarget{ID: activeID, Name: active.GetName(), Provider: active.GetActiveProvider(), local: active}
+	if query := strings.TrimSpace(strings.Join(args, " ")); query != "" && query != activeID && query != recoveryTargetReference(activeID) {
 		matched, err := e.matchRecoveryTarget(agent, sessions, msg.SessionKey, query)
 		if err != nil {
 			e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgError, err))
@@ -121,6 +151,7 @@ func (e *Engine) cmdRecover(p Platform, msg *Message, args []string) {
 			return
 		}
 		target.ID = matched.ID
+		target.local = findRecordedSession(sessions, msg.SessionKey, matched.ID)
 		if matched.ID == activeID {
 			// 解析回当前会话时沿用原有命名与 Provider 选择（老的 /recover <id> 行为）。
 			target.Name = active.GetName()
@@ -128,13 +159,29 @@ func (e *Engine) cmdRecover(p Platform, msg *Message, args []string) {
 		} else {
 			target.Name = e.recoverySessionName(sessions, matched)
 			target.Provider = ""
-			if local := sessions.FindLocalByAgentSessionID(msg.SessionKey, matched.ID); local != nil {
+			if local := findRecordedSession(sessions, msg.SessionKey, matched.ID); local != nil {
 				target.Provider = local.GetActiveProvider()
 			}
 		}
 	}
-	if target.ID == "" {
-		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgRecoveryNoSession))
+	if target.ID == "" || target.ID == ContinueSession {
+		if active.HistoryLen() == 0 && !active.hasRecoveryContext() {
+			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgRecoveryNoSession))
+			return
+		}
+		target.ID = "local:" + active.ID
+	}
+	// Repeated clicks on the same recovery button must not discard the prepared context.
+	active.mu.Lock()
+	alreadyRecovered := active.RecoveredFrom == target.ID
+	alreadyPrepared := active.RecoveryContext != ""
+	active.mu.Unlock()
+	if alreadyRecovered {
+		if alreadyPrepared {
+			e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgRecoveryReady, target.ID))
+		} else {
+			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgRecoveryStale))
+		}
 		return
 	}
 
@@ -150,7 +197,7 @@ func (e *Engine) cmdRecover(p Platform, msg *Message, args []string) {
 	e.interactiveMu.Unlock()
 	ctx, cancel := context.WithTimeout(e.ctx, 30*time.Second)
 	defer cancel()
-	history, err := recovery.GetSessionRecoveryContext(ctx, target.ID)
+	history, err := recoveryContext(ctx, agent, target)
 	if err == nil {
 		err = ctx.Err()
 	}
@@ -168,7 +215,7 @@ func (e *Engine) cmdRecover(p Platform, msg *Message, args []string) {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgRecoveryEmpty))
 		return
 	}
-	replacement := sessions.newRecoverySession(msg.SessionKey, active, activeID, target, history.Text)
+	replacement := sessions.newRecoverySession(msg.SessionKey, active, activeID, target, history, selection)
 	if replacement == nil {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgRecoveryStale))
 		return
@@ -181,6 +228,9 @@ func (e *Engine) cmdRecover(p Platform, msg *Message, args []string) {
 		e.cleanupInteractiveState(key, previous)
 	}
 	notice := e.i18n.Tf(MsgRecoveryReady, target.ID)
+	if history.ChatOnly {
+		notice += "\n" + e.i18n.T(MsgRecoveryChatOnly)
+	}
 	if history.Truncated {
 		notice += "\n" + e.i18n.T(MsgRecoveryTruncated)
 	}
@@ -220,14 +270,10 @@ func (e *Engine) sessionListDisplayName(sessions *SessionManager, s *AgentSessio
 // card can only ever act on rows the user can still see.
 func (e *Engine) renderRecoveryModeCard(sessionKey string, page int) (*Card, error) {
 	agent, sessions := e.sessionContextForKey(sessionKey)
-	if _, ok := agent.(SessionRecoveryProvider); !ok {
-		return nil, fmt.Errorf("%s", e.i18n.T(MsgRecoveryUnsupported))
-	}
-	agentSessions, err := e.listAgentSessions(agent)
+	agentSessions, err := e.listSessionsForChat(agent, sessions, sessionKey)
 	if err != nil {
 		return nil, fmt.Errorf(e.i18n.T(MsgListError), err)
 	}
-	agentSessions = e.applySessionFilter(agentSessions, sessions, sessionKey)
 	if len(agentSessions) == 0 {
 		return e.simpleCard(e.i18n.Tf(MsgRecoveryModeTitle, agent.Name(), 0), "orange", e.i18n.T(MsgListEmpty)), nil
 	}
@@ -251,7 +297,8 @@ func (e *Engine) renderRecoveryModeCard(sessionKey string, page int) (*Card, err
 		title = e.i18n.Tf(MsgRecoveryModeTitlePaged, agent.Name(), total, page, totalPages)
 	}
 	cb := NewCard().Title(title, "orange").Markdown(e.i18n.T(MsgRecoveryModeEnter))
-	activeID := sessions.GetOrCreateActive(sessionKey).GetAgentSessionID()
+	active := sessions.GetOrCreateActive(sessionKey)
+	activeID := recordedSessionID(active)
 	for i := start; i < end; i++ {
 		s := agentSessions[i]
 		marker := "◻"
@@ -265,7 +312,7 @@ func (e *Engine) renderRecoveryModeCard(sessionKey string, page int) (*Card, err
 				s.MessageCount, s.ModifiedAt.Format("01-02 15:04")),
 			e.i18n.T(MsgRecoveryModeButton),
 			btnType,
-			"cmd:/recover "+s.ID,
+			recoveryAction(s.ID, active),
 		)
 	}
 
@@ -288,4 +335,25 @@ func (e *Engine) renderRecoveryModeCardSafe(sessionKey string, page int) *Card {
 		return e.simpleCard(e.i18n.T(MsgRecoveryTitle), "red", err.Error())
 	}
 	return card
+}
+
+// Bind card actions to the selection at render time. A later /new or /switch,
+// including a switch away and back, invalidates the old card.
+func recoverySelectionToken(s *Session) string {
+	sum := sha256.Sum256([]byte(s.ID + ":" + strconv.FormatInt(s.GetExplicitActivatedAt().UnixNano(), 10)))
+	return base64.RawURLEncoding.EncodeToString(sum[:8])
+}
+
+func recoveryTargetReference(id string) string {
+	sum := sha256.Sum256([]byte(id))
+	return "~" + base64.RawURLEncoding.EncodeToString(sum[:12])
+}
+
+func recoveryAction(id string, active *Session) string {
+	suffix := " @" + recoverySelectionToken(active)
+	if len("cmd:/recover "+id+suffix) > 64 {
+		// Keep callback payloads bounded without truncating backend identity.
+		id = recoveryTargetReference(id)
+	}
+	return "cmd:/recover " + id + suffix
 }

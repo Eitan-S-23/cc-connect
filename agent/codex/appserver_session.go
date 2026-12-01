@@ -210,6 +210,7 @@ type appServerSession struct {
 	pendingMsgs      []string
 	currentTurn      string
 	lastFinishedTurn string
+	retryAwaitTurn   string // error notification received; await matching turn/completed
 	preambleSent     bool
 	turnRevision     uint64 // terminal notifications can precede the turn/start response
 
@@ -1323,6 +1324,9 @@ func (s *appServerSession) handleNotification(method string, paramsRaw json.RawM
 		var notif turnNotification
 		if err := json.Unmarshal(paramsRaw, &notif); err == nil && s.acceptsTurnNotification(method, notif.ThreadID, notif.Turn.ID) {
 			s.stateMu.Lock()
+			if notif.Turn.ID != "" && notif.Turn.ID == s.retryAwaitTurn {
+				s.retryAwaitTurn = ""
+			}
 			stale := notif.Turn.ID != "" && notif.Turn.ID != s.currentTurn
 			s.stateMu.Unlock()
 			if stale {
@@ -1388,6 +1392,13 @@ func (s *appServerSession) handleNotification(method string, paramsRaw json.RawM
 			}
 			// Clearing the active turn also deduplicates the subsequent
 			// turn/completed (failed) notification from the same failure.
+			// That notification still gates automatic resends: an error alone
+			// does not prove the server has finished the turn's remaining work.
+			s.stateMu.Lock()
+			if s.currentTurn != "" {
+				s.retryAwaitTurn = s.currentTurn
+			}
+			s.stateMu.Unlock()
 			if !s.failTurn(fmt.Errorf("%s", message)) && notif.TurnID == "" && initialConnection {
 				s.emitError(fmt.Errorf("%s", message))
 			}

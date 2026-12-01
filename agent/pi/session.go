@@ -53,22 +53,26 @@ func (w *cappedStderrWriter) String() string {
 // In "rpc" mode: spawns a persistent `pi --mode rpc` process with stdin/stdout
 // JSONL protocol, supporting extension_ui_request/response for permissions.
 type piSession struct {
-	cmd       string
-	extraArgs []string // extra args from cmd, prepended before pi args
-	workDir   string
-	model     string
-	mode      string // permission mode: "default" | "yolo"
-	thinking  string
-	rpc       bool // true = persistent RPC process, false = one-shot json mode
-	extraEnv  []string
-	attachDir string
-	events    chan core.Event
-	sessionID atomic.Value
-	ctx       context.Context
-	cancel    context.CancelFunc
-	wg        sync.WaitGroup // tracks readLoopRPC goroutine (RPC mode only)
-	sendWg    sync.WaitGroup // tracks in-flight Send() calls
-	alive     atomic.Bool
+	core.RetrySupport
+	retryPromptMu  sync.Mutex
+	retryPromptID  string
+	compactionOnly atomic.Bool
+	cmd            string
+	extraArgs      []string // extra args from cmd, prepended before pi args
+	workDir        string
+	model          string
+	mode           string // permission mode: "default" | "yolo"
+	thinking       string
+	rpc            bool // true = persistent RPC process, false = one-shot json mode
+	extraEnv       []string
+	attachDir      string
+	events         chan core.Event
+	sessionID      atomic.Value
+	ctx            context.Context
+	cancel         context.CancelFunc
+	wg             sync.WaitGroup // tracks readLoopRPC goroutine (RPC mode only)
+	sendWg         sync.WaitGroup // tracks in-flight Send() calls
+	alive          atomic.Bool
 
 	thinkingBuf strings.Builder
 	thinkingMu  sync.Mutex
@@ -83,7 +87,8 @@ type piSession struct {
 	// turn while Pi is still recovering it, and the retry outcome would
 	// be dropped as stale events. Only written from handleEvent, which
 	// runs on a single goroutine per mode.
-	pendingErr string
+	pendingErr      string
+	terminalFailure bool
 
 	// RPC-only fields (nil/zero when rpc=false)
 	rpcCmd     *exec.Cmd
@@ -250,6 +255,7 @@ func (s *piSession) killRPC() {
 // readLoopRPC is the persistent RPC readLoop goroutine.
 // One instance runs for the lifetime of the RPC process.
 func (s *piSession) readLoopRPC(stdout io.ReadCloser) {
+	defer s.FinishRetryTurn()
 	defer s.wg.Done()
 	defer func() { _ = stdout.Close() }()
 
@@ -320,7 +326,18 @@ func (s *piSession) readLoopRPC(stdout io.ReadCloser) {
 // Send writes a prompt to the Pi agent.
 // In json mode (default): spawns a one-shot `pi --mode json` process.
 // In rpc mode: writes a "prompt" command to the persistent RPC process stdin.
-func (s *piSession) Send(msg string, messageID string, images []core.ImageAttachment, files []core.FileAttachment) error {
+func (s *piSession) Send(msg string, messageID string, images []core.ImageAttachment, files []core.FileAttachment) (sendErr error) {
+	s.BeginRetryWork()
+	defer s.EndRetryWork()
+	command := strings.Fields(msg)
+	s.compactionOnly.Store(len(command) > 0 && (command[0] == "/cmp" || command[0] == "/compact" || command[0] == "/trigger-compact"))
+	s.StartRetryTurn()
+	defer func() {
+		if sendErr != nil {
+			s.FinishRetryTurn()
+		}
+	}()
+
 	s.sendWg.Add(1)
 	defer s.sendWg.Done()
 
@@ -354,6 +371,7 @@ func (s *piSession) Send(msg string, messageID string, images []core.ImageAttach
 	if s.rpc {
 		return s.sendRPC(msg, atFiles)
 	}
+	defer s.FinishRetryTurn()
 	return s.sendJSON(msg, atFiles)
 }
 
@@ -365,6 +383,7 @@ func (s *piSession) Send(msg string, messageID string, images []core.ImageAttach
 // execve on NUL bytes, and would also break pi's vision pipeline which
 // needs to know the file is on disk rather than be handed raw bytes.
 func (s *piSession) sendJSON(prompt string, atFiles []string) error {
+	s.terminalFailure = false
 	args := buildJSONArgs(s.extraArgs, prompt, s.CurrentSessionID(), s.model, s.thinking, atFiles)
 
 	slog.Debug("piSession: spawning json mode", "cmd", s.cmd, "sessionID", s.CurrentSessionID())
@@ -405,7 +424,8 @@ func (s *piSession) sendJSON(prompt string, atFiles []string) error {
 	}
 
 	err = cmd.Wait()
-	if err != nil {
+	failed := err != nil || s.pendingErr != "" || s.terminalFailure
+	if err != nil && (stderrBuf.Len() > 0 || !s.terminalFailure) {
 		slog.Error("piSession: process error", "cmd", s.cmd, "error", err, "stderr", stderrBuf.String())
 		evt := core.Event{Type: core.EventError, Error: fmt.Errorf("pi: %s: %w", strings.TrimSpace(stderrBuf.String()), err)}
 		select {
@@ -426,7 +446,7 @@ func (s *piSession) sendJSON(prompt string, atFiles []string) error {
 		}
 	}
 	sid := s.CurrentSessionID()
-	evt := core.Event{Type: core.EventResult, SessionID: sid, Done: true}
+	evt := core.Event{Type: core.EventResult, SessionID: sid, Done: true, Synthetic: failed}
 	select {
 	case s.events <- evt:
 	case <-s.ctx.Done():
@@ -466,12 +486,33 @@ func (s *piSession) writeRPCCommand(cmd map[string]any) error {
 // in the message field would give the model text-shaped garbage instead
 // of a real visual/file input.
 func (s *piSession) sendRPC(prompt string, atFiles []string) error {
+	id := "cc-prompt-" + core.GenerateToken(16)
+	s.retryPromptMu.Lock()
+	s.retryPromptID = id
+	s.BeginRetryWork() // A late command response must settle before another prompt.
+	s.retryPromptMu.Unlock()
 	cmd := map[string]any{
+		"id":      id,
 		"type":    "prompt",
 		"message": composeRPCPrompt(prompt, atFiles),
 	}
 	slog.Debug("piSession: sending RPC prompt", "bytes", len(prompt))
-	return s.writeRPCCommand(cmd)
+	err := s.writeRPCCommand(cmd)
+	if err != nil {
+		s.finishPromptResponse(id)
+	}
+	return err
+}
+
+func (s *piSession) finishPromptResponse(id string) bool {
+	s.retryPromptMu.Lock()
+	defer s.retryPromptMu.Unlock()
+	if id == "" || id != s.retryPromptID {
+		return false
+	}
+	s.retryPromptID = ""
+	s.EndRetryWork()
+	return true
 }
 
 // composeRPCPrompt builds the rpc-mode message text, appending
@@ -522,6 +563,22 @@ func (s *piSession) handleEvent(raw map[string]any) {
 		}
 
 	case "response":
+		if command, _ := raw["command"].(string); command == "prompt" {
+			id, _ := raw["id"].(string)
+			s.BeginRetryWork()
+			defer s.EndRetryWork()
+			if !s.finishPromptResponse(id) {
+				break // Ignore duplicate or late replies to an older request.
+			}
+			if success, present := raw["success"].(bool); present && !success {
+				defer s.FinishRetryTurn()
+				detail, _ := raw["error"].(string)
+				select {
+				case s.events <- core.Event{Type: core.EventError, SessionID: s.CurrentSessionID(), Error: fmt.Errorf("pi: %s", detail)}:
+				case <-s.ctx.Done():
+				}
+			}
+		}
 		// Startup probe response: matches the get_state request id set by
 		// startRPC. Stores sessionId so readLoopRPC can close rpcReady and
 		// the engine can persist it via the next EventResult.SessionID.
@@ -564,6 +621,13 @@ func (s *piSession) handleEvent(raw map[string]any) {
 			// Pi is about to recover from.
 			break
 		}
+		if s.rpc {
+			s.BeginRetryWork()
+			defer s.EndRetryWork()
+			s.FinishRetryTurn()
+		}
+		failed := s.pendingErr != ""
+		s.terminalFailure = failed
 		if s.pendingErr != "" {
 			// Turn is really over and the last assistant message failed:
 			// surface the deferred error before closing the turn.
@@ -578,7 +642,7 @@ func (s *piSession) handleEvent(raw map[string]any) {
 			// RPC mode: agent_end marks turn completion; json mode relies
 			// on process exit to emit EventResult.
 			sid := s.CurrentSessionID()
-			evt := core.Event{Type: core.EventResult, SessionID: sid, Done: true}
+			evt := core.Event{Type: core.EventResult, SessionID: sid, Done: true, Synthetic: failed}
 			select {
 			case s.events <- evt:
 			case <-s.ctx.Done():
@@ -593,50 +657,27 @@ func (s *piSession) handleEvent(raw map[string]any) {
 		slog.Debug("piSession: compaction started")
 
 	case "compaction_end":
-		// Pi fires this when ctx.compact() finishes. ctx.compact() is
-		// fire-and-forget: it never sends agent_end, because compaction
-		// runs out-of-band with the agent loop. Extensions that drive
-		// ctx.compact() (e.g. cc-connect-compact.ts, trigger-compact.ts)
-		// handle their own user feedback via stdout synth events and the
-		// normal slash-command path returns immediately.
-		//
-		// Two things happen here:
-		//
-		// 1. If pi reports an errorMessage, emit EventError. This covers
-		//    compaction paths that have no extension to surface the error
-		//    to the user (e.g. trigger-compact.ts only calls ctx.ui.notify,
-		//    which cc-connect drops in RPC mode). pi's errorMessage is
-		//    usually self-describing ("Compaction failed: Nothing to compact
-		//    (session too small)"), so we pass it through verbatim — no
-		//    additional prefix — to avoid "Error: compaction failed:
-		//    Compaction failed: ..." in the platform message.
-		//
-		// 2. Always emit EventResult. Without it, two scenarios hang
-		//    forever in processInteractiveEvents:
-		//      (a) trigger-compact: handler returns without await, so no
-		//          synthetic agent_end ever lands on stdout.
-		//      (b) cc-connect-compact: an extension that crashes, races a
-		//          kill, or simply omits the finally-synthesized agent_end
-		//          leaves the turn open.
-		//    JSON mode (json one-shot) is unaffected — process exit is the
-		//    turn-end marker there, and compaction_end has no special meaning.
-		//
-		// Duplicate EventResult (when both agent_end and compaction_end
-		// close the same turn) is safe: processInteractiveEvents only
-		// sends a message to the platform when fullResponse has accumulated
-		// text in the second pass, which is empty for out-of-band
-		// compactions. The only side effect is a redundant
-		// ws.BeginTurn/EndTurn pair, accepted as belt-and-suspenders.
+		// Background compaction is not a model-turn boundary. A standalone
+		// compaction command still needs a synthetic completion because its
+		// extension may not emit agent_end.
+		standalone := !s.RetryTurnActive() || s.compactionOnly.Load()
 		if errMsg, _ := raw["errorMessage"].(string); errMsg != "" {
-			evt := core.Event{Type: core.EventError, Error: fmt.Errorf("%s", errMsg)}
+			evt := core.Event{Type: core.EventThinking, Content: errMsg, Synthetic: true}
+			if standalone {
+				evt.Type, evt.Error = core.EventError, fmt.Errorf("%s", errMsg)
+			}
 			select {
 			case s.events <- evt:
 			case <-s.ctx.Done():
 			}
 		}
 		if s.rpc {
-			sid := s.CurrentSessionID()
-			evt := core.Event{Type: core.EventResult, SessionID: sid, Done: true}
+			s.BeginRetryWork()
+			defer s.EndRetryWork()
+			if standalone {
+				s.FinishRetryTurn()
+			}
+			evt := core.Event{Type: core.EventResult, SessionID: s.CurrentSessionID(), Done: standalone, Synthetic: true}
 			select {
 			case s.events <- evt:
 			case <-s.ctx.Done():
@@ -959,10 +1000,16 @@ func (s *piSession) handleMessageEnd(raw map[string]any) {
 		if output == "" {
 			output = extractToolResult(msg)
 		}
+		var success *bool
+		if failed, ok := msg["isError"].(bool); ok {
+			value := !failed
+			success = &value
+		}
 		evt := core.Event{
-			Type:     core.EventToolResult,
-			ToolName: toolName,
-			Content:  truncStr(output, 500),
+			ToolSuccess: success,
+			Type:        core.EventToolResult,
+			ToolName:    toolName,
+			Content:     truncStr(output, 500),
 		}
 		select {
 		case s.events <- evt:
@@ -1371,3 +1418,5 @@ func extractToolInput(item map[string]any) string {
 	}
 	return s
 }
+
+var _ core.RateLimitRetrySession = (*piSession)(nil)

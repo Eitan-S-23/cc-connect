@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/chenhg5/cc-connect/core"
 )
@@ -32,9 +33,12 @@ func TestHandleSessionEvent_AssistantMessage(t *testing.T) {
 		Event:     sessionEventInner{Type: "assistant.message", Data: data},
 	})))
 
+	if evt := <-cs.events; evt.Type != core.EventText || evt.Content != "Hello, world!" {
+		t.Fatalf("missing complete assistant text: %+v", evt)
+	}
 	select {
 	case evt := <-cs.events:
-		if evt.Type != core.EventResult {
+		if evt.Type != core.EventResult || evt.Done {
 			t.Fatalf("event type = %v, want EventResult", evt.Type)
 		}
 		if evt.Content != "" {
@@ -126,8 +130,8 @@ func TestHandleSessionEvent_KindAndCurrentCopilotEvents(t *testing.T) {
 	})))
 	select {
 	case evt := <-cs.events:
-		if evt.Type != core.EventResult || !evt.Done {
-			t.Fatalf("event = %+v, want done result", evt)
+		if evt.Type != core.EventResult || evt.Done {
+			t.Fatalf("event = %+v, must wait for session.idle", evt)
 		}
 	default:
 		t.Fatal("no final event emitted")
@@ -296,6 +300,7 @@ func TestHandleSessionEvent_PermissionRequestedEvent(t *testing.T) {
 		cancel:           cancel,
 		eventPermissions: make(map[string]struct{}),
 	}
+	cs.sessionID.Store("sess-1")
 	cs.alive.Store(true)
 
 	data, _ := json.Marshal(map[string]any{
@@ -604,5 +609,62 @@ func TestSaveImagesToTempDir(t *testing.T) {
 		if _, err := os.Stat(p); err != nil {
 			t.Errorf("file %s not found: %v", p, err)
 		}
+	}
+}
+
+func TestRetryWaitsForSessionIdleAndIgnoresForeignEvents(t *testing.T) {
+	cs := &copilotSession{ctx: context.Background(), events: make(chan core.Event, 16)}
+	cs.sessionID.Store("mine")
+	cs.StartRetryTurn()
+	send := func(id, kind string, data string) {
+		cs.handleSessionEvent(json.RawMessage(mustMarshal(t, sessionEvent{SessionID: id, Event: sessionEventInner{Type: kind, Data: json.RawMessage(data)}})))
+	}
+	send("other", "session.idle", `{}`)
+	send("mine", "session.error", `{"message":"HTTP 429 Too Many Requests"}`)
+	if len(cs.events) != 0 {
+		t.Fatal("nonterminal/foreign event completed the turn")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	if err := cs.PrepareRetry(ctx); err == nil {
+		t.Fatal("retry before idle")
+	}
+	send("mine", "assistant.message", `{"content":"native retry recovered"}`)
+	send("mine", "session.idle", `{}`)
+	if err := cs.PrepareRetry(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var completed bool
+	for len(cs.events) > 0 {
+		event := <-cs.events
+		if event.Error != nil {
+			t.Fatal("native success retained old error")
+		}
+		completed = completed || event.Done
+	}
+	if !completed {
+		t.Fatal("idle failed to complete")
+	}
+}
+
+func TestRetryEmptyAssistantMessageDoesNotClearFailure(t *testing.T) {
+	cs := &copilotSession{ctx: context.Background(), events: make(chan core.Event, 8)}
+	cs.sessionID.Store("mine")
+	cs.StartRetryTurn()
+	for _, item := range []struct{ kind, data string }{
+		{"session.error", `{"message":"HTTP 429 Too Many Requests"}`},
+		{"assistant.message", `{"content":""}`},
+		{"session.idle", `{}`},
+	} {
+		cs.handleSessionEvent(json.RawMessage(mustMarshal(t, sessionEvent{SessionID: "mine", Event: sessionEventInner{Type: item.kind, Data: json.RawMessage(item.data)}})))
+	}
+	var failure error
+	for len(cs.events) > 0 {
+		if event := <-cs.events; event.Error != nil {
+			failure = event.Error
+		}
+	}
+	if failure == nil {
+		t.Fatal("empty completion hid the terminal rate-limit error")
 	}
 }

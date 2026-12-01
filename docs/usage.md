@@ -34,7 +34,7 @@ Each user gets an independent session with full conversation context. Manage ses
 | Command | Description |
 |---------|-------------|
 | `/new [name]` | Start a new session |
-| `/recover [number\|id-prefix\|current-session-id]` | Prepare a fresh Codex session with readable context from that session, preserving original records and ciphertext |
+| `/recover [number\|id-prefix\|name]` | Prepare a fresh agent session (all agents) with readable context from that session, preserving original records and ciphertext |
 | `/list` | List all agent sessions for this project |
 | `/switch <id>` | Switch to a different session |
 | `/current` | Show current session info |
@@ -51,9 +51,11 @@ Each user gets an independent session with full conversation context. Manage ses
 
 During a session, the agent may request tool permissions. Reply **allow** / **deny** / **allow all**.
 
-### Recover rejected encrypted history (Codex)
+### Recover a session (all agents)
 
-For `invalid_encrypted_content`, use the error card's **Keep History and Start Fresh** button or `/recover`. This prepares a genuinely fresh session with readable user/assistant messages and historical tool results, including the saved parent prefix of paginated forks. Original transcripts, ciphertext, and the old chat binding remain unchanged. Historical tool calls are reference data, not replayed actions.
+`/recover` works with every agent. A dedicated recovery exporter is preferred, followed by native chat history, then the conversation CC-Connect recorded for the current chat. Errors from a dedicated exporter (such as damaged history or a missing parent) are reported, without silently substituting an incomplete export. Native listing/history errors still allow recovery of accessible local records, including conversations without a backend ID. Chat-only exports disclose their limits: tool details, attachments and backend state may be missing, and unrecorded messages cannot be restored. For tmux, configure an executable `init_command` that starts a fresh agent and allow enough `startup_wait_ms` for startup. Recovery creates a separate window and preserves its identity on re-entry. If that window disappears, the user must explicitly recover again. A missing tmux session also requires `auto_create = true`.
+
+For Codex `invalid_encrypted_content`, use the error card's **Keep History and Start Fresh** button or `/recover`. This prepares a fresh session with readable user/assistant messages and historical tool results, including the saved parent prefix of paginated forks. Original transcripts, ciphertext, and the old chat binding remain unchanged. Historical tool calls are reference data, not replayed actions.
 
 To recover a **different** session there are two ways:
 
@@ -62,7 +64,17 @@ To recover a **different** session there are two ways:
 
 Buttons keep acting on the session they were rendered for, and a recovery that loses the active selection while exporting is discarded instead of overwriting a newer choice. An unmatched target is reported without changing the current session.
 
-The next message carries the recovered context. No model request or task retry happens when clicking the button, so preparation is not a connectivity check. The pending context survives restarts and failed first turns and is released after a successful turn has a backend session ID. Recovery is bounded to 128 KiB total and 16 KiB per entry, prioritizing the initial request and recent context. Truncation or previous compaction is disclosed. Provider-side errors can still recur; missing or unreadable history leaves the current chat unchanged.
+The next message carries the recovered context. No model request or task retry happens when clicking the button, so preparation is not a connectivity check. The pending context survives restarts and failed first turns and is consumed after a successful turn has a backend session ID; a readable reference remains in the local history for later recovery. Recovery is bounded to 128 KiB total and 16 KiB per chat entry (up to 64 KiB for an existing recovered context), prioritizing the initial request and recent context. Truncation or previous compaction is disclosed. Provider-side errors can still recur; missing or unreadable history leaves the current chat unchanged.
+
+### Automatic retry (all agents)
+
+Use `/autoretry` to inspect the setting; administrators can use `/autoretry on` or `/autoretry off`. The setting persists per bot, with separate counters for each conversation.
+
+Only explicit temporary rate limits (such as HTTP 429 / Too Many Requests) trigger continuation in the same session. Billing, exhausted quota, authentication and corrupted-session errors are excluded. The previous turn must finish before another prompt is sent. Up to three consecutive retries run immediately, after 15 seconds, then after 60 seconds, respecting longer server minimums. Real assistant output or a successful tool result resets the counter.
+
+Stop, new input, session changes and disabling the setting cancel waiting retries. Restarts never replay them. A usable backend session ID and a live session are required; retries stop if the previous producer cannot be confirmed finished. For tmux, output must start with an explicit error line and the terminal must return to the configured `prompt_pattern` at the end of the visible output. This is checked again after the wait; ordinary mentions of 429, code examples and idle output do not trigger input.
+
+Reasonix uses a single conversation per `serve_url`: use a dedicated serve instance for each active chat. Its API cannot load a saved conversation by ID. Recovery starts a new server conversation with recorded context; a live attachment cannot be reset by another chat. After a CC-Connect restart or a server event-stream disconnect, use `/recover` if the previous identity cannot be verified. Automatic retries require an uninterrupted stream and the real `turn_done` signal.
 
 Codex `/ps` steering requires an app-server that implements `turn/steer` (codex-cli 0.166.0 or newer). Older CLIs return a method-not-supported error; upgrade the Codex CLI to use this feature.
 

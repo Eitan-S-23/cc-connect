@@ -457,7 +457,27 @@ type SessionRecoveryProvider interface {
 	GetSessionRecoveryContext(ctx context.Context, sessionID string) (SessionRecoveryContext, error)
 }
 
+// ErrSessionResumeUnsafe prevents automatic fresh-start fallback when an
+// adapter cannot safely attach the requested identity to its shared backend.
+// The user can explicitly prepare readable history with /recover instead.
+var ErrSessionResumeUnsafe = errors.New("backend session identity cannot be verified")
+
+// TurnCompletionWaiter confirms the producer has finished emitting events.
+// Unlike retry readiness, this also applies to a successfully completed turn.
+type TurnCompletionWaiter interface {
+	WaitForTurnCompletion(context.Context) error
+}
+
+// RecoverySessionStarter is needed only by adapters whose normal empty-ID
+// start attaches to an existing shared backend (for example a terminal pane).
+// Validation must be read-only; creation happens on the user's next message.
+type RecoverySessionStarter interface {
+	ValidateRecoverySession() error
+	StartRecoverySession(context.Context) (AgentSession, error)
+}
+
 type SessionRecoveryContext struct {
+	ChatOnly  bool // export contains readable chat, not complete tool/backend state
 	Text      string
 	Truncated bool
 }

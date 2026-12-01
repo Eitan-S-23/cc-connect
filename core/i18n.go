@@ -229,6 +229,7 @@ const (
 	MsgRecoveryEmpty             MsgKey = "recovery_empty"
 	MsgRecoveryReady             MsgKey = "recovery_ready"
 	MsgRecoveryTruncated         MsgKey = "recovery_truncated"
+	MsgRecoveryChatOnly          MsgKey = "recovery_chat_only"
 	MsgRecoveryTargetNotFound    MsgKey = "recovery_target_not_found"
 	MsgRecoveryModeTitle         MsgKey = "recovery_mode_title"
 	MsgRecoveryModeTitlePaged    MsgKey = "recovery_mode_title_paged"
@@ -755,6 +756,7 @@ const (
 	MsgAutoRetryScheduled         MsgKey = "auto_retry_scheduled"
 	MsgAutoRetryExhausted         MsgKey = "auto_retry_exhausted"
 	MsgAutoRetryPrompt            MsgKey = "auto_retry_prompt"
+	MsgAutoRetryUnavailable       MsgKey = "auto_retry_unavailable"
 	MsgAutoRetryNotReady          MsgKey = "auto_retry_not_ready"
 	MsgBuiltinCmdAutoRetry        MsgKey = "autoretry"
 	MsgNotifyTitle                MsgKey = "notify_title"
@@ -808,6 +810,13 @@ const (
 )
 
 var messages = map[MsgKey]map[Language]string{
+	MsgAutoRetryUnavailable: {
+		LangEnglish:            "Automatic retry stopped: the original backend session is unavailable or its ID no longer matches the selected conversation.",
+		LangChinese:            "自动重试已停止：原后端会话不可用，或会话 ID 与当前选择不一致。",
+		LangTraditionalChinese: "自動重試已停止：原後端會話無法使用，或會話 ID 與目前選擇不一致。",
+		LangJapanese:           "元のバックエンドセッションが利用できないか、ID が選択中の会話と一致しないため、自動再試行を停止しました。",
+		LangSpanish:            "Se detuvo el reintento: la sesión original no está disponible o su ID no coincide con la conversación seleccionada.",
+	},
 	MsgAutoRetryNotReady: {
 		LangEnglish:            "Automatic retry stopped because the previous turn could not be confirmed ready for continuation. The original session was not replaced.",
 		LangChinese:            "无法确认上一轮已结束并可安全续接，已停止自动重试，未替换原会话。",
@@ -844,11 +853,11 @@ var messages = map[MsgKey]map[Language]string{
 		LangSpanish:            "Actualizar",
 	},
 	MsgAutoRetryStatus: {
-		LangEnglish:            "Bot: **%s**\nAutomatic retry: **%s**\n\nAll conversations of this bot; separate counters per conversation. Retry immediately, then after 15s and 60s (server minimums take precedence). Genuine assistant output or a successful tool result resets the counter. Three retries without progress stop the loop. Currently supported: Codex.",
-		LangChinese:            "机器人：**%s**\n自动续跑：**%s**\n\n开关作用于本机器人所有会话，次数各自独立。首次立即重试，连续失败后等待 15 秒、60 秒；优先遵守服务端等待时间。真实助手输出或工具成功立即清零，连续三次重试无进展则停止。目前支持 Codex。",
-		LangTraditionalChinese: "機器人：**%s**\n自動續跑：**%s**\n\n開關套用於此機器人的所有對話，次數各自獨立。立即、15 秒、60 秒重試；優先遵守伺服器等待時間。助手輸出或工具成功立即歸零，連續三次無進展則停止。目前支援 Codex。",
-		LangJapanese:           "ボット: **%s**\n自動再試行: **%s**\n\n会話ごとに計数。即時、15秒、60秒で再試行し、サーバー指定時間を優先します。応答やツール成功でリセット。進展なしで3回失敗したら停止。現在はCodex対応。",
-		LangSpanish:            "Bot: **%s**\nReintento: **%s**\n\nContadores por conversación. Reintentos inmediato, a los 15s y 60s; se respeta el mínimo del servidor. Una respuesta real o herramienta exitosa reinicia el contador. Se detiene tras 3 reintentos sin progreso. Actualmente compatible con Codex.",
+		LangEnglish:            "Bot: **%s**\nAutomatic retry: **%s**\n\nAll conversations of this bot; separate counters per conversation. Retry immediately, then after 15s and 60s (server minimums take precedence). Genuine assistant output or a successful tool result resets the counter. Three retries without progress stop the loop. Supported by all agents for explicit rate-limit errors.",
+		LangChinese:            "机器人：**%s**\n自动续跑：**%s**\n\n开关作用于本机器人所有会话，次数各自独立。首次立即重试，连续失败后等待 15 秒、60 秒；优先遵守服务端等待时间。真实助手输出或工具成功立即清零，连续三次重试无进展则停止。所有 Agent 均支持，仅对明确的限流错误重试。",
+		LangTraditionalChinese: "機器人：**%s**\n自動續跑：**%s**\n\n開關套用於此機器人的所有對話，次數各自獨立。立即、15 秒、60 秒重試；優先遵守伺服器等待時間。助手輸出或工具成功立即歸零，連續三次無進展則停止。所有 Agent 均支援，僅對明確的限流錯誤重試。",
+		LangJapanese:           "ボット: **%s**\n自動再試行: **%s**\n\n会話ごとに計数。即時、15秒、60秒で再試行し、サーバー指定時間を優先します。応答やツール成功でリセット。進展なしで3回失敗したら停止。すべてのエージェントの明確なレート制限エラーに対応。",
+		LangSpanish:            "Bot: **%s**\nReintento: **%s**\n\nContadores por conversación. Reintentos inmediato, a los 15s y 60s; se respeta el mínimo del servidor. Una respuesta real o herramienta exitosa reinicia el contador. Se detiene tras 3 reintentos sin progreso. Compatible con todos los agentes para errores explícitos de límite de solicitudes.",
 	},
 	MsgAutoRetryUsage: {
 		LangEnglish:            "/autoretry [on|off]. Admin-only changes persist across restarts. Off cancels pending retries, not running work. Restart never replays old retries.",
@@ -1134,12 +1143,19 @@ var messages = map[MsgKey]map[Language]string{
 		LangJapanese:           "%s の読み取り可能な文脈を含む新しいセッションを準備しました。元の履歴と暗号文は変更していません。次のメッセージに復旧した文脈を添付します。モデルへの要求と接続確認はまだ行っておらず、その後のプロバイダーエラーは起こり得ます。",
 		LangSpanish:            "Se preparó una sesión nueva con contexto legible de %s. El historial y el contenido cifrado originales no cambiaron. El próximo mensaje incluirá el contexto recuperado. Aún no se hizo ninguna solicitud al modelo ni se verificó la conexión; pueden ocurrir errores posteriores del proveedor.",
 	},
+	MsgRecoveryChatOnly: {
+		LangEnglish:            "Recovered readable conversation only. Tool details, attachments and backend state may be missing; messages outside the available history cannot be restored.",
+		LangChinese:            "本次恢复的是能读取到的聊天内容，可能不含工具执行详情、附件和 Agent 内部状态；没有保存下来的内容无法补回。",
+		LangTraditionalChinese: "本次恢復的是能讀取到的聊天內容，可能不含工具執行詳情、附件和 Agent 內部狀態；沒有儲存下來的內容無法補回。",
+		LangJapanese:           "読み取れる会話を復旧しました。ツールの詳細、添付ファイル、内部状態は含まれない場合があります。記録のない内容は復旧できません。",
+		LangSpanish:            "Se recuperó la conversación legible. Pueden faltar detalles de herramientas, adjuntos y estado interno; no se puede recuperar contenido sin registros.",
+	},
 	MsgRecoveryTruncated: {
-		LangEnglish:            "The source history was compacted or exceeded the recovery limit. The initial request and recent readable context are prioritized; this is not a lossless copy. Full original records remain available locally.",
-		LangChinese:            "源历史曾被压缩或超过恢复大小限制，优先保留初始需求和近期可读上下文，并非无损复制；完整原始记录仍保留在本机。",
-		LangTraditionalChinese: "來源歷史曾被壓縮或超過恢復大小限制，優先保留初始需求和近期可讀上下文，並非無損複製；完整原始記錄仍保留在本機。",
-		LangJapanese:           "元の履歴は圧縮済み、または復旧サイズ上限を超えています。最初の依頼と最近の読み取り可能な文脈を優先しており、完全な複製ではありません。元の記録はローカルに残っています。",
-		LangSpanish:            "El historial original fue compactado o superó el límite. Se priorizan la solicitud inicial y el contexto legible reciente; no es una copia sin pérdidas. Los registros originales completos siguen disponibles localmente.",
+		LangEnglish:            "The source history was compacted or exceeded the recovery limit. The initial request and recent readable context are prioritized; this is not a lossless copy. Existing source records are preserved; content absent from those records cannot be restored.",
+		LangChinese:            "源历史曾被压缩或超过恢复大小限制，优先保留初始需求和近期可读上下文，并非无损复制；现有源记录保持不变，记录中已缺失的内容无法补回。",
+		LangTraditionalChinese: "來源歷史曾被壓縮或超過恢復大小限制，優先保留初始需求和近期可讀上下文，並非無損複製；現有來源記錄保持不變，記錄中已缺失的內容無法補回。",
+		LangJapanese:           "元の履歴は圧縮済み、または復旧サイズ上限を超えています。最初の依頼と最近の読み取り可能な文脈を優先しており、完全な複製ではありません。既存の元記録は変更しません。記録にない内容は復旧できません。",
+		LangSpanish:            "El historial original fue compactado o superó el límite. Se priorizan la solicitud inicial y el contexto legible reciente; no es una copia sin pérdidas. Los registros existentes se conservan; el contenido ausente no se puede restaurar.",
 	},
 	MsgRecoveryTargetNotFound: {
 		LangEnglish:            "No session matched `%s` in the current list. Send /list first, then use the row number or an ID prefix.",
