@@ -303,6 +303,17 @@ const (
 	MsgProviderLinkGlobal        MsgKey = "provider_link_global"
 	MsgProviderLinked            MsgKey = "provider_linked"
 
+	MsgProviderTransferUnavailable      MsgKey = "provider_transfer_unavailable"
+	MsgProviderExportNoFiles            MsgKey = "provider_export_no_files"
+	MsgProviderExportFailed             MsgKey = "provider_export_failed"
+	MsgProviderExported                 MsgKey = "provider_exported"
+	MsgProviderImportUsage              MsgKey = "provider_import_usage"
+	MsgProviderImportFailed             MsgKey = "provider_import_failed"
+	MsgProviderImported                 MsgKey = "provider_imported"
+	MsgProviderImportAdded              MsgKey = "provider_import_added"
+	MsgProviderImportSkippedName        MsgKey = "provider_import_skipped_name"
+	MsgProviderImportSkippedCredentials MsgKey = "provider_import_skipped_credentials"
+
 	MsgVoiceNotEnabled               MsgKey = "voice_not_enabled"
 	MsgVoiceUsingPlatformRecognition MsgKey = "voice_using_platform_recognition"
 	MsgVoiceNoFFmpeg                 MsgKey = "voice_no_ffmpeg"
@@ -1671,7 +1682,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/name [number] <text>\n  Name a session for easy identification\n\n" +
 			"/current\n  Show current active session\n\n" +
 			"/history [n]\n  Show last n messages (default 10)\n\n" +
-			"/provider [list|add|remove|switch|clear]\n  Manage API providers\n\n" +
+			"/provider [list|add|remove|switch|clear|export|import]\n  Manage API providers\n\n" +
 			"/memory [add|global|global add]\n  View/edit agent memory files\n\n" +
 			"/allow <tool>\n  Pre-allow a tool (next session)\n\n" +
 			"/model [switch <name>]\n  View/switch model\n\n" +
@@ -1718,7 +1729,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/name [序号] <名称>\n  给会话命名，方便识别\n\n" +
 			"/current\n  查看当前活跃会话\n\n" +
 			"/history [n]\n  查看最近 n 条消息（默认 10）\n\n" +
-			"/provider [list|add|remove|switch|clear]\n  管理 API Provider\n\n" +
+			"/provider [list|add|remove|switch|clear|export|import]\n  管理 API Provider\n\n" +
 			"/memory [add|global|global add]\n  查看/编辑 Agent 记忆文件\n\n" +
 			"/allow <工具名>\n  预授权工具（下次会话生效）\n\n" +
 			"/model [switch <名称>]\n  查看/切换模型\n\n" +
@@ -1765,7 +1776,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/name [序號] <名稱>\n  為會話命名，方便辨識\n\n" +
 			"/current\n  查看當前活躍會話\n\n" +
 			"/history [n]\n  查看最近 n 條訊息（預設 10）\n\n" +
-			"/provider [list|add|remove|switch|clear]\n  管理 API Provider\n\n" +
+			"/provider [list|add|remove|switch|clear|export|import]\n  管理 API Provider\n\n" +
 			"/memory [add|global|global add]\n  查看/編輯 Agent 記憶檔案\n\n" +
 			"/allow <工具名>\n  預授權工具（下次會話生效）\n\n" +
 			"/model [switch <名稱>]\n  查看/切換模型\n\n" +
@@ -1810,7 +1821,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/name [番号] <名前>\n  セッションに名前を付ける\n\n" +
 			"/current\n  現在のアクティブセッションを表示\n\n" +
 			"/history [n]\n  直近 n 件のメッセージを表示（デフォルト 10）\n\n" +
-			"/provider [list|add|remove|switch|clear]\n  API プロバイダ管理\n\n" +
+			"/provider [list|add|remove|switch|clear|export|import]\n  API プロバイダ管理\n\n" +
 			"/memory [add|global|global add]\n  エージェントメモリの表示/編集\n\n" +
 			"/allow <ツール名>\n  ツールを事前許可（次のセッションで有効）\n\n" +
 			"/model [switch <名前>]\n  モデルの表示/切り替え\n\n" +
@@ -1855,7 +1866,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/name [número] <texto>\n  Nombrar una sesión para fácil identificación\n\n" +
 			"/current\n  Mostrar sesión activa actual\n\n" +
 			"/history [n]\n  Mostrar últimos n mensajes (por defecto 10)\n\n" +
-			"/provider [list|add|remove|switch|clear]\n  Gestionar proveedores API\n\n" +
+			"/provider [list|add|remove|switch|clear|export|import]\n  Gestionar proveedores API\n\n" +
 			"/memory [add|global|global add]\n  Ver/editar archivos de memoria del agente\n\n" +
 			"/allow <herramienta>\n  Pre-autorizar herramienta (próxima sesión)\n\n" +
 			"/model [switch <nombre>]\n  Ver/cambiar modelo\n\n" +
@@ -2177,6 +2188,76 @@ var messages = map[MsgKey]map[Language]string{
 		LangTraditionalChinese: "❌ 沒有活躍會話，請先傳送訊息或切換到一個會話。",
 		LangJapanese:           "❌ アクティブなセッションがありません。メッセージを送信するかセッションに切り替えてください。",
 		LangSpanish:            "❌ No hay sesión activa. Envía un mensaje primero o cambia a una sesión.",
+	},
+	MsgProviderTransferUnavailable: {
+		LangEnglish:            "Provider transfer is unavailable for this project.",
+		LangChinese:            "此项目暂未启用 Provider 导入导出。",
+		LangTraditionalChinese: "此專案暫未啟用 Provider 匯入匯出。",
+		LangJapanese:           "このプロジェクトではプロバイダの転送を利用できません。",
+		LangSpanish:            "La transferencia de proveedores no está disponible para este proyecto.",
+	},
+	MsgProviderExportNoFiles: {
+		LangEnglish:            "This platform cannot send provider configuration files.",
+		LangChinese:            "当前平台不支持发送 Provider 配置文件。",
+		LangTraditionalChinese: "目前平台不支援傳送 Provider 設定檔。",
+		LangJapanese:           "このプラットフォームはプロバイダ設定ファイルを送信できません。",
+		LangSpanish:            "Esta plataforma no puede enviar archivos de configuración de proveedores.",
+	},
+	MsgProviderExportFailed: {
+		LangEnglish:            "Provider export failed. Check the project configuration and file delivery.",
+		LangChinese:            "Provider 导出失败，请检查项目配置和文件发送状态。",
+		LangTraditionalChinese: "Provider 匯出失敗，請檢查專案設定與檔案傳送狀態。",
+		LangJapanese:           "プロバイダのエクスポートに失敗しました。設定とファイル送信を確認してください。",
+		LangSpanish:            "No se pudieron exportar los proveedores. Revise la configuración y el envío de archivos.",
+	},
+	MsgProviderExported: {
+		LangEnglish:            "Exported %d providers. Forward the file to another CC Connect project to import automatically. It contains full API keys; recipients can use these credentials.",
+		LangChinese:            "已导出 %d 个 Provider。将配置文件消息直接转发给另一个 CC Connect 项目即可自动导入。文件包含完整 API Key，接收者可使用这些凭据。",
+		LangTraditionalChinese: "已匯出 %d 個 Provider。將設定檔訊息直接轉寄給另一個 CC Connect 專案即可自動匯入。檔案包含完整 API Key，接收者可使用這些憑證。",
+		LangJapanese:           "%d 件のプロバイダをエクスポートしました。ファイルを別の CC Connect プロジェクトに転送すると自動的にインポートされます。完全な API キーを含むため、受信者は認証情報を使用できます。",
+		LangSpanish:            "Se exportaron %d proveedores. Reenvíe el archivo a otro proyecto de CC Connect para importarlos automáticamente. Contiene las claves API completas, que los destinatarios podrán utilizar.",
+	},
+	MsgProviderImportUsage: {
+		LangEnglish:            "Forward a file produced by /provider export to this project. It imports automatically; no editing or extra command is needed.",
+		LangChinese:            "将 /provider export 导出的配置文件消息转发给本项目即可自动导入，无需修改内容或补发命令。",
+		LangTraditionalChinese: "將 /provider export 匯出的設定檔訊息轉寄給本專案即可自動匯入，無需修改內容或補發指令。",
+		LangJapanese:           "/provider export で作成したファイルをこのプロジェクトに転送してください。編集や追加コマンドなしで自動的にインポートされます。",
+		LangSpanish:            "Reenvíe a este proyecto un archivo generado por /provider export. Se importa automáticamente, sin editarlo ni enviar otro comando.",
+	},
+	MsgProviderImportFailed: {
+		LangEnglish:            "Provider import failed: the file is invalid or unsupported, or the configuration could not be saved. No providers were imported. Export a fresh file and check config write access.",
+		LangChinese:            "Provider 导入失败：文件格式或版本无效，或配置无法保存。本次未导入任何 Provider。请重新导出，并检查配置文件写入权限。",
+		LangTraditionalChinese: "Provider 匯入失敗：檔案格式或版本無效，或設定無法儲存。本次未匯入任何 Provider。請重新匯出，並檢查設定檔寫入權限。",
+		LangJapanese:           "インポートに失敗しました。ファイル形式・バージョンが無効か、設定を保存できません。プロバイダは追加されていません。再エクスポートし、書き込み権限を確認してください。",
+		LangSpanish:            "Error de importación: archivo o versión no válidos, o no se pudo guardar la configuración. No se importó ningún proveedor. Exporte de nuevo y compruebe los permisos de escritura.",
+	},
+	MsgProviderImported: {
+		LangEnglish:            "Provider import complete: %d added, %d skipped.",
+		LangChinese:            "Provider 导入完成：新增 %d 个，跳过 %d 个。",
+		LangTraditionalChinese: "Provider 匯入完成：新增 %d 個，略過 %d 個。",
+		LangJapanese:           "プロバイダのインポート完了：追加 %d 件、スキップ %d 件。",
+		LangSpanish:            "Importación completada: %d añadidos, %d omitidos.",
+	},
+	MsgProviderImportAdded: {
+		LangEnglish:            "Added: %s",
+		LangChinese:            "新增：%s",
+		LangTraditionalChinese: "新增：%s",
+		LangJapanese:           "追加：%s",
+		LangSpanish:            "Añadido: %s",
+	},
+	MsgProviderImportSkippedName: {
+		LangEnglish:            "Skipped: %s (name already exists)",
+		LangChinese:            "跳过：%s（名称已存在）",
+		LangTraditionalChinese: "略過：%s（名稱已存在）",
+		LangJapanese:           "スキップ：%s（同名のプロバイダが存在）",
+		LangSpanish:            "Omitido: %s (el nombre ya existe)",
+	},
+	MsgProviderImportSkippedCredentials: {
+		LangEnglish:            "Skipped: %s (API key and URL already exist)",
+		LangChinese:            "跳过：%s（API Key 与 URL 均已存在）",
+		LangTraditionalChinese: "略過：%s（API Key 與 URL 均已存在）",
+		LangJapanese:           "スキップ：%s（API キーと URL が重複）",
+		LangSpanish:            "Omitido: %s (clave API y URL duplicadas)",
 	},
 	MsgProviderNotSupported: {
 		LangEnglish:            "This agent does not support provider switching.",

@@ -426,6 +426,9 @@ type Engine struct {
 	providerModelSaveFunc   func(providerName, model string) error
 	providerRefsSaveFunc    func(refs []string) error
 	listGlobalProvidersFunc func(agentType string) ([]ProviderConfig, error)
+	providerTransferMu      sync.Mutex
+	providerExportFunc      func() ([]byte, int, error)
+	providerImportFunc      func([][]byte) (*ProviderImportResult, error)
 	modelSaveFunc           func(model string) error
 
 	ttsSaveFunc func(mode string) error
@@ -1360,6 +1363,9 @@ func isPrivilegedCommandInvocation(cmdID string, args []string) bool {
 	}
 	sub := strings.ToLower(args[0])
 	switch cmdID {
+	case "provider":
+		sub = matchSubCommand(sub, providerSubcommands)
+		return sub == "export" || sub == "import"
 	case "notify", "autoretry", "relay":
 		return sub == "on" || sub == "off"
 	case "commands":
@@ -3052,7 +3058,8 @@ func (e *Engine) handleMessage(p Platform, msg *Message) {
 	)
 	// DEBUG: full message content for in-depth debugging (release-gate testing).
 	// Gated behind DEBUG level so production INFO logs don't leak user text.
-	if slog.Default().Enabled(e.ctx, slog.LevelDebug) {
+	transferFiles := providerTransferFiles(msg)
+	if len(transferFiles) == 0 && slog.Default().Enabled(e.ctx, slog.LevelDebug) {
 		slog.Debug("message content",
 			"platform", msg.Platform, "msg_id", msg.MessageID,
 			"session", msg.SessionKey, "user", msg.UserName,
@@ -3060,13 +3067,17 @@ func (e *Engine) handleMessage(p Platform, msg *Message) {
 		)
 	}
 
+	hookContent := msg.Content
+	if len(transferFiles) > 0 {
+		hookContent = "/provider import"
+	}
 	e.hooks.Emit(HookEvent{
 		Event:      HookEventMessageReceived,
 		SessionKey: msg.SessionKey,
 		Platform:   msg.Platform,
 		UserID:     msg.UserID,
 		UserName:   msg.UserName,
-		Content:    msg.Content,
+		Content:    hookContent,
 	})
 
 	// Voice message: transcribe to text first
@@ -3123,6 +3134,18 @@ func (e *Engine) handleMessage(p Platform, msg *Message) {
 		slog.Info("message rate limited",
 			"session", msg.SessionKey, "user_id", msg.UserID, "user", msg.UserName)
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgRateLimited))
+		return
+	}
+
+	// Provider bundles are project configuration, not agent attachments. Route
+	// them through the normal disabled-command and administrator checks before
+	// workspace resolution, prompts, session history, or attachment persistence.
+	if len(transferFiles) > 0 {
+		e.handleCommand(p, msg, "/provider import")
+		return
+	}
+	if isProviderTransferCommand(content) {
+		e.handleCommand(p, msg, content)
 		return
 	}
 
@@ -11529,6 +11552,16 @@ func (e *Engine) cmdAllow(p Platform, msg *Message, args []string) {
 }
 
 func (e *Engine) cmdProvider(p Platform, msg *Message, args []string) {
+	if len(args) > 0 {
+		switch matchSubCommand(strings.ToLower(args[0]), providerSubcommands) {
+		case "export":
+			e.cmdProviderExport(p, msg)
+			return
+		case "import":
+			e.cmdProviderImport(p, msg)
+			return
+		}
+	}
 	agent, sessions, interactiveKey, err := e.commandContext(p, msg)
 	if err != nil {
 		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgWsResolutionError, err))
@@ -11579,9 +11612,7 @@ func (e *Engine) cmdProvider(p Platform, msg *Message, args []string) {
 		return
 	}
 
-	sub := matchSubCommand(strings.ToLower(args[0]), []string{
-		"list", "add", "remove", "switch", "current", "clear", "reset", "none",
-	})
+	sub := matchSubCommand(strings.ToLower(args[0]), providerSubcommands)
 	switch sub {
 	case "list":
 		providers := switcher.ListProviders()

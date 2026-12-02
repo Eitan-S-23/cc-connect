@@ -2940,3 +2940,7 @@ func TestCUJ_B4_RecordedHistoryRecoveryAcrossAgentCapabilities(t *testing.T) {
 		t.Fatal("recovery changed original records")
 	}
 }
+
+func TestCUJ_P1_ProviderExportForwardImportAndRepeat(t *testing.T) {
+	runProviderTransferJourney(t)
+}

@@ -269,6 +269,18 @@ cc-connect provider remove --project my-backend --name relay
 cc-connect provider import --project my-backend  # from cc-switch
 ```
 
+### Share all providers in Feishu
+
+Send `/provider export` to the source project. The bot sends a `cc-connect-providers.json` file message. **Forward that file message directly** to the destination CC Connect project's bot to import it automatically, without editing the project name or configuration or sending another command. Single-file forwards and merged forwards, including nested forwards, are supported. Both installations need a version supporting this feature.
+
+Exports include the project's inline providers and referenced global providers, with environment placeholders resolved. API keys, URLs, models and aliases, environment variables, thinking settings, and Codex headers are preserved. The file contains full credentials that its recipients can use.
+
+Imports are saved as inline providers in the destination project. An existing name or matching API key and URL causes a skip, including duplicates within the same batch. URL comparison ignores surrounding whitespace and trailing slashes; keys are case-sensitive. The response lists additions and reasons for skips. Existing entries and the active selection are preserved, so forwarding the same file again is safe. All bundles are validated before one atomic save; invalid files or save failures do not partially import providers.
+
+Export and import require the project's existing `admin_from` authorization. Automatic imports also respect `disabled_commands` and role restrictions. Import files are handled without passing them to the agent or saving them in the conversation attachment directory. Existing group mention rules still apply; forwarding to the bot's private chat is the simplest route. Quoting an old file for discussion does not trigger automatic import.
+
+`/provider import` displays the forwarding instructions. The total configuration file size limit is 8 MiB.
+
 ### Chat Commands
 
 ```

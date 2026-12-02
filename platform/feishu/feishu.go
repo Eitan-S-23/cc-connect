@@ -3803,9 +3803,10 @@ func (p *Platform) downloadQuotedFiles(ctx context.Context, metas []quotedFileMe
 			continue
 		}
 		out = append(out, core.FileAttachment{
-			MimeType: detectMimeType(data),
-			Data:     data,
-			FileName: m.fileName,
+			MimeType:  detectMimeType(data),
+			Data:      data,
+			FileName:  m.fileName,
+			FromQuote: true,
 		})
 	}
 	if len(out) > 0 {

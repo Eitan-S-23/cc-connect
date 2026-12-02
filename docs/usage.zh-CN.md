@@ -267,6 +267,18 @@ cc-connect provider remove --project my-backend --name relay
 cc-connect provider import --project my-backend  # 从 cc-switch 导入
 ```
 
+### 在飞书中分享全部 Provider
+
+在来源项目发送 `/provider export`，机器人会发送 `cc-connect-providers.json` 文件消息。把这条**文件消息直接转发**给目标 CC Connect 项目的机器人，即可自动批量导入，不需要修改项目名、配置内容或补发命令。支持单独转发和合并转发（包括嵌套合并转发）。两端均需安装支持此功能的版本。
+
+导出包含该项目的本地 Provider 和引用的全局 Provider，环境变量占位符会解析为实际值；API Key、URL、模型、模型别名、环境变量、thinking 和 Codex 请求头等配置都会保留。文件包含完整凭据，接收者可使用这些凭据。
+
+导入保存为目标项目的本地 Provider。名称已存在，或 API Key 与 URL 都相同的条目会跳过；同批数据内部也去重。URL 比较忽略首尾空白和末尾斜杠，Key 区分大小写。结果逐项列出新增和跳过原因。已有配置和当前激活项不会被替换，重复转发可安全重试。整批校验完成后一次性保存，文件无效或保存失败不会部分导入。
+
+导出和导入均使用项目现有的 `admin_from` 权限，自动识别导入也遵守 `disabled_commands` 和角色命令限制。导入文件不会交给 Agent 或写入对话附件目录。群聊仍遵守原有的 @机器人规则，直接转发到机器人私聊最方便。引用旧文件进行讨论不会触发自动导入。
+
+`/provider import` 可查看转发导入的说明。配置文件总大小上限为 8 MiB。
+
 ### 聊天命令
 
 ```

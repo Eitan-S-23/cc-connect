@@ -934,6 +934,7 @@ func main() {
 
 		// Set up save callbacks for provider management
 		projName := proj.Name
+		wireProviderTransfer(engine, projName)
 		engine.SetProviderSaveFunc(func(providerName string) error {
 			return config.SaveActiveProvider(projName, providerName)
 		})

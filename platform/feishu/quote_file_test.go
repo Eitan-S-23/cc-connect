@@ -294,6 +294,9 @@ func TestDispatchMessageQuotedFileAcceptance(t *testing.T) {
 				if sc.expectFiles == 1 && msg.Files[0].FileName != sc.expectFileNameIs {
 					t.Fatalf("Files[0].FileName = %q, want %q", msg.Files[0].FileName, sc.expectFileNameIs)
 				}
+				if sc.expectFiles == 1 && !msg.Files[0].FromQuote {
+					t.Fatal("quoted file lost reference-only provenance")
+				}
 				if sc.expectFiles == 1 && string(msg.Files[0].Data) != string(fileData) {
 					t.Fatalf("Files[0].Data bytes differ from mocked file body")
 				}

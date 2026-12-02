@@ -101,9 +101,10 @@ type ImageAttachment struct {
 
 // FileAttachment represents a file (PDF, doc, spreadsheet, etc.) sent by the user.
 type FileAttachment struct {
-	MimeType string // e.g. "application/pdf", "text/plain"
-	Data     []byte // raw file bytes
-	FileName string // original filename
+	MimeType  string // e.g. "application/pdf", "text/plain"
+	Data      []byte // raw file bytes
+	FileName  string // original filename
+	FromQuote bool   // reference attachment; never an implicit configuration import
 }
 
 // SaveFilesToDisk saves file attachments to disk and returns the list of

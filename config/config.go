@@ -603,23 +603,23 @@ type AgentConfig struct {
 // ProviderModelConfig defines a selectable model entry for a provider,
 // with an optional short alias used by the /model command.
 type ProviderModelConfig struct {
-	Model string `toml:"model"`
-	Alias string `toml:"alias,omitempty"`
+	Model string `toml:"model" json:"model"`
+	Alias string `toml:"alias,omitempty" json:"alias,omitempty"`
 }
 
 type ProviderConfig struct {
-	Name            string                           `toml:"name"`
-	APIKey          string                           `toml:"api_key"`
-	BaseURL         string                           `toml:"base_url,omitempty"`
-	Model           string                           `toml:"model,omitempty"`
-	Models          []ProviderModelConfig            `toml:"models,omitempty"`
-	Thinking        string                           `toml:"thinking,omitempty"`
-	Env             map[string]string                `toml:"env,omitempty"`
-	AgentTypes      []string                         `toml:"agent_types,omitempty"`       // optional: restrict to specific agent types (e.g. ["claudecode", "codex"])
-	Endpoints       map[string]string                `toml:"endpoints,omitempty"`         // per-agent-type base URL overrides (e.g. codex = "https://x/v1")
-	AgentModels     map[string]string                `toml:"agent_models,omitempty"`      // per-agent-type default model (e.g. codex = "openai/gpt-5.3-codex")
-	AgentModelLists map[string][]ProviderModelConfig `toml:"agent_model_lists,omitempty"` // per-agent-type model lists (overrides Models when matched)
-	Codex           *CodexProviderConfig             `toml:"codex,omitempty"`             // Codex-specific provider settings
+	Name            string                           `toml:"name" json:"name"`
+	APIKey          string                           `toml:"api_key" json:"api_key,omitempty"`
+	BaseURL         string                           `toml:"base_url,omitempty" json:"base_url,omitempty"`
+	Model           string                           `toml:"model,omitempty" json:"model,omitempty"`
+	Models          []ProviderModelConfig            `toml:"models,omitempty" json:"models,omitempty"`
+	Thinking        string                           `toml:"thinking,omitempty" json:"thinking,omitempty"`
+	Env             map[string]string                `toml:"env,omitempty" json:"env,omitempty"`
+	AgentTypes      []string                         `toml:"agent_types,omitempty" json:"agent_types,omitempty"`             // optional: restrict to specific agent types (e.g. ["claudecode", "codex"])
+	Endpoints       map[string]string                `toml:"endpoints,omitempty" json:"endpoints,omitempty"`                 // per-agent-type base URL overrides (e.g. codex = "https://x/v1")
+	AgentModels     map[string]string                `toml:"agent_models,omitempty" json:"agent_models,omitempty"`           // per-agent-type default model (e.g. codex = "openai/gpt-5.3-codex")
+	AgentModelLists map[string][]ProviderModelConfig `toml:"agent_model_lists,omitempty" json:"agent_model_lists,omitempty"` // per-agent-type model lists (overrides Models when matched)
+	Codex           *CodexProviderConfig             `toml:"codex,omitempty" json:"codex,omitempty"`                         // Codex-specific provider settings
 }
 
 // CodexProviderConfig holds Codex CLI-specific provider fields
