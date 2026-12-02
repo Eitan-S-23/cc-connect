@@ -580,6 +580,7 @@ func TestMgmt_CronExecByID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = e.Stop() })
 	cs := NewCronScheduler(store)
 	mgmt.SetCronScheduler(cs)
 
@@ -622,16 +623,24 @@ func TestMgmt_CronExecByID(t *testing.T) {
 		t.Fatalf("id = %v, want %s", data["id"], job.ID)
 	}
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if len(platform.getSent()) >= 2 {
-			break
+	waitForRun := func(id string, replies int) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			// Replies precede MarkRun's final write. Its locked status read
+			// waits for persistence before replacing the agent or cleaning up.
+			_, completed, runErr := cronJobRunStatus(store, id)
+			if len(platform.getSent()) >= replies && completed {
+				if runErr != "" {
+					t.Fatalf("cron %s failed: %s", id, runErr)
+				}
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
-		time.Sleep(10 * time.Millisecond)
+		t.Fatalf("timed out waiting for completed cron %s, sent=%v", id, platform.getSent())
 	}
-	if len(platform.getSent()) < 2 {
-		t.Fatalf("timed out waiting for triggered cron exec, sent=%v", platform.getSent())
-	}
+	waitForRun(job.ID, 2)
 
 	aliasJob := &CronJob{
 		ID:          "cron-run-alias-1",
@@ -653,14 +662,7 @@ func TestMgmt_CronExecByID(t *testing.T) {
 		t.Fatalf("cron run compatibility alias failed: %s", alias.Error)
 	}
 
-	deadline = time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if len(platform.getSent()) >= 4 {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for triggered cron run alias, sent=%v", platform.getSent())
+	waitForRun(aliasJob.ID, 4)
 }
 
 func TestMgmt_CronExecByID_RejectsExtraPathSegments(t *testing.T) {
