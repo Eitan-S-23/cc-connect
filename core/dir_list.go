@@ -103,11 +103,18 @@ func (e *Engine) renderDirListCard(view dirListPage, feedback string) *Card {
 			)
 		}
 	}
-	return cb.ButtonsEqual(
-		DefaultBtn(e.i18n.T(MsgDirListHome), dirListNavAction(view.dir, 1)),
-		DefaultBtn(e.i18n.T(MsgDirListPrev), dirListNavAction(view.dir, max(1, view.page-1))),
-		DefaultBtn(e.i18n.T(MsgDirListNext), dirListNavAction(view.dir, min(view.pages, view.page+1))),
-	).Note(e.i18n.Tf(MsgDirListPageHint, view.page, view.pages, len(view.folders))).Build()
+	parent := filepath.Dir(view.dir)
+	button := func(label MsgKey, dir string, page int, disabled bool) CardButton {
+		btn := DefaultBtn(e.i18n.T(label), dirListNavAction(dir, page))
+		btn.Disabled = disabled
+		return btn
+	}
+	return cb.Note(e.i18n.Tf(MsgDirListPageHint, view.page, view.pages, len(view.folders))).ButtonsEqual(
+		button(MsgDirListParent, parent, 1, parent == view.dir),
+		button(MsgDirListHome, view.dir, 1, view.page == 1),
+		button(MsgDirListPrev, view.dir, max(1, view.page-1), view.page == 1),
+		button(MsgDirListNext, view.dir, min(view.pages, view.page+1), view.page == view.pages),
+	).Build()
 }
 
 func (e *Engine) dirListErrorCard(message string) *Card {

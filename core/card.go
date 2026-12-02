@@ -77,10 +77,11 @@ func (CardSelect) cardElement()   {}
 
 // CardButton represents a clickable button inside a CardActions element.
 type CardButton struct {
-	Text  string            // display label
-	Type  string            // "primary", "default", "danger"
-	Value string            // callback data, e.g. "cmd:/new", "cmd:/switch 3"
-	Extra map[string]string // additional key-value pairs carried in the callback (platform-specific)
+	Text     string            // display label
+	Type     string            // "primary", "default", "danger"
+	Value    string            // callback data, e.g. "cmd:/new", "cmd:/switch 3"
+	Extra    map[string]string // additional key-value pairs carried in the callback (platform-specific)
+	Disabled bool              // retain the position without allowing interaction
 }
 
 // CardActionLayout controls how a CardActions row should be rendered by
@@ -297,6 +298,9 @@ func (c *Card) CollectButtons() [][]ButtonOption {
 		case CardActions:
 			var row []ButtonOption
 			for _, btn := range e.Buttons {
+				if btn.Disabled {
+					continue // Inline keyboards have no portable disabled state.
+				}
 				row = append(row, ButtonOption{Text: btn.Text, Data: btn.Value})
 			}
 			if len(row) > 0 {

@@ -341,3 +341,37 @@ func TestBuildCardJSONWithStatusFooter_EmptyFooterFallsThrough(t *testing.T) {
 		t.Errorf("whitespace footer should fall through to buildCardJSON")
 	}
 }
+
+func TestRenderCardMap_FourNavigationIconsHaveUniformStyleAndFixedPositions(t *testing.T) {
+	buttons := []core.CardButton{
+		{Text: "⬆\ufe0e", Type: "default", Value: "nav:/dir ls parent 1"},
+		{Text: "⏮\ufe0e", Type: "default", Value: "nav:/dir ls current 1", Disabled: true},
+		{Text: "⬅\ufe0e", Type: "default", Value: "nav:/dir ls current 1", Disabled: true},
+		{Text: "➡\ufe0e", Type: "default", Value: "nav:/dir ls current 2"},
+	}
+	card := core.NewCard().Note("Page 1/2").ButtonsEqual(buttons...).Build()
+	got := decodeRenderedCard(t, card)
+	elements := got["elements"].([]any)
+	if len(elements) != 2 || elements[0].(map[string]any)["tag"] != "note" {
+		t.Fatal("page indicator must be above the navigation row")
+	}
+	row := elements[1].(map[string]any)
+	columns := row["columns"].([]any)
+	if row["flex_mode"] != "none" || len(columns) != 4 {
+		t.Fatal("four icons must remain in one row on narrow screens")
+	}
+	for i, want := range buttons {
+		column := columns[i].(map[string]any)
+		button := column["elements"].([]any)[0].(map[string]any)
+		if column["weight"] != float64(1) || button["width"] != "fill" || button["type"] != "default" || button["text"].(map[string]any)["content"] != want.Text {
+			t.Fatalf("button %d has incorrect size, style or monochrome label: %#v", i, button)
+		}
+		disabled, _ := button["disabled"].(bool)
+		if disabled != want.Disabled {
+			t.Fatalf("button %d disabled=%v, want %v", i, disabled, want.Disabled)
+		}
+	}
+	if rows := card.CollectButtons(); len(rows) != 1 || len(rows[0]) != 2 {
+		t.Fatal("inline fallback must not expose disabled actions")
+	}
+}

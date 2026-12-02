@@ -95,3 +95,54 @@ api_key="old-key"
 		t.Fatal("repeat forwarding was not idempotent")
 	}
 }
+
+func TestProviderForceTransferRealConfigCallbacksReplaceAndPersist(t *testing.T) {
+	oldPath := config.ConfigPath
+	config.ConfigPath = filepath.Join(t.TempDir(), "config.toml")
+	t.Cleanup(func() { config.ConfigPath = oldPath })
+	text := `[[providers]]
+name="shared"
+api_key="shared-key"
+base_url="https://shared.invalid/v1"
+[providers.codex]
+wire_api="responses"
+http_headers={"X-Test"="custom-header"}
+[[projects]]
+name="source"
+[projects.agent]
+type="codex"
+provider_refs=["shared"]
+[[projects]]
+name="target"
+[projects.agent]
+type="codex"
+provider_refs=["shared"]
+[projects.agent.options]
+provider="old"
+[[projects.agent.providers]]
+name="old"
+api_key="old-key"
+`
+	if err := os.WriteFile(config.ConfigPath, []byte(text), 0600); err != nil {
+		t.Fatal(err)
+	}
+	data, _, err := config.ExportProjectProviders("source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &stubProviderRefreshAgent{activateOK: true, activeName: "old", providers: []core.ProviderConfig{{Name: "old", APIKey: "old-key"}}}
+	p := &transferPlatform{}
+	e := core.NewEngine("target", a, []core.Platform{p}, filepath.Join(t.TempDir(), "sessions.json"), core.LangEnglish)
+	e.SetAdminFrom("owner")
+	wireProviderTransfer(e, "target")
+	t.Cleanup(func() { _ = e.Stop() })
+	e.ReceiveMessage(p, &core.Message{SessionKey: "fixture:target:owner", Platform: "fixture", UserID: "owner", Content: "/provider import --force"})
+	e.ReceiveMessage(p, &core.Message{SessionKey: "fixture:target:owner", Platform: "fixture", UserID: "owner", Files: []core.FileAttachment{{FileName: core.ProviderBundleFileName, Data: data}}})
+	if !strings.Contains(strings.Join(p.messages, "\n"), "Force import complete") || len(a.providers) != 1 || a.activeName != "shared" || a.providers[0].CodexHTTPHeaders["X-Test"] != "custom-header" {
+		t.Fatal("wired force import did not refresh runtime")
+	}
+	providers, active, err := config.GetProjectProviders("target")
+	if err != nil || len(providers) != 1 || active != "shared" || providers[0].APIKey != "shared-key" {
+		t.Fatalf("replacement not persisted: %v", err)
+	}
+}

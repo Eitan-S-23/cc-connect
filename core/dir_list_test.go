@@ -73,8 +73,8 @@ func dirListNavButtons(t *testing.T, card *Card) []CardButton {
 			rows = append(rows, row)
 		}
 	}
-	if len(rows) != 1 || rows[0].Layout != CardActionLayoutEqualColumns || len(rows[0].Buttons) != 3 {
-		t.Fatalf("navigation = %#v, want exactly one three-column row", rows)
+	if len(rows) != 1 || rows[0].Layout != CardActionLayoutEqualColumns || len(rows[0].Buttons) != 4 {
+		t.Fatalf("navigation = %#v, want exactly one four-column row", rows)
 	}
 	return rows[0].Buttons
 }
@@ -158,7 +158,7 @@ func TestDirListPaths_RoundTripAndRejectMalformedValues(t *testing.T) {
 	}
 }
 
-func TestCmdDirList_UsesLiveFoldersAndFixedChineseNavigation(t *testing.T) {
+func TestCmdDirList_UsesLiveFoldersAndCompactUniformNavigation(t *testing.T) {
 	dir := dirListFixture(t, 21)
 	e, agent, p := dirListTestEngine(t, dir, LangChinese)
 	e.dirHistory.Add("test", t.TempDir())
@@ -168,12 +168,12 @@ func TestCmdDirList_UsesLiveFoldersAndFixedChineseNavigation(t *testing.T) {
 		t.Fatalf("folder rows = %#v", rows)
 	}
 	buttons := dirListNavButtons(t, card)
-	for i, want := range []string{"\u9996\u9875", "\u4e0a\u4e00\u9875", "\u4e0b\u4e00\u9875"} {
-		if buttons[i].Text != want {
+	for i, want := range []string{"⬆\ufe0e", "⏮\ufe0e", "⬅\ufe0e", "➡\ufe0e"} {
+		if buttons[i].Text != want || buttons[i].Type != "default" {
 			t.Fatalf("button %d = %q, want %q", i, buttons[i].Text, want)
 		}
 	}
-	if buttons[0].Value != buttons[1].Value || buttons[2].Value != dirListNavAction(dir, 2) {
+	if buttons[0].Value != dirListNavAction(filepath.Dir(dir), 1) || buttons[1].Value != buttons[2].Value || buttons[3].Value != dirListNavAction(dir, 2) {
 		t.Fatalf("first-page actions = %#v", buttons)
 	}
 	if agent.workDir != dir || countCardActionValues(card, "act:/dir reset") != 0 || countCardActionValues(card, "nav:/help") != 0 {
@@ -225,7 +225,7 @@ func TestDirListCardAction_PagingPreservesSessionHistoryAndRetry(t *testing.T) {
 		}
 	}
 	buttons := dirListNavButtons(t, card)
-	if buttons[2].Value != dirListNavAction(dir, 3) || !strings.Contains(card.RenderText(), "Page 3/3 (41 folders)") {
+	if !buttons[3].Disabled || buttons[3].Value != dirListNavAction(dir, 3) || !strings.Contains(card.RenderText(), "Page 3/3 (41 folders)") {
 		t.Fatal("last-page next action did not stay on the last page")
 	}
 	after, err := os.ReadFile(e.dirHistory.storePath)
@@ -247,11 +247,11 @@ func TestDirListCardAction_StaleNavigationUsesCardDirectory(t *testing.T) {
 	card := e.renderDirListCard(view, "")
 	other := dirListFixture(t, 1)
 	agent.SetWorkDir(other)
-	card = p.cardNav(dirListNavButtons(t, card)[0].Value, "test:owner", "owner")
+	card = p.cardNav(dirListNavButtons(t, card)[1].Value, "test:owner", "owner")
 	if agent.workDir != other || !strings.Contains(card.RenderText(), "Page 1/2 (21 folders)") {
 		t.Fatal("stale Home action used or changed the current directory")
 	}
-	for _, button := range dirListNavButtons(t, card) {
+	for _, button := range dirListNavButtons(t, card)[1:] {
 		if !strings.Contains(button.Value, encodeDirListPath(dir)) {
 			t.Fatalf("navigation no longer targets the card's directory: %q", button.Value)
 		}
@@ -370,7 +370,7 @@ func TestCmdDirList_UnverifiedPlatformsHaveReadableTextFallback(t *testing.T) {
 
 func TestDirListMessages_AllLanguages(t *testing.T) {
 	for _, key := range []MsgKey{
-		MsgDirListTitle, MsgDirListPath, MsgDirListHome, MsgDirListPrev, MsgDirListNext,
+		MsgDirListTitle, MsgDirListPath, MsgDirListParent, MsgDirListHome, MsgDirListPrev, MsgDirListNext,
 		MsgDirListSwitch, MsgDirListPageHint, MsgDirListEmpty, MsgDirListReadFailed,
 		MsgDirListUsage, MsgDirListTextHint,
 	} {
@@ -493,7 +493,7 @@ func TestDirListCardAction_RealFilesystemSmoke(t *testing.T) {
 			t.Fatal("live-directory paging changed the workdir")
 		}
 		if page < pages {
-			card = p.cardNav(dirListNavButtons(t, card)[2].Value, sk, "owner")
+			card = p.cardNav(dirListNavButtons(t, card)[3].Value, sk, "owner")
 		}
 	}
 	if selectAction == "" {
@@ -504,4 +504,57 @@ func TestDirListCardAction_RealFilesystemSmoke(t *testing.T) {
 		t.Fatal("live-folder selection did not change the isolated mock agent's workdir")
 	}
 	t.Logf("read-only smoke: %d real folders across %d pages; isolated mock selection passed", len(folders), pages)
+}
+
+func TestDirListNavigation_BoundariesKeepFourPositionsAndPageAboveButtons(t *testing.T) {
+	e, _, _ := dirListTestEngine(t, t.TempDir(), LangEnglish)
+	for _, tc := range []struct {
+		name     string
+		view     dirListPage
+		disabled [4]bool
+	}{
+		{"root", dirListPage{dir: filepath.VolumeName(t.TempDir()) + string(filepath.Separator), page: 1, pages: 1}, [4]bool{true, true, true, true}},
+		{"empty", dirListPage{dir: t.TempDir(), page: 1, pages: 1}, [4]bool{false, true, true, true}},
+		{"middle", dirListPage{dir: t.TempDir(), page: 2, pages: 3, folders: make([]string, 41)}, [4]bool{}},
+		{"last", dirListPage{dir: t.TempDir(), page: 3, pages: 3, folders: make([]string, 41)}, [4]bool{false, false, false, true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			card := e.renderDirListCard(tc.view, "")
+			buttons := dirListNavButtons(t, card)
+			for i, btn := range buttons {
+				if btn.Disabled != tc.disabled[i] || btn.Type != "default" {
+					t.Fatalf("button %d = %#v", i, btn)
+				}
+			}
+			if _, ok := card.Elements[len(card.Elements)-2].(CardNote); !ok {
+				t.Fatal("page indicator must be immediately above navigation")
+			}
+		})
+	}
+}
+
+func TestDirListNavigation_ParentUsesCardPathWithoutChangingWorkdir(t *testing.T) {
+	dir := dirListFixture(t, 41)
+	child := filepath.Join(dir, "folder-20")
+	e, agent, p := dirListTestEngine(t, child, LangEnglish)
+	session := e.sessions.GetOrCreateActive("test:owner")
+	session.AddHistory("user", "keep me")
+	session.SetAgentSessionID("old-session", "test")
+	retry := e.beginAutoRetry("parent", session, e.sessions)
+	e.ReceiveMessage(p, &Message{SessionKey: "test:owner", UserID: "owner", Platform: "test", Content: "/dir ls"})
+	action := dirListNavButtons(t, p.lastReply(t))[0].Value
+	agent.SetWorkDir(t.TempDir()) // A stale card still navigates its own directory.
+	current := agent.workDir
+	card := p.cardNav(action, "test:owner", "owner")
+	if !strings.Contains(card.RenderText(), "Page 1/3 (41 folders)") || len(dirListItems(card)) != 20 {
+		t.Fatal("parent did not show the parent directory's first page")
+	}
+	if agent.workDir != current || session.GetAgentSessionID() != "old-session" || len(session.GetHistory(0)) != 1 || retry.ctx.Err() != nil {
+		t.Fatal("parent navigation mutated workdir or conversation")
+	}
+	for _, actor := range []string{"guest", ""} {
+		if got := p.cardNav(action, "test:owner", actor); len(dirListItems(got)) != 0 {
+			t.Fatal("parent navigation bypassed authorization")
+		}
+	}
 }

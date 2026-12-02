@@ -282,9 +282,11 @@ func TestProviderTransferSaveFailureLeavesOriginalConfigIntact(t *testing.T) {
 	// Read through an open descriptor: loading succeeds, but atomic replacement
 	// cannot create a temporary file in /proc/self/fd (even when tests run as root).
 	ConfigPath = fmt.Sprintf("/proc/self/fd/%d", file.Fd())
-	result, err := ImportProjectProviders("target", [][]byte{transferBundle(t, ProviderConfig{Name: "new", APIKey: "new-key"})})
-	if err == nil || result != nil {
-		t.Fatal("failed save reported successful import")
+	for _, importFunc := range []func(string, [][]byte) (*ProviderImportResult, error){ImportProjectProviders, ReplaceProjectProviders} {
+		result, err := importFunc("target", [][]byte{transferBundle(t, ProviderConfig{Name: "new", APIKey: "new-key"})})
+		if err == nil || result != nil {
+			t.Fatal("failed save reported successful import/replacement")
+		}
 	}
 	after, err := os.ReadFile(path)
 	if err != nil {
@@ -292,5 +294,103 @@ func TestProviderTransferSaveFailureLeavesOriginalConfigIntact(t *testing.T) {
 	}
 	if string(after) != string(before) {
 		t.Fatal("failed save modified original config")
+	}
+}
+
+func TestProviderForceImportReplacesOnlyTargetAndPreservesExactExport(t *testing.T) {
+	for _, active := range []string{"retained", "removed"} {
+		t.Run(active, func(t *testing.T) {
+			transferConfig(t, fmt.Sprintf(`
+[[providers]]
+name="shared"
+api_key="global-key"
+[[projects]]
+name="target"
+[projects.agent]
+type="codex"
+provider_refs=["shared"]
+[projects.agent.options]
+provider=%q
+work_dir="/keep-workdir"
+[[projects.agent.providers]]
+name="retained"
+api_key="old-key"
+[[projects.agent.providers]]
+name="removed"
+api_key="removed-key"
+[[projects]]
+name="other"
+[projects.agent]
+type="codex"
+provider_refs=["shared"]
+`, active))
+			before, err := loadLocked()
+			if err != nil {
+				t.Fatal(err)
+			}
+			bundle := transferBundle(t,
+				ProviderConfig{Name: "first", APIKey: "new-key", BaseURL: "https://new.invalid", Model: "model-a"},
+				ProviderConfig{Name: "retained", APIKey: "new-key", BaseURL: "https://new.invalid", Model: "model-b", Env: map[string]string{"EXTRA": "value"}},
+			)
+			result, err := ReplaceProjectProviders("target", [][]byte{bundle})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantActive := "retained"
+			if active == "removed" {
+				wantActive = "first"
+			}
+			if len(result.Providers) != 2 || result.ActiveProvider != wantActive || len(result.SkippedCredentials) != 0 || result.Providers[1].APIKey != "new-key" {
+				t.Fatal("force import did not replace same names, preserve aliases, or select a valid provider")
+			}
+			after, err := loadLocked()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(before.Providers, after.Providers) || !reflect.DeepEqual(before.Projects[1], after.Projects[1]) {
+				t.Fatal("force import modified global definitions or another project")
+			}
+			agent := after.Projects[0].Agent
+			if len(agent.ProviderRefs) != 0 || len(agent.Providers) != 2 || agent.Options["provider"] != wantActive || agent.Options["work_dir"] != "/keep-workdir" {
+				t.Fatal("replacement retained old providers/refs or modified unrelated options")
+			}
+			exported, _, err := ExportProjectProviders("target")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, _ := decodeProviderBundles([][]byte{bundle})
+			got, _ := decodeProviderBundles([][]byte{exported})
+			if !reflect.DeepEqual(want, got) {
+				t.Fatal("re-export does not exactly match the imported providers")
+			}
+		})
+	}
+}
+
+func TestProviderForceImportRejectsInvalidReplacementAtomically(t *testing.T) {
+	path := transferConfig(t, "[[projects]]\nname='target'\n[projects.agent]\ntype='codex'\n[[projects.agent.providers]]\nname='old'\napi_key='old-key'\n")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid := transferBundle(t, ProviderConfig{Name: "new", APIKey: "new-key"})
+	for _, bundles := range [][][]byte{
+		nil,
+		{transferBundle(t)},
+		{valid, []byte("invalid")},
+		{valid, valid},
+		{transferBundle(t, ProviderConfig{Name: ""})},
+	} {
+		result, err := ReplaceProjectProviders("target", bundles)
+		if err == nil || result != nil {
+			t.Fatal("invalid replacement reported success")
+		}
+		after, err := os.ReadFile(path)
+		if err != nil || !reflect.DeepEqual(before, after) {
+			t.Fatal("failed replacement changed configuration")
+		}
+	}
+	if _, err := ReplaceProjectProviders("missing", [][]byte{valid}); err == nil {
+		t.Fatal("accepted a nonexistent target")
 	}
 }

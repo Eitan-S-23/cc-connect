@@ -275,11 +275,22 @@ Send `/provider export` to the source project. The bot sends a `cc-connect-provi
 
 Exports include the project's inline providers and referenced global providers, with environment placeholders resolved. API keys, URLs, models and aliases, environment variables, thinking settings, and Codex headers are preserved. The file contains full credentials that its recipients can use.
 
-Imports are saved as inline providers in the destination project. An existing name or matching API key and URL causes a skip, including duplicates within the same batch. URL comparison ignores surrounding whitespace and trailing slashes; keys are case-sensitive. The response lists additions and reasons for skips. Existing entries and the active selection are preserved, so forwarding the same file again is safe. All bundles are validated before one atomic save; invalid files or save failures do not partially import providers.
+Normal imports are saved as inline providers in the destination project. An existing name or matching API key and URL causes a skip, including duplicates within the same batch. URL comparison ignores surrounding whitespace and trailing slashes; keys are case-sensitive. The response lists additions and reasons for skips. Existing entries and the active selection are preserved, so forwarding the same file again is safe. All bundles are validated before one atomic save; invalid files or save failures do not partially import providers.
 
 Export and import require the project's existing `admin_from` authorization. Automatic imports also respect `disabled_commands` and role restrictions. Import files are handled without passing them to the agent or saving them in the conversation attachment directory. Existing group mention rules still apply; forwarding to the bot's private chat is the simplest route. Quoting an old file for discussion does not trigger automatic import.
 
 `/provider import` displays the forwarding instructions. The total configuration file size limit is 8 MiB.
+
+To make the destination match the export exactly, send `/provider import --force` there, then forward the file **within 5 minutes, from the same account in the same conversation**. The command can also accompany the attachment. This replaces the destination project's entire provider list and removes its old global references. Same-name entries take the imported settings. Shared global definitions and other projects remain intact.
+
+Force import preserves distinct provider names sharing the same key/URL. Empty lists, duplicate names, and invalid bundles are rejected as a whole. Runtime configuration refreshes only after validation and saving succeed. Each active selection is retained when its name remains; otherwise the first imported provider is selected. Agent sessions are recreated to use the new credentials; local conversation history is retained.
+
+Force authorization applies to one import attempt, including a failed attempt. Later forwards return to normal deduplication. The first forward after expiry is rejected with instructions to re-arm. Use `/provider import --cancel` to cancel. Text inside a forward or quote cannot enable force import.
+
+### Browse directories
+
+`/dir ls` lists the current directory's child folders; `/dir ls 2` opens page two. The Feishu card shows a separate page indicator above four equal-width monochrome buttons with the same style: `⬆︎` parent, `⏮︎` first page of this directory, `⬅︎` previous page, `➡︎` next page. Unavailable buttons stay in place and are disabled. Parent navigation opens page one. Browsing leaves the Agent's work directory unchanged; a folder's Switch button changes it.
+
 
 ### Chat Commands
 

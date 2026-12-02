@@ -28,6 +28,7 @@ type ProviderImportResult struct {
 	SkippedName        []string
 	SkippedCredentials []string
 	Providers          []ProviderConfig
+	ActiveProvider     string
 }
 
 // ExportProjectProviders expands global references and environment placeholders
@@ -59,6 +60,16 @@ func ExportProjectProviders(projectName string) ([]byte, int, error) {
 // against effective project providers and earlier entries, then saves once.
 // A failed save cannot report success or publish new runtime providers.
 func ImportProjectProviders(projectName string, bundles [][]byte) (*ProviderImportResult, error) {
+	return importProjectProviders(projectName, bundles, false)
+}
+
+// ReplaceProjectProviders atomically replaces only the target project's provider
+// list and references. Shared definitions and other projects are left intact.
+func ReplaceProjectProviders(projectName string, bundles [][]byte) (*ProviderImportResult, error) {
+	return importProjectProviders(projectName, bundles, true)
+}
+
+func importProjectProviders(projectName string, bundles [][]byte, replace bool) (*ProviderImportResult, error) {
 	providers, err := decodeProviderBundles(bundles)
 	if err != nil {
 		return nil, err
@@ -78,6 +89,9 @@ func ImportProjectProviders(projectName string, bundles [][]byte) (*ProviderImpo
 	}
 	if project == nil {
 		return nil, fmt.Errorf("target project not found")
+	}
+	if replace {
+		return replaceProjectProviders(cfg, project, providers)
 	}
 	existing, err := effectiveProjectProviders(cfg, projectName)
 	if err != nil {
@@ -112,6 +126,34 @@ func ImportProjectProviders(projectName string, bundles [][]byte) (*ProviderImpo
 		}
 	}
 	return result, nil
+}
+
+func replaceProjectProviders(cfg *Config, project *ProjectConfig, providers []ProviderConfig) (*ProviderImportResult, error) {
+	if len(providers) == 0 {
+		return nil, fmt.Errorf("replacement provider list must not be empty")
+	}
+	names := make(map[string]bool, len(providers))
+	for i, p := range providers {
+		if names[p.Name] {
+			return nil, fmt.Errorf("replacement contains duplicate provider names")
+		}
+		names[p.Name] = true
+		providers[i] = p.ResolveForAgent(project.Agent.Type)
+	}
+	active, _ := project.Agent.Options["provider"].(string)
+	if !names[active] {
+		active = providers[0].Name
+	}
+	if project.Agent.Options == nil {
+		project.Agent.Options = make(map[string]any)
+	}
+	project.Agent.Options["provider"] = active
+	project.Agent.ProviderRefs = nil
+	project.Agent.Providers = providers
+	if err := saveConfig(cfg); err != nil {
+		return nil, err
+	}
+	return &ProviderImportResult{Providers: providers, ActiveProvider: active}, nil
 }
 
 func providerCredentials(p ProviderConfig) [2]string {

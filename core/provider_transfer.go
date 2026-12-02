@@ -5,9 +5,16 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const ProviderBundleFileName = "cc-connect-providers.json"
+
+const providerForceImportTTL = 5 * time.Minute
+
+type providerImportScope struct {
+	platform, session, user string
+}
 
 var providerSubcommands = []string{
 	"list", "add", "remove", "switch", "current", "clear", "reset", "none", "export", "import",
@@ -18,6 +25,11 @@ type ProviderImportResult struct {
 	SkippedName        []string
 	SkippedCredentials []string
 	Providers          []ProviderConfig
+	ActiveProvider     string
+}
+
+func (e *Engine) SetProviderReplaceFunc(replace func([][]byte) (*ProviderImportResult, error)) {
+	e.providerReplaceFunc = replace
 }
 
 func (e *Engine) SetProviderTransferFuncs(export func() ([]byte, int, error), importProviders func([][]byte) (*ProviderImportResult, error)) {
@@ -91,13 +103,26 @@ func (e *Engine) cmdProviderExport(p Platform, msg *Message) {
 	e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgProviderExported, count))
 }
 
-func (e *Engine) cmdProviderImport(p Platform, msg *Message) {
-	files := providerTransferFiles(msg)
-	if len(files) == 0 {
+func (e *Engine) cmdProviderImport(p Platform, msg *Message, args ...string) {
+	if len(args) > 1 || (len(args) == 1 && args[0] != "--force" && args[0] != "--cancel") {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgProviderImportUsage))
 		return
 	}
-	if e.providerImportFunc == nil {
+	scope := providerImportScope{p.Name(), msg.SessionKey, msg.UserID}
+	if len(args) == 1 && args[0] == "--cancel" {
+		e.providerTransferMu.Lock()
+		delete(e.providerForceImports, scope)
+		e.providerTransferMu.Unlock()
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgProviderForceCancelled))
+		return
+	}
+	force := len(args) == 1 && args[0] == "--force"
+	files := providerTransferFiles(msg)
+	if len(files) == 0 && !force {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgProviderImportUsage))
+		return
+	}
+	if e.providerImportFunc == nil || (force && e.providerReplaceFunc == nil) {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgProviderTransferUnavailable))
 		return
 	}
@@ -105,17 +130,62 @@ func (e *Engine) cmdProviderImport(p Platform, msg *Message) {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgProviderNotSupported))
 		return
 	}
+	if force && (scope.user == "" || scope.session == "") {
+		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgAdminRequired, "/provider import --force"))
+		return
+	}
 	// Serialize commit + runtime publication: simultaneous forwards must not
 	// publish an older snapshot after a more recent import has completed.
 	e.providerTransferMu.Lock()
-	result, err := e.providerImportFunc(files)
+	if len(files) == 0 {
+		if e.providerForceImports == nil {
+			e.providerForceImports = make(map[providerImportScope]time.Time)
+		}
+		e.providerForceImports[scope] = time.Now().Add(providerForceImportTTL)
+		e.providerTransferMu.Unlock()
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgProviderForceArmed))
+		return
+	}
+	if deadline, pending := e.providerForceImports[scope]; pending {
+		// Consume even on invalid files/save failure: replacement never remains
+		// armed for an unrelated future forward after an attempted import.
+		delete(e.providerForceImports, scope)
+		if !force && !time.Now().Before(deadline) {
+			e.providerTransferMu.Unlock()
+			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgProviderForceExpired))
+			return
+		}
+		force = true
+	}
+	importProviders := e.providerImportFunc
+	if force {
+		importProviders = e.providerReplaceFunc
+	}
+	if importProviders == nil {
+		e.providerTransferMu.Unlock()
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgProviderTransferUnavailable))
+		return
+	}
+	result, err := importProviders(files)
 	if err == nil && result != nil {
-		e.publishImportedProviders(result.Providers)
+		if force {
+			e.publishReplacedProviders(result)
+		} else {
+			e.publishImportedProviders(result.Providers)
+		}
 	}
 	e.providerTransferMu.Unlock()
 	if err != nil || result == nil {
 		// Do not echo parser, filesystem, or platform errors containing secrets.
-		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgProviderImportFailed))
+		key := MsgProviderImportFailed
+		if force {
+			key = MsgProviderForceFailed
+		}
+		e.reply(p, msg.ReplyCtx, e.i18n.T(key))
+		return
+	}
+	if force {
+		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgProviderForceImported, len(result.Providers)))
 		return
 	}
 	var report strings.Builder
@@ -134,6 +204,60 @@ func (e *Engine) cmdProviderImport(p Platform, msg *Message) {
 	}
 	for _, chunk := range SplitMessageCodeFenceAware(report.String(), maxPlatformMessageLen) {
 		e.reply(p, msg.ReplyCtx, chunk)
+	}
+}
+
+// Refresh adapters and retire processes holding old credentials only after the
+// complete configuration has been saved. Local conversation history is retained.
+func (e *Engine) publishReplacedProviders(result *ProviderImportResult) {
+	names := make(map[string]bool, len(result.Providers))
+	for _, provider := range result.Providers {
+		names[provider.Name] = true
+	}
+	fallback := ""
+	if len(result.Providers) > 0 {
+		fallback = result.Providers[0].Name
+	}
+	var refresh []*SessionManager
+	apply := func(agent Agent, sessions *SessionManager) {
+		selected := fallback
+		if sw, ok := agent.(ProviderSwitcher); ok {
+			if active := sw.GetActiveProvider(); active != nil && names[active.Name] {
+				selected = active.Name
+			}
+			sw.SetProviders(append([]ProviderConfig(nil), result.Providers...))
+			sw.SetActiveProvider(selected)
+		}
+		if sessions != nil {
+			refresh = append(refresh, sessions)
+		}
+	}
+	apply(e.agent, e.sessions)
+	if e.workspacePool != nil {
+		for _, ws := range e.workspacePool.All() {
+			ws.mu.Lock()
+			apply(ws.agent, ws.sessions)
+			ws.mu.Unlock()
+		}
+	}
+	e.cancelAutoRetry("")
+	e.interactiveMu.Lock()
+	states := make(map[string]*interactiveState, len(e.interactiveStates))
+	for key, state := range e.interactiveStates {
+		states[key] = state
+	}
+	e.interactiveMu.Unlock()
+	for key, state := range states {
+		e.cleanupInteractiveState(key, state)
+	}
+	for _, sessions := range refresh {
+		for _, session := range sessions.AllSessions() {
+			session.SetAgentSessionID("", "")
+			if !names[session.GetActiveProvider()] {
+				session.SetActiveProvider(fallback)
+			}
+		}
+		sessions.Save()
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 
 func TestDirListCardCallback_VerifiedActorAndAllowFrom(t *testing.T) {
 	for _, action := range []struct{ name, value string }{
+		{"parent", "nav:/dir ls L3dvcmtzcGFjZQ 1"},
 		{"home", "nav:/dir ls L3dvcmtzcGFjZS9kZW1v 1"},
 		{"previous", "nav:/dir ls L3dvcmtzcGFjZS9kZW1v 2"},
 		{"next", "nav:/dir ls L3dvcmtzcGFjZS9kZW1v 3"},

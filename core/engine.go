@@ -429,6 +429,8 @@ type Engine struct {
 	providerTransferMu      sync.Mutex
 	providerExportFunc      func() ([]byte, int, error)
 	providerImportFunc      func([][]byte) (*ProviderImportResult, error)
+	providerReplaceFunc     func([][]byte) (*ProviderImportResult, error)
+	providerForceImports    map[providerImportScope]time.Time // guarded by providerTransferMu
 	modelSaveFunc           func(model string) error
 
 	ttsSaveFunc func(mode string) error
@@ -3141,7 +3143,13 @@ func (e *Engine) handleMessage(p Platform, msg *Message) {
 	// them through the normal disabled-command and administrator checks before
 	// workspace resolution, prompts, session history, or attachment persistence.
 	if len(transferFiles) > 0 {
-		e.handleCommand(p, msg, "/provider import")
+		command := "/provider import"
+		// Only the sender's slash command supplies flags; quoted or merged
+		// forward text is never interpreted as replacement authorization.
+		if isProviderTransferCommand(content) && matchSubCommand(strings.ToLower(strings.Fields(content)[1]), providerSubcommands) == "import" {
+			command = content
+		}
+		e.handleCommand(p, msg, command)
 		return
 	}
 	if isProviderTransferCommand(content) {
@@ -11558,7 +11566,7 @@ func (e *Engine) cmdProvider(p Platform, msg *Message, args []string) {
 			e.cmdProviderExport(p, msg)
 			return
 		case "import":
-			e.cmdProviderImport(p, msg)
+			e.cmdProviderImport(p, msg, args[1:]...)
 			return
 		}
 	}

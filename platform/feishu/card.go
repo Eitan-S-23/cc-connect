@@ -144,6 +144,9 @@ func renderCardMap(card *core.Card, sessionKey string) map[string]any {
 					"type":  btnType,
 					"value": valMap,
 				}
+				if btn.Disabled {
+					action["disabled"] = true
+				}
 				if e.Layout == core.CardActionLayoutEqualColumns {
 					action["width"] = "fill"
 				}
@@ -168,7 +171,7 @@ func renderCardMap(card *core.Card, sessionKey string) map[string]any {
 					}
 					if len(actions) == 2 {
 						columnSet["flex_mode"] = "bisect"
-					} else if len(actions) == 3 {
+					} else {
 						columnSet["flex_mode"] = "none"
 					}
 					elements = append(elements, columnSet)

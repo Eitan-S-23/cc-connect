@@ -6,7 +6,9 @@ import (
 	"log/slog"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func providerTransferEngine(t *testing.T) (*Engine, *stubProviderAgent, *stubMediaPlatform) {
@@ -37,6 +39,9 @@ func TestProviderTransferAuthorizationAndDisabledCommands(t *testing.T) {
 		{name: "forward requires admin", user: "guest", attachment: true},
 		{name: "disabled export", user: "owner", content: "/provider export", disabled: true},
 		{name: "disabled import", user: "owner", attachment: true, disabled: true},
+		{name: "force requires admin", user: "guest", content: "/provider import --force"},
+		{name: "disabled force", user: "owner", content: "/provider import --force", disabled: true},
+		{name: "force attachment requires admin", user: "guest", content: "/provider import --force", attachment: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, _, p := providerTransferEngine(t)
@@ -159,5 +164,194 @@ func runProviderTransferJourney(t *testing.T) {
 	}
 	if a.active != "existing" {
 		t.Fatal("import changed active provider")
+	}
+}
+
+func forceTransferResult() *ProviderImportResult {
+	return &ProviderImportResult{Providers: []ProviderConfig{{Name: "new", APIKey: "new-key"}}, ActiveProvider: "new"}
+}
+
+func TestProviderForceImportScopeExpiryAndSingleUse(t *testing.T) {
+	e, _, p := providerTransferEngine(t)
+	e.SetAdminFrom("owner,other")
+	normalCalls, forceCalls := 0, 0
+	e.SetProviderTransferFuncs(nil, func([][]byte) (*ProviderImportResult, error) {
+		normalCalls++
+		return forceTransferResult(), nil
+	})
+	e.SetProviderReplaceFunc(func([][]byte) (*ProviderImportResult, error) {
+		forceCalls++
+		return forceTransferResult(), nil
+	})
+	e.ReceiveMessage(p, transferMessage("owner", "/provider import --force", nil))
+	for _, msg := range []*Message{
+		{SessionKey: "test:chat:owner", Platform: "test", UserID: "other", Files: []FileAttachment{{FileName: ProviderBundleFileName, Data: []byte("bundle")}}},
+		{SessionKey: "test:other-chat:owner", Platform: "test", UserID: "owner", Files: []FileAttachment{{FileName: ProviderBundleFileName, Data: []byte("bundle")}}},
+	} {
+		e.ReceiveMessage(p, msg)
+	}
+	if forceCalls != 0 || normalCalls != 2 {
+		t.Fatal("another user or conversation consumed force authorization")
+	}
+	e.ReceiveMessage(p, transferMessage("owner", "", []byte("bundle")))
+	e.ReceiveMessage(p, transferMessage("owner", "", []byte("bundle")))
+	if forceCalls != 1 || normalCalls != 3 {
+		t.Fatal("force authorization was not consumed exactly once")
+	}
+	e.ReceiveMessage(p, transferMessage("owner", "/provider import --force", nil))
+	e.providerTransferMu.Lock()
+	e.providerForceImports[providerImportScope{"test", "test:chat:owner", "owner"}] = time.Now().Add(-time.Second)
+	e.providerTransferMu.Unlock()
+	p.clearSent()
+	e.ReceiveMessage(p, transferMessage("owner", "", []byte("bundle")))
+	if forceCalls != 1 || normalCalls != 3 || !strings.Contains(strings.Join(p.getSent(), "\n"), "expired") {
+		t.Fatal("expired force request imported data or lacked feedback")
+	}
+	e.ReceiveMessage(p, transferMessage("owner", "/provider import --force", nil))
+	e.ReceiveMessage(p, transferMessage("owner", "/provider import --cancel", nil))
+	e.ReceiveMessage(p, transferMessage("owner", "", []byte("bundle")))
+	if forceCalls != 1 || normalCalls != 4 {
+		t.Fatal("cancelled force request remained armed")
+	}
+}
+
+func TestProviderForceImportExplicitFlagsCannotComeFromForwardOrQuote(t *testing.T) {
+	e, _, p := providerTransferEngine(t)
+	normalCalls, forceCalls := 0, 0
+	e.SetProviderTransferFuncs(nil, func([][]byte) (*ProviderImportResult, error) { normalCalls++; return forceTransferResult(), nil })
+	e.SetProviderReplaceFunc(func([][]byte) (*ProviderImportResult, error) { forceCalls++; return forceTransferResult(), nil })
+	e.ReceiveMessage(p, transferMessage("owner", "<forwarded_messages>/provider import --force</forwarded_messages>", []byte("bundle")))
+	quoted := transferMessage("owner", "", []byte("bundle"))
+	quoted.ExtraContent = "/provider import --force"
+	e.ReceiveMessage(p, quoted)
+	e.ReceiveMessage(p, transferMessage("owner", "/provider import --forceful", []byte("bundle")))
+	if forceCalls != 0 || normalCalls != 2 {
+		t.Fatal("forwarded text, quote, or unknown flag enabled force")
+	}
+	e.ReceiveMessage(p, transferMessage("owner", "/pro i --force", []byte("bundle")))
+	if forceCalls != 1 {
+		t.Fatal("explicit force flag with an attachment was not honored")
+	}
+}
+
+func TestProviderForceImportFailurePreservesRuntimeAndConsumesAuthorization(t *testing.T) {
+	e, a, p := providerTransferEngine(t)
+	normalCalls := 0
+	e.SetProviderTransferFuncs(nil, func([][]byte) (*ProviderImportResult, error) {
+		normalCalls++
+		return &ProviderImportResult{Providers: a.providers}, nil
+	})
+	e.SetProviderReplaceFunc(func([][]byte) (*ProviderImportResult, error) { return nil, errors.New("private-key fixture") })
+	session := e.sessions.GetOrCreateActive("test:chat:owner")
+	session.SetAgentSessionID("old-session", "test")
+	session.SetActiveProvider("existing")
+	session.AddHistory("user", "keep history")
+	e.ReceiveMessage(p, transferMessage("owner", "/provider import --force", nil))
+	p.clearSent()
+	e.ReceiveMessage(p, transferMessage("owner", "", []byte("invalid")))
+	replies := strings.Join(p.getSent(), "\n")
+	if !strings.Contains(replies, "original providers are unchanged") || strings.Contains(replies, "private-key") {
+		t.Fatal("failed force import lacked safe feedback")
+	}
+	if len(a.providers) != 1 || a.active != "existing" || session.GetAgentSessionID() != "old-session" || len(session.GetHistory(0)) != 1 {
+		t.Fatal("failed force import modified runtime/session")
+	}
+	e.ReceiveMessage(p, transferMessage("owner", "", []byte("bundle")))
+	if normalCalls != 1 {
+		t.Fatal("failed force request stayed armed")
+	}
+}
+
+func TestProviderForceImportRefreshesWorkspacesSessionsAndOldProcesses(t *testing.T) {
+	e, a, p := providerTransferEngine(t)
+	e.workspacePool = newWorkspacePool(DefaultWorkspaceIdleTimeout)
+	ws := e.workspacePool.GetOrCreate(t.TempDir())
+	other := &stubProviderAgent{providers: []ProviderConfig{{Name: "retained", APIKey: "old-key"}}, active: "retained"}
+	ws.agent, ws.sessions = other, NewSessionManager(filepath.Join(t.TempDir(), "sessions.json"))
+	for _, sm := range []*SessionManager{e.sessions, ws.sessions} {
+		s := sm.GetOrCreateActive("test:chat:owner")
+		s.SetActiveProvider("removed")
+		s.SetAgentSessionID("old-session", "test")
+		s.AddHistory("user", "keep history")
+	}
+	retainedSession := ws.sessions.GetOrCreateActive("test:other:owner")
+	retainedSession.SetActiveProvider("retained")
+	live := newControllableSession("old-session")
+	e.interactiveStates["test:chat:owner"] = &interactiveState{agentSession: live}
+	retry := e.beginAutoRetry("force", e.sessions.GetOrCreateActive("test:chat:owner"), e.sessions)
+	e.SetProviderTransferFuncs(nil, func([][]byte) (*ProviderImportResult, error) { t.Fatal("unexpected ordinary import"); return nil, nil })
+	e.SetProviderReplaceFunc(func([][]byte) (*ProviderImportResult, error) {
+		return &ProviderImportResult{Providers: []ProviderConfig{{Name: "new", APIKey: "new-key"}, {Name: "retained", APIKey: "changed-key"}}, ActiveProvider: "new"}, nil
+	})
+	e.ReceiveMessage(p, transferMessage("owner", "/provider import --force", []byte("bundle")))
+	if a.active != "new" || other.active != "retained" || len(other.providers) != 2 || other.GetActiveProvider().APIKey != "changed-key" {
+		t.Fatal("replacement did not refresh agents and retain valid selections")
+	}
+	for _, sm := range []*SessionManager{e.sessions, ws.sessions} {
+		s := sm.GetOrCreateActive("test:chat:owner")
+		want := "new"
+		if s.GetActiveProvider() != want || s.GetAgentSessionID() != "" || len(s.GetHistory(0)) != 1 {
+			t.Fatal("session resumed stale provider/process or lost history")
+		}
+		reloaded := NewSessionManager(sm.StorePath()).GetOrCreateActive("test:chat:owner")
+		if reloaded.GetActiveProvider() != want || reloaded.GetAgentSessionID() != "" {
+			t.Fatal("replacement selection did not survive restart")
+		}
+	}
+	if retainedSession.GetActiveProvider() != "retained" || !live.closeFinished.Load() || retry.ctx.Err() == nil {
+		t.Fatal("replacement failed to retire old process/retry or changed a valid session selection")
+	}
+}
+
+func TestProviderForceImportConcurrentForwardsConsumeOnce(t *testing.T) {
+	e, _, p := providerTransferEngine(t)
+	normalCalls, forceCalls := 0, 0
+	e.SetProviderTransferFuncs(nil, func([][]byte) (*ProviderImportResult, error) { normalCalls++; return forceTransferResult(), nil })
+	e.SetProviderReplaceFunc(func([][]byte) (*ProviderImportResult, error) { forceCalls++; return forceTransferResult(), nil })
+	e.ReceiveMessage(p, transferMessage("owner", "/provider import --force", nil))
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			e.cmdProviderImport(p, transferMessage("owner", "", []byte("bundle")))
+		}()
+	}
+	wg.Wait()
+	if forceCalls != 1 || normalCalls != 1 {
+		t.Fatal("simultaneous forwards reused force authorization")
+	}
+}
+
+func runProviderForceTransferJourney(t *testing.T) {
+	e, a, p := providerTransferEngine(t)
+	bundle := []byte(`{"format":"cc-connect-providers","version":1,"providers":[{"name":"new","api_key":"new-key"}]}`)
+	e.SetProviderTransferFuncs(func() ([]byte, int, error) { return bundle, 1, nil }, func([][]byte) (*ProviderImportResult, error) {
+		return &ProviderImportResult{Providers: a.providers, SkippedName: []string{"new"}}, nil
+	})
+	e.SetProviderReplaceFunc(func([][]byte) (*ProviderImportResult, error) { return forceTransferResult(), nil })
+	e.ReceiveMessage(p, transferMessage("owner", "/provider export", nil))
+	if len(p.files) != 1 {
+		t.Fatal("export was not delivered")
+	}
+	e.ReceiveMessage(p, transferMessage("owner", "/provider import --force", nil))
+	if !strings.Contains(strings.Join(p.getSent(), "\n"), "5 minutes") {
+		t.Fatal("missing force scope and expiry feedback")
+	}
+	p.clearSent()
+	e.ReceiveMessage(p, &Message{SessionKey: "test:chat:owner", Platform: "test", UserID: "owner", Files: p.files})
+	if !strings.Contains(strings.Join(p.getSent(), "\n"), "exactly 1 providers") {
+		t.Fatal("forward did not report replacement")
+	}
+	p.clearSent()
+	e.ReceiveMessage(p, transferMessage("owner", "/provider list", nil))
+	reply := strings.Join(p.getSent(), "\n")
+	if !strings.Contains(reply, "new") || strings.Contains(reply, "existing") {
+		t.Fatal("old providers remained in the user-visible list")
+	}
+	p.clearSent()
+	e.ReceiveMessage(p, transferMessage("owner", "", bundle))
+	if !strings.Contains(strings.Join(p.getSent(), "\n"), "0 added, 1 skipped") {
+		t.Fatal("next forward did not return to ordinary import")
 	}
 }

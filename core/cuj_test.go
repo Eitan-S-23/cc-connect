@@ -63,11 +63,11 @@ func TestCUJ_D1_DirListBrowseHomeAndSelect(t *testing.T) {
 	if !strings.Contains(card.RenderText(), "Page 2/3 (41 folders)") {
 		t.Fatal("text paging did not display page 2")
 	}
-	card = p.cardNav(dirListNavButtons(t, card)[0].Value, sk, "owner")
+	card = p.cardNav(dirListNavButtons(t, card)[1].Value, sk, "owner")
 	if !strings.Contains(card.RenderText(), "Page 1/3 (41 folders)") {
 		t.Fatal("Home did not return to the same folder list's first page")
 	}
-	card = p.cardNav(dirListNavButtons(t, card)[2].Value, sk, "owner")
+	card = p.cardNav(dirListNavButtons(t, card)[3].Value, sk, "owner")
 	rows := dirListItems(card)
 	if len(rows) != 20 || !strings.Contains(rows[0].Text, "folder-20") {
 		t.Fatal("Next did not display the next group of folders")
@@ -76,6 +76,10 @@ func TestCUJ_D1_DirListBrowseHomeAndSelect(t *testing.T) {
 	target := filepath.Join(dir, "folder-20")
 	if !strings.Contains(card.RenderText(), target) || !strings.Contains(card.RenderText(), "Page 1/1 (0 folders)") {
 		t.Fatal("clicking the folder did not show the selected directory")
+	}
+	card = p.cardNav(dirListNavButtons(t, card)[0].Value, sk, "owner")
+	if !strings.Contains(card.RenderText(), "Page 1/3 (41 folders)") {
+		t.Fatal("Parent did not restore the parent directory's first page")
 	}
 	send("history-still-works", "/dir")
 	card = p.lastReply(t)
@@ -2943,4 +2947,8 @@ func TestCUJ_B4_RecordedHistoryRecoveryAcrossAgentCapabilities(t *testing.T) {
 
 func TestCUJ_P1_ProviderExportForwardImportAndRepeat(t *testing.T) {
 	runProviderTransferJourney(t)
+}
+
+func TestCUJ_P2_ProviderForceImportForwardReplacesThenReturnsToMerge(t *testing.T) {
+	runProviderForceTransferJourney(t)
 }

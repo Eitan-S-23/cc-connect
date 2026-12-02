@@ -307,6 +307,11 @@ const (
 	MsgProviderExportNoFiles            MsgKey = "provider_export_no_files"
 	MsgProviderExportFailed             MsgKey = "provider_export_failed"
 	MsgProviderExported                 MsgKey = "provider_exported"
+	MsgProviderForceArmed               MsgKey = "provider_force_armed"
+	MsgProviderForceCancelled           MsgKey = "provider_force_cancelled"
+	MsgProviderForceExpired             MsgKey = "provider_force_expired"
+	MsgProviderForceFailed              MsgKey = "provider_force_failed"
+	MsgProviderForceImported            MsgKey = "provider_force_imported"
 	MsgProviderImportUsage              MsgKey = "provider_import_usage"
 	MsgProviderImportFailed             MsgKey = "provider_import_failed"
 	MsgProviderImported                 MsgKey = "provider_imported"
@@ -699,6 +704,7 @@ const (
 	MsgDirCardPrev         MsgKey = "dir_card_prev"
 	MsgDirListTitle        MsgKey = "dir_list_title"
 	MsgDirListPath         MsgKey = "dir_list_path"
+	MsgDirListParent       MsgKey = "dir_list_parent"
 	MsgDirListHome         MsgKey = "dir_list_home"
 	MsgDirListPrev         MsgKey = "dir_list_prev"
 	MsgDirListNext         MsgKey = "dir_list_next"
@@ -2217,12 +2223,47 @@ var messages = map[MsgKey]map[Language]string{
 		LangJapanese:           "%d 件のプロバイダをエクスポートしました。ファイルを別の CC Connect プロジェクトに転送すると自動的にインポートされます。完全な API キーを含むため、受信者は認証情報を使用できます。",
 		LangSpanish:            "Se exportaron %d proveedores. Reenvíe el archivo a otro proyecto de CC Connect para importarlos automáticamente. Contiene las claves API completas, que los destinatarios podrán utilizar.",
 	},
+	MsgProviderForceArmed: {
+		LangEnglish:            "Force import is armed for 5 minutes. Forward the exported Provider file here from this account. Your next import replaces ALL providers in this project and refreshes its Agent sessions. Other projects are unaffected. This applies once, including failed attempts. Cancel with /provider import --cancel.",
+		LangChinese:            "已开启强制同步，有效期 5 分钟。请使用当前账号，在本会话转发导出的 Provider 文件。下一次导入会完全替换本项目的全部 Provider，并刷新 Agent 会话；其他项目不受影响。本次授权仅生效一次，导入失败也会消耗。可用 /provider import --cancel 取消。",
+		LangTraditionalChinese: "已開啟強制同步，有效期 5 分鐘。請使用目前帳號，在本對話轉寄匯出的 Provider 檔案。下一次匯入會完全取代本專案的全部 Provider，並重新整理 Agent 工作階段；其他專案不受影響。僅生效一次，失敗也會消耗。可用 /provider import --cancel 取消。",
+		LangJapanese:           "強制インポートを5分間有効にしました。同じアカウントからこの会話に設定ファイルを転送してください。次のインポートでこのプロジェクトの全プロバイダを置換し、Agent セッションを更新します。他のプロジェクトには影響しません。失敗を含め1回限りです。取消: /provider import --cancel",
+		LangSpanish:            "Importación forzada activada durante 5 minutos. Reenvíe el archivo aquí desde esta cuenta. La próxima importación sustituirá TODOS los proveedores de este proyecto y reiniciará sus sesiones del agente. No afecta a otros proyectos. Se consume una vez, incluso si falla. Cancelar: /provider import --cancel.",
+	},
+	MsgProviderForceCancelled: {
+		LangEnglish:            "Force import cancelled. Future files use normal import with duplicate skipping.",
+		LangChinese:            "已取消强制同步。之后发送的文件将按普通导入处理，并跳过重复配置。",
+		LangTraditionalChinese: "已取消強制同步。之後傳送的檔案將以一般匯入處理，並略過重複設定。",
+		LangJapanese:           "強制インポートを取り消しました。以降は重複をスキップする通常のインポートになります。",
+		LangSpanish:            "Importación forzada cancelada. Los próximos archivos se importarán normalmente, omitiendo duplicados.",
+	},
+	MsgProviderForceExpired: {
+		LangEnglish:            "Force import expired. Nothing was imported. Send /provider import --force again, then forward the file.",
+		LangChinese:            "强制同步已过期，本次未导入。请重新发送 /provider import --force，再转发配置文件。",
+		LangTraditionalChinese: "強制同步已過期，本次未匯入。請重新傳送 /provider import --force，再轉寄設定檔。",
+		LangJapanese:           "強制インポートの有効期限が切れました。設定は変更していません。/provider import --force を再送してからファイルを転送してください。",
+		LangSpanish:            "La importación forzada ha caducado. No se importó nada. Envíe /provider import --force de nuevo y reenvíe el archivo.",
+	},
+	MsgProviderForceFailed: {
+		LangEnglish:            "Force import failed. The original providers are unchanged. Use a valid, non-empty export with unique provider names and check config write access. Send /provider import --force again before retrying.",
+		LangChinese:            "强制同步失败，原 Provider 配置未改变。请使用有效、非空且名称不重复的导出文件，并检查配置写入权限。重试前请重新发送 /provider import --force。",
+		LangTraditionalChinese: "強制同步失敗，原 Provider 設定未改變。請使用有效、非空且名稱不重複的匯出檔案，並檢查設定寫入權限。重試前請重新傳送 /provider import --force。",
+		LangJapanese:           "強制インポートに失敗しました。元の設定は変更していません。名前が重複せず空でない有効なファイルと書き込み権限を確認し、再試行前に /provider import --force を再送してください。",
+		LangSpanish:            "La importación forzada falló. Los proveedores originales no cambiaron. Use un archivo válido no vacío con nombres únicos y compruebe los permisos de escritura. Envíe /provider import --force antes de reintentar.",
+	},
+	MsgProviderForceImported: {
+		LangEnglish:            "Force import complete: this project now has exactly %d providers from the file. Agent sessions have been refreshed. Future files use normal import.",
+		LangChinese:            "强制同步完成：本项目的 Provider 已完全替换为文件中的 %d 个配置，Agent 会话已刷新。之后发送的文件恢复为普通导入。",
+		LangTraditionalChinese: "強制同步完成：本專案的 Provider 已完全取代為檔案中的 %d 個設定，Agent 工作階段已重新整理。之後傳送的檔案恢復一般匯入。",
+		LangJapanese:           "強制インポート完了：このプロジェクトのプロバイダをファイル内の %d 件に置換し、Agent セッションを更新しました。以降は通常のインポートになります。",
+		LangSpanish:            "Importación forzada completada: el proyecto contiene exactamente los %d proveedores del archivo. Se reiniciaron las sesiones del agente. Los próximos archivos usarán la importación normal.",
+	},
 	MsgProviderImportUsage: {
-		LangEnglish:            "Forward a file produced by /provider export to this project. It imports automatically; no editing or extra command is needed.",
-		LangChinese:            "将 /provider export 导出的配置文件消息转发给本项目即可自动导入，无需修改内容或补发命令。",
-		LangTraditionalChinese: "將 /provider export 匯出的設定檔訊息轉寄給本專案即可自動匯入，無需修改內容或補發指令。",
-		LangJapanese:           "/provider export で作成したファイルをこのプロジェクトに転送してください。編集や追加コマンドなしで自動的にインポートされます。",
-		LangSpanish:            "Reenvíe a este proyecto un archivo generado por /provider export. Se importa automáticamente, sin editarlo ni enviar otro comando.",
+		LangEnglish:            "Forward a file produced by /provider export to this project. It imports automatically; no editing or extra command is needed. To replace all providers, send /provider import --force first; cancel with /provider import --cancel.",
+		LangChinese:            "将 /provider export 导出的配置文件消息转发给本项目即可自动导入，无需修改内容或补发命令。完全替换请先发送 /provider import --force；取消请用 /provider import --cancel。",
+		LangTraditionalChinese: "將 /provider export 匯出的設定檔訊息轉寄給本專案即可自動匯入，無需修改內容或補發指令。完全取代請先傳送 /provider import --force；取消請用 /provider import --cancel。",
+		LangJapanese:           "/provider export で作成したファイルをこのプロジェクトに転送してください。編集や追加コマンドなしで自動的にインポートされます。全置換: /provider import --force、取消: /provider import --cancel。",
+		LangSpanish:            "Reenvíe a este proyecto un archivo generado por /provider export. Se importa automáticamente, sin editarlo ni enviar otro comando. Para sustituir todos: /provider import --force; cancelar: /provider import --cancel.",
 	},
 	MsgProviderImportFailed: {
 		LangEnglish:            "Provider import failed: the file is invalid or unsupported, or the configuration could not be saved. No providers were imported. Export a fresh file and check config write access.",
@@ -4880,26 +4921,33 @@ var messages = map[MsgKey]map[Language]string{
 		LangJapanese:           "ディレクトリ: %s",
 		LangSpanish:            "Directorio: %s",
 	},
+	MsgDirListParent: {
+		LangEnglish:            "⬆︎",
+		LangChinese:            "⬆︎",
+		LangTraditionalChinese: "⬆︎",
+		LangJapanese:           "⬆︎",
+		LangSpanish:            "⬆︎",
+	},
 	MsgDirListHome: {
-		LangEnglish:            "Home",
-		LangChinese:            "首页",
-		LangTraditionalChinese: "首頁",
-		LangJapanese:           "先頭",
-		LangSpanish:            "Inicio",
+		LangEnglish:            "⏮︎",
+		LangChinese:            "⏮︎",
+		LangTraditionalChinese: "⏮︎",
+		LangJapanese:           "⏮︎",
+		LangSpanish:            "⏮︎",
 	},
 	MsgDirListPrev: {
-		LangEnglish:            "Prev",
-		LangChinese:            "上一页",
-		LangTraditionalChinese: "上一頁",
-		LangJapanese:           "前へ",
-		LangSpanish:            "Anterior",
+		LangEnglish:            "⬅︎",
+		LangChinese:            "⬅︎",
+		LangTraditionalChinese: "⬅︎",
+		LangJapanese:           "⬅︎",
+		LangSpanish:            "⬅︎",
 	},
 	MsgDirListNext: {
-		LangEnglish:            "Next",
-		LangChinese:            "下一页",
-		LangTraditionalChinese: "下一頁",
-		LangJapanese:           "次へ",
-		LangSpanish:            "Siguiente",
+		LangEnglish:            "➡︎",
+		LangChinese:            "➡︎",
+		LangTraditionalChinese: "➡︎",
+		LangJapanese:           "➡︎",
+		LangSpanish:            "➡︎",
 	},
 	MsgDirListSwitch: {
 		LangEnglish:            "Switch",
