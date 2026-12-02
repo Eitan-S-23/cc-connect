@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/chenhg5/cc-connect/core"
+
+	"github.com/stretchr/testify/assert"
 )
 
 func TestAgyRefreshUsesActiveProviderCatalog(t *testing.T) {
@@ -25,9 +27,11 @@ func TestAgyRefreshUsesActiveProviderCatalog(t *testing.T) {
 		}
 		switch r.URL.Query().Get("pageToken") {
 		case "":
-			fmt.Fprint(w, `{"models":[{"name":"models/gemini-custom","displayName":"Custom","supportedGenerationMethods":["generateContent"]},{"name":"models/embed-only","supportedGenerationMethods":["embedContent"]}],"nextPageToken":"2"}`)
+			_, writeErr := fmt.Fprint(w, `{"models":[{"name":"models/gemini-custom","displayName":"Custom","supportedGenerationMethods":["generateContent"]},{"name":"models/embed-only","supportedGenerationMethods":["embedContent"]}],"nextPageToken":"2"}`)
+			assert.NoError(t, writeErr)
 		case "2":
-			fmt.Fprint(w, `{"models":[{"name":"models/gemini-custom"},{"name":"models/another"}]}`)
+			_, writeErr := fmt.Fprint(w, `{"models":[{"name":"models/gemini-custom"},{"name":"models/another"}]}`)
+			assert.NoError(t, writeErr)
 		default:
 			t.Error("unexpected page token")
 			http.Error(w, "fixture mismatch", http.StatusBadRequest)
@@ -72,12 +76,14 @@ func TestAgyCatalogFailureLeavesNoPartialModels(t *testing.T) {
 					return
 				}
 				if r.URL.Query().Get("pageToken") == "" {
-					fmt.Fprint(w, `{"models":[{"name":"models/not-yet-committed"}],"nextPageToken":"second"}`)
+					_, writeErr := fmt.Fprint(w, `{"models":[{"name":"models/not-yet-committed"}],"nextPageToken":"second"}`)
+					assert.NoError(t, writeErr)
 					return
 				}
 				w.Header().Set("Location", "/not-allowed")
 				w.WriteHeader(tc.status)
-				fmt.Fprint(w, tc.body)
+				_, writeErr := fmt.Fprint(w, tc.body)
+				assert.NoError(t, writeErr)
 			}))
 			defer server.Close()
 			models, err := fetchProviderModels(t.Context(), server.URL, "fixture-key")

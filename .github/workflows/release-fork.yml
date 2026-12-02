@@ -96,7 +96,7 @@ jobs:
           pnpm build
 
       - name: Lint Go changes against the main CI baseline
-        run: bash .github/lint-go.sh
+        run: bash .github/ci-command.sh lint bash .github/lint-go.sh
 
       - name: Validate release workflow and formatting
         run: |

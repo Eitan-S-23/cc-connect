@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
 )
 
 func TestRefreshModelsBypassesConfiguredCatalogAndUsesAnthropicAuth(t *testing.T) {
@@ -14,7 +16,8 @@ func TestRefreshModelsBypassesConfiguredCatalogAndUsesAnthropicAuth(t *testing.T
 		if r.URL.Path != "/v1/models" || r.Header.Get("x-api-key") != "test-key" || r.Header.Get("anthropic-version") != "2023-06-01" {
 			t.Error("incorrect discovery request")
 		}
-		fmt.Fprint(w, `{"data":[{"id":"claude-new","display_name":"New"}]}`)
+		_, writeErr := fmt.Fprint(w, `{"data":[{"id":"claude-new","display_name":"New"}]}`)
+		assert.NoError(t, writeErr)
 	}))
 	defer srv.Close()
 	a := &Agent{activeIdx: 0, providers: []core.ProviderConfig{{Name: "test", BaseURL: srv.URL + "/v1", APIKey: "test-key", Models: []core.ModelOption{{Name: "old"}}}}}

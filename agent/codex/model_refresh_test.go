@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
 )
 
 func TestRefreshModelsBypassesConfiguredAndNativeCatalogs(t *testing.T) {
@@ -19,7 +21,8 @@ func TestRefreshModelsBypassesConfiguredAndNativeCatalogs(t *testing.T) {
 		if r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer key" || r.Header.Get("X-Project") != "project" {
 			t.Error("incorrect endpoint/auth")
 		}
-		fmt.Fprint(w, `{"data":[{"id":"gpt-new"},{"id":"gateway/custom-model"}]}`)
+		_, writeErr := fmt.Fprint(w, `{"data":[{"id":"gpt-new"},{"id":"gateway/custom-model"}]}`)
+		assert.NoError(t, writeErr)
 	}))
 	defer server.Close()
 	native := filepath.Join(t.TempDir(), "models.json")

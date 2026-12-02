@@ -6,12 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"testing/iotest"
 )
 
 func TestFixtureReportsOutputFailure(t *testing.T) {
+	reader, writer := io.Pipe()
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
 	for _, fixture := range []Fixture{{Stdout: []string{"response"}}, {Stderr: "diagnostic"}} {
-		writer := iotest.ErrWriter(io.ErrClosedPipe)
 		code, err := run(fixture, writer, writer)
 		if code == 0 || !errors.Is(err, io.ErrClosedPipe) {
 			t.Fatalf("fixture accepted failed output: code=%d err=%v", code, err)

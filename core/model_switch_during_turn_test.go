@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
 )
 
 func newModelSwitchTestEngine() (*Engine, *stubPlatformEngine, *stubModelModeAgent) {
@@ -112,7 +114,7 @@ func TestModelCardSwitchDuringTurnDefersRestart(t *testing.T) {
 	for _, async := range []bool{false, true} {
 		t.Run(fmt.Sprint(async), func(t *testing.T) {
 			e, p, _ := newModelSwitchTestEngine()
-			defer e.Stop()
+			defer func() { assert.NoError(t, e.Stop()) }()
 			key := "test:user1"
 			session := e.sessions.GetOrCreateActive(key)
 			gen, ok := session.TryLock()
@@ -137,7 +139,7 @@ func TestModelCardSwitchDuringTurnDefersRestart(t *testing.T) {
 
 func TestModelCardDispatchKeepsRunningSession(t *testing.T) {
 	e, p, _ := newModelSwitchTestEngine()
-	defer e.Stop()
+	defer func() { assert.NoError(t, e.Stop()) }()
 	key := "test:user1"
 	session := e.sessions.GetOrCreateActive(key)
 	gen, ok := session.TryLock()
