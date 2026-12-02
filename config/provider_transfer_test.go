@@ -274,7 +274,11 @@ func TestProviderTransferSaveFailureLeavesOriginalConfigIntact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() {
+		if err := file.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	// Read through an open descriptor: loading succeeds, but atomic replacement
 	// cannot create a temporary file in /proc/self/fd (even when tests run as root).
 	ConfigPath = fmt.Sprintf("/proc/self/fd/%d", file.Fd())
