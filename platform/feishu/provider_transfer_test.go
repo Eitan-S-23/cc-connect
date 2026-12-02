@@ -39,6 +39,7 @@ func TestProviderTransferFeishuDirectAndNestedForwardReachImport(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			responses := make(chan string, 8)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
 				switch {
 				case strings.Contains(r.URL.Path, "tenant_access_token"):
 					writeJSON(t, w, map[string]any{"code": 0, "tenant_access_token": "fixture-token", "expire": 7200})
@@ -84,7 +85,7 @@ func TestProviderTransferFeishuDirectAndNestedForwardReachImport(t *testing.T) {
 			p.handler = e.ReceiveMessage
 			p.dispatchMessage(context.Background(), kind, `{"file_key":"file_fixture","file_name":"cc-connect-providers.json"}`, nil, "root", "feishu:chat:owner", "owner", "", replyContext{messageID: "root", sessionKey: "feishu:chat:owner"}, "", 0)
 			if calls != 1 || a.started || len(a.providers) != 1 {
-				t.Fatal("Feishu transfer reached agent or missed import")
+				t.Fatalf("Feishu transfer: import calls=%d, agent started=%v, providers=%d", calls, a.started, len(a.providers))
 			}
 			select {
 			case text := <-responses:
