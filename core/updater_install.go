@@ -35,6 +35,14 @@ func removeUpdateFile(path string) {
 }
 
 func (u *releaseUpdater) verifiedBinary(tag, goos, goarch string) ([]byte, error) {
+	release, err := u.publishedRelease(tag)
+	if err != nil {
+		return nil, err
+	}
+	return u.verifiedReleaseBinary(release, goos, goarch, nil)
+}
+
+func (u *releaseUpdater) publishedRelease(tag string) (*ReleaseInfo, error) {
 	if !updateRepositoryPattern.MatchString(u.repository) || !u.validTag(tag) {
 		return nil, fmt.Errorf("invalid release tag or update repository")
 	}
@@ -45,6 +53,13 @@ func (u *releaseUpdater) verifiedBinary(tag, goos, goarch string) ([]byte, error
 	if release.Draft || release.TagName != tag || release.PublishedAt.IsZero() {
 		return nil, fmt.Errorf("release is not published or tag does not match")
 	}
+	return &release, nil
+}
+
+// A supplied archive may come from a mirror. Metadata and checksums always
+// come from the configured release repository, never from that mirror.
+func (u *releaseUpdater) verifiedReleaseBinary(release *ReleaseInfo, goos, goarch string, archive []byte) ([]byte, error) {
+	tag := release.TagName
 	archiveName, binaryName := releaseAssetNames(tag, goos, goarch)
 	archiveAsset, err := release.asset(archiveName)
 	if err != nil {
@@ -62,9 +77,11 @@ func (u *releaseUpdater) verifiedBinary(tag, goos, goarch string) ([]byte, error
 	if err != nil {
 		return nil, err
 	}
-	archive, err := u.download(base+url.PathEscape(archiveName), maxUpdateArchive, 5*time.Minute)
-	if err != nil {
-		return nil, err
+	if archive == nil {
+		archive, err = u.download(base+url.PathEscape(archiveName), maxUpdateArchive, 5*time.Minute)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if int64(len(archive)) != archiveAsset.Size || int64(len(checksums)) != checksumAsset.Size {
 		return nil, fmt.Errorf("release asset size mismatch")
@@ -140,8 +157,12 @@ func extractUpdateBinary(archive []byte, name string, zipped bool) ([]byte, erro
 	if _, err := tr.Next(); err != io.EOF {
 		return nil, fmt.Errorf("unexpected trailing TAR contents: %v", err)
 	}
-	if _, err := io.Copy(io.Discard, io.LimitReader(gz, 1<<20)); err != nil {
+	padding, err := io.ReadAll(io.LimitReader(gz, (1<<20)+1))
+	if err != nil {
 		return nil, err
+	}
+	if len(padding) > 1<<20 || bytes.Count(padding, []byte{0}) != len(padding) {
+		return nil, fmt.Errorf("unexpected data after TAR end marker")
 	}
 	return data, nil
 }

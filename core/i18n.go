@@ -567,6 +567,8 @@ const (
 	MsgUpgradeDownloading MsgKey = "upgrade_downloading"
 	MsgUpgradeSuccess     MsgKey = "upgrade_success"
 	MsgUpgradeDevBuild    MsgKey = "upgrade_dev_build"
+	MsgUpgradeUsage       MsgKey = "upgrade_usage"
+	MsgUpgradeURLChecking MsgKey = "upgrade_url_checking"
 
 	MsgWebNotSupported MsgKey = "web_not_supported"
 	MsgWebNotEnabled   MsgKey = "web_not_enabled"
@@ -1717,7 +1719,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/workspace [init]\n  Manage workspace\n\n" +
 			"/doctor\n  Run system diagnostics\n\n" +
 			"/usage\n  Show account/model quota usage\n\n" +
-			"/upgrade\n  Check for updates and self-update\n\n" +
+			"/upgrade [confirm|URL]\n  Check for updates and self-update\n\n" +
 			"/restart\n  Restart cc-connect service\n\n" +
 			"/status\n  Show system status\n\n" +
 			"/version\n  Show cc-connect version\n\n" +
@@ -1764,7 +1766,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/workspace [init]\n  管理工作区\n\n" +
 			"/doctor\n  运行系统诊断\n\n" +
 			"/usage\n  查看账号/模型限额使用情况\n\n" +
-			"/upgrade\n  检查更新并自动升级\n\n" +
+			"/upgrade [confirm|URL]\n  检查更新并自动升级\n\n" +
 			"/restart\n  重启 cc-connect 服务\n\n" +
 			"/status\n  查看系统状态\n\n" +
 			"/version\n  查看 cc-connect 版本\n\n" +
@@ -1810,7 +1812,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/workspace [init]\n  管理工作區\n\n" +
 			"/doctor\n  執行系統診斷\n\n" +
 			"/usage\n  查看帳號/模型限額使用情況\n\n" +
-			"/upgrade\n  檢查更新並自動升級\n\n" +
+			"/upgrade [confirm|URL]\n  檢查更新並自動升級\n\n" +
 			"/restart\n  重啟 cc-connect 服務\n\n" +
 			"/status\n  查看系統狀態\n\n" +
 			"/version\n  查看 cc-connect 版本\n\n" +
@@ -1855,7 +1857,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/workspace [init]\n  ワークスペース管理\n\n" +
 			"/doctor\n  システム診断を実行\n\n" +
 			"/usage\n  アカウント/モデル使用量を表示\n\n" +
-			"/upgrade\n  アップデートを確認して自動更新\n\n" +
+			"/upgrade [confirm|URL]\n  アップデートを確認して自動更新\n\n" +
 			"/restart\n  cc-connect サービスを再起動\n\n" +
 			"/status\n  システム状態を表示\n\n" +
 			"/version\n  cc-connect のバージョンを表示\n\n" +
@@ -1900,7 +1902,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/workspace [init]\n  Gestionar workspace\n\n" +
 			"/doctor\n  Ejecutar diagnósticos del sistema\n\n" +
 			"/usage\n  Mostrar uso de cuota de cuenta/modelo\n\n" +
-			"/upgrade\n  Buscar actualizaciones y auto-actualizar\n\n" +
+			"/upgrade [confirm|URL]\n  Buscar actualizaciones y auto-actualizar\n\n" +
 			"/restart\n  Reiniciar el servicio cc-connect\n\n" +
 			"/status\n  Mostrar estado del sistema\n\n" +
 			"/version\n  Mostrar versión de cc-connect\n\n" +
@@ -4013,6 +4015,20 @@ var messages = map[MsgKey]map[Language]string{
 		LangTraditionalChinese: "🔍 正在檢查更新...",
 		LangJapanese:           "🔍 アップデートを確認中...",
 		LangSpanish:            "🔍 Buscando actualizaciones...",
+	},
+	MsgUpgradeUsage: {
+		LangEnglish:            "Usage: `/upgrade` checks for updates; `/upgrade confirm` installs the available update; `/upgrade <URL>` installs from a Release page or archive link. Mirrors must match a published release in the configured repository.",
+		LangChinese:            "用法：`/upgrade` 检查更新；`/upgrade confirm` 安装可用更新；`/upgrade <链接>` 从 Release 页面或安装包链接升级。镜像文件须与当前更新仓库的已发布版本一致。",
+		LangTraditionalChinese: "用法：`/upgrade` 檢查更新；`/upgrade confirm` 安裝可用更新；`/upgrade <連結>` 從 Release 頁面或安裝包連結升級。鏡像檔案須與目前更新儲存庫的已發布版本一致。",
+		LangJapanese:           "使い方: `/upgrade` で更新を確認、`/upgrade confirm` で更新をインストール、`/upgrade <URL>` でリリースページまたはアーカイブから更新します。ミラーのファイルは設定されたリポジトリの公開済みリリースと一致する必要があります。",
+		LangSpanish:            "Uso: `/upgrade` busca actualizaciones; `/upgrade confirm` instala la actualización disponible; `/upgrade <URL>` instala desde una página de Release o un archivo. El espejo debe coincidir con una versión publicada en el repositorio configurado.",
+	},
+	MsgUpgradeURLChecking: {
+		LangEnglish:            "⬇️ Downloading and verifying the linked release...",
+		LangChinese:            "⬇️ 正在下载并校验链接指定的版本...",
+		LangTraditionalChinese: "⬇️ 正在下載並驗證連結指定的版本...",
+		LangJapanese:           "⬇️ リンク先のリリースをダウンロードして検証しています...",
+		LangSpanish:            "⬇️ Descargando y verificando la versión del enlace...",
 	},
 	MsgUpgradeUpToDate: {
 		LangEnglish:            "✅ Already up to date (%s)",

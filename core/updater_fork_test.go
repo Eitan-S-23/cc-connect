@@ -415,6 +415,10 @@ func TestForkUpdatePublishedArchiveFixtures(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				u := &releaseUpdater{repository: "owner/cc-connect"}
+				if identified, err := u.archiveReleaseTag(archive, goos, arch); err != nil || identified != tag {
+					t.Fatalf("URL update could not identify published archive: %s %v", identified, err)
+				}
 				if err := verifyUpdateChecksum(manifest, name, archive); err != nil {
 					t.Fatal(err)
 				}

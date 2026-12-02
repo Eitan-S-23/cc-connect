@@ -985,6 +985,19 @@ cc-connect relay send --to gemini "你觉得这个架构怎么样？"
 
 ---
 
+## 通过链接升级
+
+`/upgrade` 检查更新，`/upgrade confirm` 安装查到的更新。从 beta.16 起，`/upgrade <链接>`（也支持 `/update <链接>`）会直接安装链接指定的版本并请求重启，无需再发送 confirm。支持当前 GitHub 更新仓库的 Release 页面，也支持任意域名的公网 HTTP(S) 安装包直链，包括你自己的服务器、CDN 和镜像站。
+
+```text
+/upgrade https://github.com/Eitan-S-23/cc-connect/releases/tag/fork-v1.5.1-beta.16%2Bupgrade-url.1
+/upgrade https://mirror.example.com/download?id=archive
+```
+
+Release 页面链接会自动选择适合当前系统的安装包。镜像须提供与当前系统和架构匹配的原始发布包；链接可以包含查询参数、重定向，也不必保留标准文件名。更新器从安装包内部识别版本，再通过当前更新仓库的 Release 详情和 SHA-256 校验和验证。这个过程不查询版本列表，因此已发布但尚未出现在列表中的版本也可安装；GitHub 的版本详情和校验和仍需可访问。普通 HTML 网页、被修改的包、未发布版本、降级和重复安装会被拒绝。
+
+该命令要求管理员权限，并沿用现有安装和重启流程。旧版本需要先更新到支持此语法的版本。更多说明见 [fork 更新文档](fork-updates.md)。
+
 ## 守护进程模式
 
 后台服务运行。

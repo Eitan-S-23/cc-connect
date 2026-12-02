@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -53,12 +54,19 @@ type releaseUpdateService interface {
 	Install(string) error
 }
 
+type releaseURLUpdateService interface {
+	InstallURL(current, address string) (string, error)
+}
+
 type builtinReleaseUpdateService struct{}
 
 func (builtinReleaseUpdateService) Check(current string, pre bool) (*ReleaseInfo, error) {
 	return CheckForUpdate(current, pre)
 }
 func (builtinReleaseUpdateService) Install(tag string) error { return SelfUpdate(tag) }
+func (builtinReleaseUpdateService) InstallURL(current, address string) (string, error) {
+	return selfUpdateFromURL(current, address)
+}
 func (e *Engine) releaseUpdates() releaseUpdateService {
 	if e.updateService != nil {
 		return e.updateService
@@ -174,6 +182,11 @@ func (u *releaseUpdater) download(address string, limit int64, timeout time.Dura
 	client.Timeout = timeout
 	response, err := client.Get(address)
 	if err != nil {
+		// Signed mirror URLs may contain credentials in their query string.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
 		return nil, fmt.Errorf("update download: %w", err)
 	}
 	defer closeUpdateReader(response.Body)
@@ -216,35 +229,45 @@ func (r *ReleaseInfo) asset(name string) (ReleaseAsset, error) {
 // SelfUpdate pins the exact tag returned by the check. Verification completes
 // before touching the executable; a newer release cannot change this install.
 func SelfUpdate(tag string) error {
+	_, err := installSelfUpdate(func(u *releaseUpdater) ([]byte, string, error) {
+		binary, err := u.verifiedBinary(tag, runtime.GOOS, runtime.GOARCH)
+		return binary, tag, err
+	})
+	return err
+}
+
+// Both automatic and URL updates use the same process lock, executable checks,
+// transaction and restart guard. Preparing bytes must not modify the executable.
+func installSelfUpdate(prepare func(*releaseUpdater) ([]byte, string, error)) (string, error) {
 	if !updateMu.TryLock() {
-		return fmt.Errorf("another update is already running")
+		return "", fmt.Errorf("another update is already running")
 	}
 	defer updateMu.Unlock()
 	if updateInstalled {
-		return fmt.Errorf("update already installed; restart before updating again")
+		return "", fmt.Errorf("update already installed; restart before updating again")
 	}
 	u := newReleaseUpdater()
-	if !updateRepositoryPattern.MatchString(u.repository) || !u.validTag(tag) {
-		return fmt.Errorf("invalid release tag or update repository")
+	if !updateRepositoryPattern.MatchString(u.repository) {
+		return "", fmt.Errorf("invalid update repository")
 	}
 	target, err := updateExecutablePath()
 	if err != nil {
-		return err
+		return "", err
 	}
 	if u.fork() && isNpmExecutable(target) {
-		return fmt.Errorf("fork updates require a standalone binary; refusing to replace the official npm package")
+		return "", fmt.Errorf("fork updates require a standalone binary; refusing to replace the official npm package")
 	}
-	binary, err := u.verifiedBinary(tag, runtime.GOOS, runtime.GOARCH)
+	binary, tag, err := prepare(u)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if runtime.GOOS == "windows" {
 		if _, err := InstallUpdateTransaction(target, binary, tag); err != nil {
-			return err
+			return "", err
 		}
 	} else if err := replaceBinaryAt(target, binary, os.Rename); err != nil {
-		return err
+		return "", err
 	}
 	updateInstalled = true
-	return nil
+	return tag, nil
 }

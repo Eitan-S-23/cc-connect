@@ -1078,6 +1078,19 @@ cc-connect relay send --to gemini "What do you think about this architecture?"
 
 ---
 
+## Upgrade from a link
+
+Use `/upgrade` to check for updates, or `/upgrade confirm` to install the available update. Starting with beta.16, `/upgrade <URL>` (also `/update <URL>`) directly installs a linked version and requests a restart. It accepts a Release page in the configured GitHub update repository or a public HTTP(S) archive URL from any host, including your own mirror or CDN.
+
+```text
+/upgrade https://github.com/Eitan-S-23/cc-connect/releases/tag/fork-v1.5.1-beta.16%2Bupgrade-url.1
+/upgrade https://mirror.example.com/download?id=archive
+```
+
+A Release page automatically selects the current system's package. A mirror must return the original published archive for this system and architecture; its URL can use an opaque path, query parameters or redirects. The updater reads the version from the archive, then verifies it against the configured repository's published Release and SHA-256 checksums. It does not consult the release list, so an unlisted published version can be installed. GitHub metadata and checksums must still be reachable. Plain HTML pages, modified packages, unpublished versions, downgrades and reinstalls are rejected.
+
+The command requires administrator permission and uses the existing installation and restart process. Older binaries must first be updated to a version supporting this syntax. See [fork update details](fork-updates.md).
+
 ## Daemon Mode
 
 Run as background service.

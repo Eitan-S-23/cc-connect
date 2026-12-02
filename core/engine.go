@@ -7480,7 +7480,9 @@ func (e *Engine) handleCommand(p Platform, msg *Message, raw string) bool {
 	case "doctor":
 		e.cmdDoctor(p, msg)
 	case "upgrade":
-		e.cmdUpgrade(p, msg, args)
+		// URLs may contain literal quotes in signed query parameters. Preserve
+		// them instead of applying shell-style argument unquoting.
+		e.cmdUpgrade(p, msg, strings.Fields(raw)[1:])
 	case "restart":
 		e.cmdRestart(p, msg)
 	case "alias":
@@ -14859,6 +14861,7 @@ func (e *Engine) renderUpgradeCard() *Card {
 	return NewCard().
 		Title(title, "grey").
 		Markdown(content).
+		Note(e.i18n.T(MsgUpgradeUsage)).
 		Buttons(e.cardBackButton()).
 		Build()
 }
@@ -16262,6 +16265,19 @@ func (e *Engine) cmdUpgrade(p Platform, msg *Message, args []string) {
 	subCmd := ""
 	if len(args) > 0 {
 		subCmd = matchSubCommand(args[0], []string{"confirm", "check"})
+		if subCmd != "confirm" && subCmd != "check" {
+			address, err := parseUpgradeURL(strings.Join(args, " "))
+			if err != nil {
+				e.reply(p, msg.ReplyCtx, e.i18n.T(MsgUpgradeUsage))
+				return
+			}
+			e.cmdUpgradeURL(p, msg, address.String())
+			return
+		}
+		if len(args) != 1 {
+			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgUpgradeUsage))
+			return
+		}
 	}
 
 	if subCmd == "confirm" {
@@ -16326,14 +16342,18 @@ func (e *Engine) cmdUpgradeConfirm(p Platform, msg *Message) {
 		return
 	}
 
-	e.reply(p, msg.ReplyCtx, fmt.Sprintf(e.i18n.T(MsgUpgradeSuccess), release.TagName))
+	e.finishUpgrade(p, msg, release.TagName)
+}
+
+func (e *Engine) finishUpgrade(p Platform, msg *Message, tag string) {
+	e.reply(p, msg.ReplyCtx, fmt.Sprintf(e.i18n.T(MsgUpgradeSuccess), tag))
 
 	// Auto-restart to apply the update
 	select {
 	case RestartCh <- RestartRequest{
 		SessionKey:    msg.SessionKey,
 		Platform:      p.Name(),
-		TargetVersion: release.TagName,
+		TargetVersion: tag,
 	}:
 	default:
 	}

@@ -19,7 +19,8 @@
   An unpublished installed version or ambiguous version ordering is not a reason
   to bypass the updater.
 - Deploy through the corresponding cc-connect robot's built-in
-  `/upgrade confirm`, with administrator identity and maintenance authorization.
+  `/upgrade confirm` or verified `/upgrade <URL>`, with administrator identity
+  and maintenance authorization.
   Send the command to cc-connect, not a separate shell-command butler. Update
   once per independent cc-connect process, not once per App sharing that process.
 - Do not deploy locally or remotely compiled binaries, dirty-worktree builds or

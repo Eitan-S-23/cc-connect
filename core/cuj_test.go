@@ -125,6 +125,7 @@ func TestCUJ_M1_ManualModelRemainsInListAfterSwitchAndRestart(t *testing.T) {
 }
 
 func TestCUJ_U1_ForkUpgradeChecksConfirmsAndRestarts(t *testing.T) {
+	t.Run("release URL and mirror", runURLUpgradeJourney)
 	oldVersion := CurrentVersion
 	CurrentVersion = "v1.5.1-beta.1+notify.1"
 	t.Cleanup(func() { CurrentVersion = oldVersion })
