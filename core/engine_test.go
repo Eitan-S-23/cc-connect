@@ -11705,10 +11705,17 @@ func TestRunShellWithProgress_LongOutputTruncated(t *testing.T) {
 func TestRunShellWithProgress_NonexistentCommand(t *testing.T) {
 	p := &stubPlatformEngine{n: "test"}
 	e := NewEngine("test", &stubAgent{}, []Platform{p}, "", LangEnglish)
+	t.Cleanup(func() { _ = e.Stop() })
 
-	err := e.runShellWithProgress(p, "ctx", "nonexistent_command_xyz_12345", t.TempDir(), 5*time.Second, 4000)
-	if err == nil {
-		t.Fatal("expected error for nonexistent command")
+	// PowerShell command discovery can exceed five seconds on a busy Windows
+	// runner. This test checks command failure, not the separate timeout path.
+	commandTimeout := 5 * time.Second
+	if runtime.GOOS == "windows" {
+		commandTimeout = 30 * time.Second
+	}
+	err := e.runShellWithProgress(p, "ctx", "nonexistent_command_xyz_12345", t.TempDir(), commandTimeout, 4000)
+	if err == nil || !strings.HasPrefix(err.Error(), "exit code ") {
+		t.Fatalf("expected shell exit error for nonexistent command, got %v", err)
 	}
 
 	deadline := time.Now().Add(3 * time.Second)
