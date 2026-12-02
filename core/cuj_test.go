@@ -2240,6 +2240,7 @@ func TestCUJ_H2_TwoPlatformsConcurrentNoBleed(t *testing.T) {
 	pB := &stubPlatformEngine{n: "platB"}
 	agent := &cujAgent{}
 	e := NewEngine("test", agent, []Platform{pA, pB}, dir+"/sessions.json", LangEnglish)
+	t.Cleanup(func() { _ = e.Stop() })
 
 	// Fire 5 messages on each platform concurrently.
 	var wg sync.WaitGroup
@@ -2288,7 +2289,11 @@ func TestCUJ_H2_TwoPlatformsConcurrentNoBleed(t *testing.T) {
 				userB++
 			}
 		}
-		if userA >= 5 && userB >= 5 {
+		// History is appended before the turn's final save. Wait for both
+		// queues to drain so TempDir cleanup cannot race a background write.
+		if userA >= 5 && userB >= 5 &&
+			!e.sessions.GetOrCreateActive("platA:userA").Busy() &&
+			!e.sessions.GetOrCreateActive("platB:userB").Busy() {
 			break
 		}
 		select {
