@@ -1,369 +1,57 @@
-name: Release (fork)
+name: Repair Provider Release discovery
 
-# fork-v* 标签发布；功能分支只验证和构建，不发布。
-# 产物命名与官方 chenhg5/cc-connect 保持一致：
-#   cc-connect-<version>-<goos>-<goarch>.tar.gz  （非 Windows）
-#   cc-connect-<version>-<goos>-<goarch>.zip     （Windows）
-#   checksums.txt
+# Maintenance branch only: retain the original Actions-built release assets.
 on:
-  push:
-    branches:
-      - 'feature/relay-live-*'
-      - 'codex/official-fixes-model-refresh'
-      - 'codex/windows-restart-upgrade'
-      - 'codex/all-agent-recovery-retry'
-    tags:
-      - 'fork-v*'
-      - 'ci-relay-live-*'
   workflow_dispatch:
     inputs:
       tag:
-        description: '要构建的标签名（如 fork-v1）'
+        description: Existing Provider transfer release to republish
         required: true
         type: string
 
 permissions:
   contents: read
 
-env:
-  APP: cc-connect
-  CMD: ./cmd/cc-connect
-  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-  HOME: ${{ github.workspace }}/.cache/home
-  TMPDIR: ${{ github.workspace }}/.cache/tmp
-  TEMP: ${{ github.workspace }}/.cache/tmp
-  TMP: ${{ github.workspace }}/.cache/tmp
-  GOCACHE: ${{ github.workspace }}/.cache/go-build
-  GOMODCACHE: ${{ github.workspace }}/.cache/go-mod
-  GOPATH: ${{ github.workspace }}/.cache/go-path
-  GOBIN: ${{ github.workspace }}/.cache/go-path/bin
-  GOTMPDIR: ${{ github.workspace }}/.cache/tmp
-  XDG_CACHE_HOME: ${{ github.workspace }}/.cache/xdg-cache
-  XDG_CONFIG_HOME: ${{ github.workspace }}/.cache/xdg-config
-  XDG_DATA_HOME: ${{ github.workspace }}/.cache/xdg-data
-  PNPM_HOME: ${{ github.workspace }}/.cache/pnpm-home
-  NPM_CONFIG_CACHE: ${{ github.workspace }}/.cache/npm
-  GH_CONFIG_DIR: ${{ github.workspace }}/.cache/gh-config
-  GH_CACHE_DIR: ${{ github.workspace }}/.cache/gh-cache
-  PROJECT_TOOL_CACHE: ${{ github.workspace }}/.cache/toolchains
-  GOTOOLCHAIN: local
-  GOWORK: 'off'
-  GOENV: 'off'
-  GOTELEMETRY: 'off'
-  GOFLAGS: -mod=readonly
-  GIT_CONFIG_GLOBAL: /dev/null
-  GIT_CONFIG_NOSYSTEM: '1'
-  GH_NO_UPDATE_NOTIFIER: '1'
-  GH_NO_EXTENSION_UPDATE_NOTIFIER: '1'
-  GH_PROMPT_DISABLED: '1'
-  PYTHONDONTWRITEBYTECODE: '1'
-
 jobs:
-  verify:
+  refresh:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: ${{ github.workspace }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
-          fetch-depth: 0
-          persist-credentials: false
-          set-safe-directory: false
-
-      - name: Verify release output boundaries
-        run: |
-          if GOBIN="$GITHUB_WORKSPACE-other/tools" bash .github/release-env.sh; then
-            echo "Preflight accepted an external GOBIN." >&2
-            exit 1
-          fi
-          bash .github/release-env.sh
-
-      - name: Install pinned project-local Go and Node.js
-        run: bash .github/setup-release-tools.sh web
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10
-          dest: ${{ github.workspace }}/.cache/pnpm-setup
-
-      - name: Build web assets
-        working-directory: web
-        run: |
-          pnpm install --frozen-lockfile --store-dir "$GITHUB_WORKSPACE/.cache/pnpm-store"
-          pnpm build
-
-      - name: Lint Go changes against the main CI baseline
-        run: bash .github/ci-command.sh lint bash .github/lint-go.sh
-
-      - name: Validate release workflow and formatting
-        run: |
-          set -euo pipefail
-          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.8
-          "$GOPATH/bin/actionlint"
-          test -z "$(gofmt -l core/relay*.go core/session.go core/message.go core/interfaces.go core/auto_retry.go core/webhook.go config/config.go cmd/cc-connect/main.go platform/feishu/relay_live_test.go)"
-          test -z "$(gofmt -l core/agent_preferences.go core/agent_preferences_test.go core/projectstate.go core/dir_list.go core/dir_list_test.go core/cuj_test.go core/engine.go core/i18n.go core/notify.go core/updater_fork_test.go platform/feishu/card.go platform/feishu/card_test.go platform/feishu/dir_list_test.go platform/feishu/feishu.go)"
-          test -z "$(gofmt -l core/recovery_history*.go core/retry_support*.go core/session_recovery*.go cmd/cc-connect/retry_contract_test.go agent/tmux/recovery_retry_test.go agent/*/session.go)"
-          test -z "$(gofmt -l agent/antigravity/*.go core/engine_test.go core/shell_workdir_test.go)"
-          test -z "$(gofmt -l platform/feishu/lifecycle_test.go platform/feishu/relay_readiness_test.go)"
-
-      - name: Require tmux for real recovery window tests
-        run: |
-          if ! command -v tmux >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y tmux
-          fi
-          tmux -V
-
-      - name: Build and vet all packages
-        run: |
-          bash .github/ci-command.sh default-build go build ./...
-          bash .github/ci-command.sh build go build -tags goolm ./...
-          bash .github/ci-command.sh vet go vet -tags goolm ./...
-
-      - name: Run full default repository tests
-        run: bash .github/ci-command.sh default-tests go test -json -count=1 -timeout 10m ./...
-
-      - name: Run full repository race tests
-        run: bash .github/ci-command.sh tests go test -json -race -tags goolm -count=1 -timeout 10m ./...
-
-      - name: Verify Feishu card readiness and mutual live relay
-        run: bash .github/ci-command.sh feishu-relay go test -json -race -tags goolm -count=1 -timeout 1m ./platform/feishu -run 'TestLifecycle_UsesRegisteredPlatformIdentity|TestRelayLive_FeishuCardReadinessAndMutualBindings'
-
-      - name: Verify all-agent recovery and successful automatic continuation
-        run: |
-          bash .github/ci-command.sh recovery-retry-contracts go test -json -race -tags goolm -count=1 -timeout 3m ./cmd/cc-connect -run 'TestRegisteredAgentsRetryInSameSession|TestRegisteredAgentsAutoRetryCompletesTask|TestPiRPCRetryContract'
-          bash .github/ci-command.sh tmux-recovery go test -json -race -tags goolm -count=1 -timeout 1m ./agent/tmux -run '^TestRecoveryCreatesAndResumesRealWindow$'
-          grep -q '"Action":"pass".*"Test":"TestRecoveryCreatesAndResumesRealWindow"' .cache/verification/tmux-recovery.log
-
-      - name: Verify live delegation and legacy relay contracts
-        run: go test -race -tags goolm -count=1 -timeout 3m ./core ./platform/feishu ./config -run 'Test(Relay|CUJ_Relay|PrivateChat|ConfigRelay)'
-
-      - name: Run critical user journeys and permission regression
-        run: |
-          set -euo pipefail
-          test "$(id -u)" -ne 0
-          bash .github/ci-command.sh cuj go test -json -race -tags goolm -count=1 ./core -run TestCUJ
-          bash .github/ci-command.sh permission go test -race -tags goolm -count=1 -v ./core -run '^TestDirListCardAction_UnreadableChildPreservesSessionAndRetry$'
-          grep -q '^--- PASS: TestDirListCardAction_UnreadableChildPreservesSessionAndRetry' .cache/verification/permission.log
-          CC_DIR_LIST_SMOKE_DIR="$(dirname "$GITHUB_WORKSPACE")" bash .github/ci-command.sh directory-smoke go test -race -tags goolm -count=1 -v ./core -run '^TestDirListCardAction_RealFilesystemSmoke$'
-          grep -q '^--- PASS: TestDirListCardAction_RealFilesystemSmoke' .cache/verification/directory-smoke.log
-
-      - name: Record Linux test results and skips
-        if: always()
-        run: |
-          for label in default-tests tests; do
-            python3 -B .github/summarize-restart-tests.py ".cache/verification/$label.log"
-          done
-
-      - name: Record recovery, retry and CUJ results
-        if: always()
-        run: |
-          for label in recovery-retry-contracts tmux-recovery cuj feishu-relay; do
-            python3 -B .github/summarize-restart-tests.py ".cache/verification/$label.log"
-          done
-
-      - name: Upload Linux verification evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: linux-recovery-retry-evidence
-          path: .cache/verification/
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Compare Codex session listing with official v1.5.4
-        if: contains(github.ref_name, 'official-fixes')
-        run: bash .github/benchmark-codex-list.sh
-
-      - name: Upload verified web assets
-        uses: actions/upload-artifact@v4
-        with:
-          name: web-dist
-          path: web/dist/
-          if-no-files-found: error
-          retention-days: 7
-
-  windows_verify:
-    uses: ./.github/workflows/windows-restart.yml
-
-  build:
-    needs: [verify, windows_verify]
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: ${{ github.workspace }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { goos: linux, goarch: amd64 }
-          - { goos: linux, goarch: arm64 }
-          - { goos: darwin, goarch: amd64 }
-          - { goos: darwin, goarch: arm64 }
-          - { goos: windows, goarch: amd64 }
-          - { goos: windows, goarch: arm64 }
-
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
-          persist-credentials: false
-          set-safe-directory: false
-
-      - name: Verify release output boundaries
-        run: bash .github/release-env.sh
-
-      - name: 解析版本与提交
-        id: meta
-        run: |
-          set -euo pipefail
-          REF="$RELEASE_TAG"
-          if [[ "$REF" == fork-v* ]]; then
-            git check-ref-format "refs/tags/$REF"
-            test "$REF" = "$(git describe --tags --exact-match HEAD)"
-            VERSION="${REF#fork-}"
-          else
-            VERSION="v0.0.0-relay-dev.${GITHUB_RUN_NUMBER}"
-          fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "commit=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
-
-      - name: Download verified web assets
-        uses: actions/download-artifact@v4
-        with:
-          name: web-dist
-          path: web/dist
-
-      - name: Install pinned project-local Go
-        run: bash .github/setup-release-tools.sh go
-
-      - name: 交叉编译
-        env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          CGO_ENABLED: '0'
-          VERSION: ${{ steps.meta.outputs.version }}
-          COMMIT: ${{ steps.meta.outputs.commit }}
-        run: |
-          set -euo pipefail
-          EXT=""
-          [ "$GOOS" = "windows" ] && EXT=".exe"
-          OUT="$APP-${VERSION}-${GOOS}-${GOARCH}${EXT}"
-          mkdir -p dist
-          go build -trimpath -tags 'goolm' \
-            -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X github.com/chenhg5/cc-connect/core.UpdateRepository=${GITHUB_REPOSITORY}" \
-            -o "dist/${OUT}" "$CMD"
-          echo "已构建 dist/${OUT}"
-
-      - name: 打包
-        env:
-          VERSION: ${{ steps.meta.outputs.version }}
-        run: |
-          set -euo pipefail
-          cd dist
-          for f in "$APP"-*; do
-            case "$f" in
-              *.tar.gz|*.zip) continue ;;
-              *.exe) zip -q "${f%.exe}.zip" "$f" && rm -f "$f" ;;
-              *) tar czf "$f.tar.gz" "$f" && rm -f "$f" ;;
-            esac
-          done
-          sha256sum -- * > checksums.txt
-          ls -lh
-
-      - name: 上传构建产物
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ env.APP }}-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: dist/*
-          if-no-files-found: error
-          retention-days: 7
-
-  release:
-    if: (startsWith(github.ref, 'refs/tags/fork-v') || (github.event_name == 'workflow_dispatch' && startsWith(inputs.tag, 'fork-v'))) && !startsWith(github.ref_name, 'fork-v0.0.0-relay-ci.') && !startsWith(inputs.tag, 'fork-v0.0.0-relay-ci.')
-    needs: build
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: ${{ github.workspace }}
+    timeout-minutes: 15
     permissions:
       contents: write
+      actions: read
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+      PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+          fetch-depth: 0
           persist-credentials: false
-          set-safe-directory: false
-
-      - name: Verify release output boundaries
-        run: bash .github/release-env.sh
-
-      - name: 汇总产物
-        uses: actions/download-artifact@v4
+      - uses: actions/setup-go@v5
         with:
-          path: dist
-          pattern: cc-connect-*
-          merge-multiple: true
-
-      - name: 生成合并校验和
+          go-version-file: go.mod
+          cache: false
+      - name: Validate maintenance workflow
         run: |
-          set -euo pipefail
-          cd dist
-          shopt -s nullglob
-          archives=(*.tar.gz *.zip)
-          test "${#archives[@]}" -eq 6
-          # 各矩阵任务各自生成了 checksums.txt，这里按最终文件重算一份
-          rm -f checksums.txt
-          sha256sum -- *.tar.gz *.zip > checksums.txt
-          cat checksums.txt
-
-      - name: Install pinned project-local Go for archive verification
-        run: bash .github/setup-release-tools.sh go
-
-      - name: Verify updater contracts against all release archives
-        env:
-          CC_UPDATE_ARCHIVE_DIR: ${{ github.workspace }}/dist
-          CC_UPDATE_ARCHIVE_TAG: ${{ env.RELEASE_TAG }}
-        run: go test -tags goolm -count=1 -v ./core -run '^TestForkUpdatePublishedArchiveFixtures$'
-
-      - name: Create complete draft and publish Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          TAG="$RELEASE_TAG"
-          test "$TAG" = "$(git describe --tags --exact-match HEAD)"
-          NOTES="docs/releases/${TAG#fork-}.md"
-          test -f "$NOTES"
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release already exists; refusing to overwrite its assets." >&2
-            exit 1
-          fi
-          gh release create "$TAG" dist/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "$TAG" \
-            --notes-file "$NOTES" \
-            --verify-tag --prerelease --draft
-          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')" -eq 7
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
-
-      - name: Verify published Release assets
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CC_UPDATE_ARCHIVE_DIR: ${{ github.workspace }}/.cache/published-release
-          CC_UPDATE_ARCHIVE_TAG: ${{ env.RELEASE_TAG }}
-        run: |
-          set -euo pipefail
-          case "$(realpath -m "$CC_UPDATE_ARCHIVE_DIR")" in
-            "$GITHUB_WORKSPACE"/*) ;;
-            *) echo "Published-asset output escapes the workspace." >&2; exit 1 ;;
-          esac
-          mkdir -p "$CC_UPDATE_ARCHIVE_DIR"
-          test "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')" = false
-          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$CC_UPDATE_ARCHIVE_DIR"
-          cmp dist/checksums.txt "$CC_UPDATE_ARCHIVE_DIR/checksums.txt"
-          (cd "$CC_UPDATE_ARCHIVE_DIR" && sha256sum --check checksums.txt)
-          go test -tags goolm -count=1 -v ./core -run '^TestForkUpdatePublishedArchiveFixtures$'
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.8
+          "$(go env GOPATH)/bin/actionlint" .github/workflows/release-fork.yml
+          python3 -c 'import ast, pathlib; ast.parse(pathlib.Path(".github/repair-release-index.py").read_text())'
+      - name: Verify original CI and existing release assets
+        id: verify
+        run: python3 -B .github/repair-release-index.py verify
+      - name: Republish the existing release
+        run: python3 -B .github/repair-release-index.py republish
+      - name: Ensure publication and preserve original assets
+        if: always() && steps.verify.outcome == 'success'
+        run: python3 -B .github/repair-release-index.py ensure-published
+      - name: Check the public updater release list
+        run: python3 -B .github/repair-release-index.py discover
+      - name: Upload repair evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: provider-release-discovery-evidence
+          path: .cache/release-index-repair/
+          if-no-files-found: warn
+          retention-days: 14
