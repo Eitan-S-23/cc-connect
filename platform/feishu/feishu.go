@@ -906,7 +906,8 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 	if event.Event.Operator != nil {
 		userID = event.Event.Operator.OpenID
 	}
-	requiresActor := strings.HasPrefix(actionVal, "act:/notify") || strings.HasPrefix(actionVal, "nav:/notify") ||
+	providerTransfer := isProviderTransferCardCommand(actionVal)
+	requiresActor := providerTransfer || strings.HasPrefix(actionVal, "act:/notify") || strings.HasPrefix(actionVal, "nav:/notify") ||
 		strings.HasPrefix(actionVal, "act:/relay") || strings.HasPrefix(actionVal, "nav:/relay") ||
 		strings.HasPrefix(actionVal, "act:/autoretry") || strings.HasPrefix(actionVal, "nav:/autoretry") ||
 		strings.HasPrefix(actionVal, "act:/dir ls") || strings.HasPrefix(actionVal, "nav:/dir ls")
@@ -925,6 +926,13 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 		chatID = userID
 	}
 	sessionKey := p.sessionKeyFromCardAction(chatID, userID, event.Event.Action.Value)
+	if providerTransfer {
+		// Transfer authorization belongs to the clicker in this chat. Preserve
+		// the thread scope when present, but never inherit another user's key.
+		if !p.threadIsolation || !strings.HasPrefix(sessionKey, p.tag()+":"+chatID+":root:") {
+			sessionKey = p.makeSessionKey(nil, chatID, userID)
+		}
+	}
 
 	// nav: / act: — synchronous card update
 	if strings.HasPrefix(actionVal, "nav:") || strings.HasPrefix(actionVal, "act:") {

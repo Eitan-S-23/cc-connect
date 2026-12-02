@@ -271,6 +271,8 @@ cc-connect provider import --project my-backend  # from cc-switch
 
 ### Share all providers in Feishu
 
+Send `/provider` to open a card with **Import**, **Export**, and **Force sync** buttons, including when no providers are configured. Export delivers the file, Import explains how to forward it, and Force sync arms replacement for the next import. Choosing ordinary Import (or sending `/provider import` without a file) cancels any pending force request for this account and conversation.
+
 Send `/provider export` to the source project. The bot sends a `cc-connect-providers.json` file message. **Forward that file message directly** to the destination CC Connect project's bot to import it automatically, without editing the project name or configuration or sending another command. Single-file forwards and merged forwards, including nested forwards, are supported. Both installations need a version supporting this feature.
 
 Exports include the project's inline providers and referenced global providers, with environment placeholders resolved. API keys, URLs, models and aliases, environment variables, thinking settings, and Codex headers are preserved. The file contains full credentials that its recipients can use.

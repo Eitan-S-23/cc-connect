@@ -37,6 +37,16 @@ func (e *Engine) SetProviderTransferFuncs(export func() ([]byte, int, error), im
 	e.providerImportFunc = importProviders
 }
 
+func (e *Engine) addProviderTransferButtons(cb *CardBuilder) {
+	// Use command dispatch so file delivery and actor authorization follow the
+	// same path as explicitly typing these commands, including workspace menus.
+	cb.ButtonsEqual(
+		DefaultBtn(e.i18n.T(MsgProviderImportButton), "cmd:/provider import"),
+		DefaultBtn(e.i18n.T(MsgProviderExportButton), "cmd:/provider export"),
+		DefaultBtn(e.i18n.T(MsgProviderForceButton), "cmd:/provider import --force"),
+	)
+}
+
 func isProviderTransferCommand(content string) bool {
 	args := strings.Fields(content)
 	if len(args) < 2 || !strings.HasPrefix(args[0], "/") || matchPrefix(strings.ToLower(strings.TrimPrefix(args[0], "/")), builtinCommands) != "provider" {
@@ -119,6 +129,10 @@ func (e *Engine) cmdProviderImport(p Platform, msg *Message, args ...string) {
 	force := len(args) == 1 && args[0] == "--force"
 	files := providerTransferFiles(msg)
 	if len(files) == 0 && !force {
+		// Choosing ordinary import must not leave an earlier force request armed.
+		e.providerTransferMu.Lock()
+		delete(e.providerForceImports, scope)
+		e.providerTransferMu.Unlock()
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgProviderImportUsage))
 		return
 	}

@@ -269,6 +269,8 @@ cc-connect provider import --project my-backend  # 从 cc-switch 导入
 
 ### 在飞书中分享全部 Provider
 
+发送 `/provider`，卡片中提供“导入”“导出”“强制同步”三个按钮；没有 Provider 时也显示这些入口。“导出”直接发送配置文件，“导入”说明如何转发文件，“强制同步”开启下一次覆盖导入。点击普通“导入”（或单独发送 `/provider import`）会取消本账号在本会话尚未使用的强制同步状态。
+
 在来源项目发送 `/provider export`，机器人会发送 `cc-connect-providers.json` 文件消息。把这条**文件消息直接转发**给目标 CC Connect 项目的机器人，即可自动批量导入，不需要修改项目名、配置内容或补发命令。支持单独转发和合并转发（包括嵌套合并转发）。两端均需安装支持此功能的版本。
 
 导出包含该项目的本地 Provider 和引用的全局 Provider，环境变量占位符会解析为实际值；API Key、URL、模型、模型别名、环境变量、thinking 和 Codex 请求头等配置都会保留。文件包含完整凭据，接收者可使用这些凭据。

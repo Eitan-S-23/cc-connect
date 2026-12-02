@@ -2946,7 +2946,8 @@ func TestCUJ_B4_RecordedHistoryRecoveryAcrossAgentCapabilities(t *testing.T) {
 }
 
 func TestCUJ_P1_ProviderExportForwardImportAndRepeat(t *testing.T) {
-	runProviderTransferJourney(t)
+	t.Run("commands", runProviderTransferJourney)
+	t.Run("menu", runProviderTransferMenuJourney)
 }
 
 func TestCUJ_P2_ProviderForceImportForwardReplacesThenReturnsToMerge(t *testing.T) {

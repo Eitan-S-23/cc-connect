@@ -303,6 +303,9 @@ const (
 	MsgProviderLinkGlobal        MsgKey = "provider_link_global"
 	MsgProviderLinked            MsgKey = "provider_linked"
 
+	MsgProviderImportButton             MsgKey = "provider_import_button"
+	MsgProviderExportButton             MsgKey = "provider_export_button"
+	MsgProviderForceButton              MsgKey = "provider_force_button"
 	MsgProviderTransferUnavailable      MsgKey = "provider_transfer_unavailable"
 	MsgProviderExportNoFiles            MsgKey = "provider_export_no_files"
 	MsgProviderExportFailed             MsgKey = "provider_export_failed"
@@ -2194,6 +2197,27 @@ var messages = map[MsgKey]map[Language]string{
 		LangTraditionalChinese: "❌ 沒有活躍會話，請先傳送訊息或切換到一個會話。",
 		LangJapanese:           "❌ アクティブなセッションがありません。メッセージを送信するかセッションに切り替えてください。",
 		LangSpanish:            "❌ No hay sesión activa. Envía un mensaje primero o cambia a una sesión.",
+	},
+	MsgProviderImportButton: {
+		LangEnglish:            "Import",
+		LangChinese:            "导入",
+		LangTraditionalChinese: "匯入",
+		LangJapanese:           "インポート",
+		LangSpanish:            "Importar",
+	},
+	MsgProviderExportButton: {
+		LangEnglish:            "Export",
+		LangChinese:            "导出",
+		LangTraditionalChinese: "匯出",
+		LangJapanese:           "エクスポート",
+		LangSpanish:            "Exportar",
+	},
+	MsgProviderForceButton: {
+		LangEnglish:            "Force sync",
+		LangChinese:            "强制同步",
+		LangTraditionalChinese: "強制同步",
+		LangJapanese:           "強制同期",
+		LangSpanish:            "Forzar sync",
 	},
 	MsgProviderTransferUnavailable: {
 		LangEnglish:            "Provider transfer is unavailable for this project.",

@@ -14398,6 +14398,7 @@ func (e *Engine) renderProviderCard(agent Agent) *Card {
 	if current == nil && len(providers) == 0 {
 		cb := NewCard().Title(e.i18n.T(MsgCardTitleProvider), "indigo").
 			Markdown(e.i18n.T(MsgProviderNone))
+		e.addProviderTransferButtons(cb)
 		cb.Buttons(PrimaryBtn("➕ "+e.i18n.T(MsgCardTitleProviderAdd), "nav:/provider/add"), e.cardBackButton())
 		return cb.Build()
 	}
@@ -14431,6 +14432,7 @@ func (e *Engine) renderProviderCard(agent Agent) *Card {
 		}
 		cb.Select(e.i18n.T(MsgProviderSelectPlaceholder), opts, initVal)
 	}
+	e.addProviderTransferButtons(cb)
 	cb.Buttons(PrimaryBtn("➕ "+e.i18n.T(MsgCardTitleProviderAdd), "nav:/provider/add"), e.cardBackButton())
 	return cb.Build()
 }
