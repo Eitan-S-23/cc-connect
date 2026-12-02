@@ -389,7 +389,7 @@ func (a *Agent) WorkspaceAgentOptions() map[string]any {
 		"strip_patterns":     a.stripPatterns,
 		"window_per_session": a.windowPerSession,
 	}
-	a.ConfiguredModelCatalog.CopyOptions(opts)
+	a.CopyOptions(opts)
 	return opts
 }
 

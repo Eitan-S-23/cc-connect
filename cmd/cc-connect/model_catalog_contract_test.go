@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/chenhg5/cc-connect/core"
+
+	"github.com/stretchr/testify/assert"
 )
 
 func TestRegisteredAgentsRefreshModelCatalog(t *testing.T) {
@@ -40,7 +42,8 @@ func TestRegisteredAgentsRefreshModelCatalog(t *testing.T) {
 					http.Error(w, "unavailable", http.StatusServiceUnavailable)
 					return
 				}
-				fmt.Fprintf(w, `{"data":[{"id":%q}]}`, id.Load())
+				_, err := fmt.Fprintf(w, `{"data":[{"id":%q}]}`, id.Load())
+				assert.NoError(t, err)
 			}))
 			defer server.Close()
 			t.Setenv("CC_TEST_CATALOG_KEY", "fixture-key")
@@ -84,7 +87,7 @@ func TestRegisteredAgentsRefreshModelCatalog(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer agent.Stop()
+			defer func() { assert.NoError(t, agent.Stop()) }()
 			if name == "claudecode" || name == "codex" {
 				providers := agent.(core.ProviderSwitcher)
 				providers.SetProviders([]core.ProviderConfig{{Name: "fixture", BaseURL: server.URL, APIKey: "fixture-key"}})

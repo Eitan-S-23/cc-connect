@@ -182,7 +182,8 @@ func (e *Engine) handleDirListCardAction(prefix string, args []string, sessionKe
 		return e.dirListErrorCard(e.i18n.T(MsgDirListUsage))
 	}
 	selecting := len(args) == 4 && args[0] == "ls-select" && prefix == "act"
-	if !selecting && !(len(args) == 3 && args[0] == "ls" && prefix == "nav") {
+	navigating := len(args) == 3 && args[0] == "ls" && prefix == "nav"
+	if !selecting && !navigating {
 		return e.dirListErrorCard(e.i18n.T(MsgDirListUsage))
 	}
 	dir, err := decodeDirListPath(args[1])

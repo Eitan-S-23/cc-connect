@@ -199,7 +199,7 @@ func (a *Agent) WorkspaceAgentOptions() map[string]any {
 	opts := map[string]any{
 		"cmd": a.cmd,
 	}
-	a.ConfiguredModelCatalog.CopyOptions(opts)
+	a.CopyOptions(opts)
 	if len(a.args) > 0 {
 		opts["args"] = append([]string(nil), a.args...)
 	}

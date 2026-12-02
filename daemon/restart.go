@@ -5,55 +5,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/chenhg5/cc-connect/core"
 )
-
-type processIdentity struct {
-	PID     uint32 `json:"pid"`
-	Created uint64 `json:"created"`
-}
-
-type restartTask struct {
-	Name         string `json:"name"`
-	Path         string `json:"path"`
-	Fingerprint  string `json:"fingerprint"`
-	InstanceGUID string `json:"instance_guid,omitempty"`
-}
-
-type restartPlan struct {
-	ID               string          `json:"id"`
-	Config           string          `json:"config"`
-	Binary           string          `json:"binary"`
-	ControllerBinary string          `json:"controller_binary"`
-	DataDir          string          `json:"data_dir"`
-	Version          string          `json:"version"`
-	SHA256           string          `json:"sha256"`
-	Task             restartTask     `json:"task"`
-	Main             processIdentity `json:"main"`
-	Supervisor       processIdentity `json:"supervisor"`
-	Created          time.Time       `json:"created"`
-	Timeout          time.Duration   `json:"timeout"`
-}
-
-type restartReady struct {
-	ID         string          `json:"id"`
-	Version    string          `json:"version"`
-	SHA256     string          `json:"sha256"`
-	Main       processIdentity `json:"main"`
-	Supervisor processIdentity `json:"supervisor"`
-	Error      string          `json:"error,omitempty"`
-}
 
 type restartResult struct {
 	ID       string `json:"id"`
 	Error    string `json:"error,omitempty"`
 	Rollback string `json:"rollback,omitempty"`
-}
-
-func restartDirectory(config string) string {
-	return filepath.Join(filepath.Dir(config), "."+filepath.Base(config)+".restart")
 }
 
 func writeRestartJSON(path string, value any) error {
@@ -64,24 +23,7 @@ func writeRestartJSON(path string, value any) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".restart-write-*")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	defer os.Remove(name)
-	_, err = tmp.Write(data)
-	if err == nil {
-		err = tmp.Sync()
-	}
-	closeErr := tmp.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(name, path)
+	return core.AtomicWriteFile(path, data, 0o600)
 }
 
 func readRestartJSON(path string, value any) error {

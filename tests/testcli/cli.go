@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
 )
 
 type Fixture struct {
@@ -46,7 +48,7 @@ func New(t *testing.T, fixture Fixture) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer in.Close()
+	defer func() { assert.NoError(t, in.Close()) }()
 	out, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o700)
 	if err != nil {
 		t.Fatal(err)
@@ -85,7 +87,7 @@ func Main(m *testing.M) int {
 	if fixture == nil {
 		return m.Run()
 	}
-	code, err := run(*fixture)
+	code, err := run(*fixture, os.Stdout, os.Stderr)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
@@ -110,7 +112,7 @@ func readFixture(path string) (*Fixture, error) {
 	return &fixture, nil
 }
 
-func run(f Fixture) (int, error) {
+func run(f Fixture, stdout, stderr io.Writer) (int, error) {
 	if len(f.Args) > 0 && !slices.Equal(os.Args[1:], f.Args) {
 		return 2, fmt.Errorf("unexpected fixture args: %q; want %q", os.Args[1:], f.Args)
 	}
@@ -151,17 +153,23 @@ func run(f Fixture) (int, error) {
 		}
 	}
 	for _, line := range f.Stdout {
-		fmt.Fprintln(os.Stdout, line)
+		if _, err := fmt.Fprintln(stdout, line); err != nil {
+			return 2, err
+		}
 	}
 	if f.Stderr != "" {
-		fmt.Fprintln(os.Stderr, f.Stderr)
+		if _, err := fmt.Fprintln(stderr, f.Stderr); err != nil {
+			return 2, err
+		}
 	}
 	if f.RPC {
 		scanner := bufio.NewScanner(os.Stdin)
 		for scanner.Scan() {
 			for key, reply := range f.Replies {
 				if strings.Contains(scanner.Text(), key) {
-					fmt.Fprintln(os.Stdout, reply)
+					if _, err := fmt.Fprintln(stdout, reply); err != nil {
+						return 2, err
+					}
 				}
 			}
 		}

@@ -129,7 +129,7 @@ func RunSupervisor(cfg SupervisorConfig) error {
 	}
 	defer logWriter.Close()
 	resolved.logWriter = logWriter
-	resolved.restartEnv, err = supervisorRestartEnvironment(resolved)
+	restartEnv, err := supervisorRestartEnvironment(resolved)
 	if err != nil {
 		return err
 	}
@@ -144,7 +144,7 @@ func RunSupervisor(cfg SupervisorConfig) error {
 		if err := guardExistingInstance(lockPath); err != nil {
 			return fmt.Errorf("guard existing cc-connect instance: %w", err)
 		}
-		err := runSupervisedInstance(resolved)
+		err := runSupervisedInstance(resolved, restartEnv)
 		if err != nil {
 			slog.Error("daemon supervisor: cc-connect exited", "error", err)
 		} else {
@@ -271,14 +271,14 @@ func waitAndCleanupProcessTree(root windows.Handle, job windows.Handle, watcher 
 	return errors.Join(cleanupErrs...)
 }
 
-func runSupervisedInstance(cfg SupervisorConfig) error {
+func runSupervisedInstance(cfg SupervisorConfig, restartEnv map[string]string) error {
 	cmd := exec.Command(cfg.BinaryPath, "--config", cfg.ConfigPath)
 	cmd.Dir = cfg.WorkDir
 	cmd.Env = setWindowsEnv(os.Environ(), map[string]string{
 		supervisedProcessEnv: "1",
 		"CC_LOG_FILE":        "",
 	})
-	cmd.Env = setWindowsEnv(cmd.Env, cfg.restartEnv)
+	cmd.Env = setWindowsEnv(cmd.Env, restartEnv)
 	cmd.Stdout = cfg.logWriter
 	cmd.Stderr = cfg.logWriter
 	cmd.SysProcAttr = &syscall.SysProcAttr{

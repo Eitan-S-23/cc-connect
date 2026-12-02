@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
 )
 
 func TestFetchModelCatalogNormalizesURLAndAuthenticates(t *testing.T) {
@@ -26,7 +28,8 @@ func TestFetchModelCatalogNormalizesURLAndAuthenticates(t *testing.T) {
 				if r.URL.Path != want || r.Header.Get("Authorization") != "Bearer test-secret" {
 					t.Errorf("incorrect endpoint/auth")
 				}
-				fmt.Fprint(w, `{"data":[{"id":"z"},{"id":"a","display_name":"Alpha"},{"id":"z"},{"id":""}]}`)
+				_, err := fmt.Fprint(w, `{"data":[{"id":"z"},{"id":"a","display_name":"Alpha"},{"id":"z"},{"id":""}]}`)
+				assert.NoError(t, err)
 			}))
 			defer server.Close()
 			models, err := FetchModelCatalog(context.Background(), server.URL+suffix, map[string]string{"Authorization": "Bearer test-secret"})
@@ -47,7 +50,11 @@ func TestFetchModelCatalogFailureNeverExposesSecrets(t *testing.T) {
 		{"broken-pagination", `{"data":[{"id":"a"}],"has_more":true}`, 200},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(tc.status); fmt.Fprint(w, tc.body) }))
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				_, err := fmt.Fprint(w, tc.body)
+				assert.NoError(t, err)
+			}))
 			defer server.Close()
 			models, err := FetchModelCatalog(context.Background(), server.URL+"?token=test-secret", nil)
 			if err == nil || len(models) > 0 || strings.Contains(err.Error(), "test-secret") || strings.Contains(err.Error(), server.URL) {
@@ -67,9 +74,11 @@ func TestFetchModelCatalogPaginationAndNoCredentialRedirect(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		if r.URL.Query().Get("after_id") == "a" {
-			fmt.Fprint(w, `{"data":[{"id":"b"}]}`)
+			_, err := fmt.Fprint(w, `{"data":[{"id":"b"}]}`)
+			assert.NoError(t, err)
 		} else {
-			fmt.Fprint(w, `{"data":[{"id":"a"}],"last_id":"a","has_more":true}`)
+			_, err := fmt.Fprint(w, `{"data":[{"id":"a"}],"last_id":"a","has_more":true}`)
+			assert.NoError(t, err)
 		}
 	}))
 	defer server.Close()

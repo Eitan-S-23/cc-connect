@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/stretchr/testify/assert"
 )
 
 // --- stubs for Engine tests ---
@@ -14423,7 +14425,7 @@ func TestUnsolicitedReader_KeepsLiveSessionAfterTurnError(t *testing.T) {
 	p := &stubPlatformEngine{n: "test"}
 	sess := newControllableSession("unsol-live-error")
 	e := NewEngine("test", &stubAgent{}, []Platform{p}, "", LangEnglish)
-	defer e.Stop()
+	defer func() { assert.NoError(t, e.Stop()) }()
 	const key = "test:live-error:u1"
 	session := e.sessions.GetOrCreateActive(key)
 	state := &interactiveState{agentSession: sess, platform: p, replyCtx: "ctx"}

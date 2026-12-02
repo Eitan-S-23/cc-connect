@@ -27,6 +27,46 @@ const restartTaskPathEnv = "CC_DAEMON_TASK_FULL_PATH"
 
 var errRestartProcessChanged = errors.New("process identity changed")
 
+type processIdentity struct {
+	PID     uint32 `json:"pid"`
+	Created uint64 `json:"created"`
+}
+
+type restartTask struct {
+	Name         string `json:"name"`
+	Path         string `json:"path"`
+	Fingerprint  string `json:"fingerprint"`
+	InstanceGUID string `json:"instance_guid,omitempty"`
+}
+
+type restartPlan struct {
+	ID               string          `json:"id"`
+	Config           string          `json:"config"`
+	Binary           string          `json:"binary"`
+	ControllerBinary string          `json:"controller_binary"`
+	DataDir          string          `json:"data_dir"`
+	Version          string          `json:"version"`
+	SHA256           string          `json:"sha256"`
+	Task             restartTask     `json:"task"`
+	Main             processIdentity `json:"main"`
+	Supervisor       processIdentity `json:"supervisor"`
+	Created          time.Time       `json:"created"`
+	Timeout          time.Duration   `json:"timeout"`
+}
+
+type restartReady struct {
+	ID         string          `json:"id"`
+	Version    string          `json:"version"`
+	SHA256     string          `json:"sha256"`
+	Main       processIdentity `json:"main"`
+	Supervisor processIdentity `json:"supervisor"`
+	Error      string          `json:"error,omitempty"`
+}
+
+func restartDirectory(config string) string {
+	return filepath.Join(filepath.Dir(config), "."+filepath.Base(config)+".restart")
+}
+
 func restartProcessGone(err error) bool {
 	return processGone(err) || errors.Is(err, errRestartProcessChanged)
 }

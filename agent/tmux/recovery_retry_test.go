@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
 )
 
 func TestRecoveryWindowResumesEvenWhenWindowPerSessionDisabled(t *testing.T) {
@@ -89,7 +91,7 @@ func TestRecoveryCreatesAndResumesRealWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resumed.Close()
+	defer func() { assert.NoError(t, resumed.Close()) }()
 	if resumed.(*tmuxSession).target != "fixture:"+id {
 		t.Fatal("reattached original window")
 	}

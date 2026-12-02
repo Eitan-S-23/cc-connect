@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/chenhg5/cc-connect/core"
+
+	"github.com/stretchr/testify/assert"
 )
 
 func TestAntigravityCatalogAndTurnFlags(t *testing.T) {
@@ -76,7 +78,7 @@ func TestAntigravityCatalogAndTurnFlags(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer s.Close()
+		defer func() { assert.NoError(t, s.Close()) }()
 		for _, effort := range []string{"low", "high", "max"} {
 			a.SetReasoningEffort(effort)
 			if err := s.Send("a turn", "", nil, nil); err != nil {

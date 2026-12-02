@@ -38,6 +38,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
 )
 
 func TestCUJ_Relay1_PrivateBindingStreamsInTargetAndReturnsResult(t *testing.T) {
@@ -2111,7 +2113,7 @@ func TestCUJ_G4_AgentCrashReturnsErrorAndRecovers(t *testing.T) {
 // reaches the user's screen.
 func TestCUJ_G5_ToolFailureSurfacesToUser(t *testing.T) {
 	env := newCUJEnv(t)
-	defer env.engine.Stop()
+	defer func() { assert.NoError(t, env.engine.Stop()) }()
 
 	// Establish a session.
 	env.userSends("g5", "hello")

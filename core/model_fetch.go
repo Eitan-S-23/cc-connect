@@ -134,7 +134,7 @@ func fetchModelCatalog(ctx context.Context, u *url.URL, headers map[string]strin
 			return nil, &ModelRefreshError{Reason: "network"}
 		}
 		data, readErr := io.ReadAll(io.LimitReader(resp.Body, (4<<20)+1))
-		resp.Body.Close()
+		closeErr := resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
 			return nil, &ModelRefreshError{Reason: "http", Status: resp.StatusCode}
 		}
@@ -146,7 +146,7 @@ func fetchModelCatalog(ctx context.Context, u *url.URL, headers map[string]strin
 			HasMore bool   `json:"has_more"`
 			LastID  string `json:"last_id"`
 		}
-		if readErr != nil || len(data) > 4<<20 || json.Unmarshal(data, &result) != nil {
+		if readErr != nil || closeErr != nil || len(data) > 4<<20 || json.Unmarshal(data, &result) != nil {
 			return nil, &ModelRefreshError{Reason: "invalid_response"}
 		}
 		for _, model := range result.Data {

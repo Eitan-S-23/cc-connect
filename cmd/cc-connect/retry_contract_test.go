@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +19,8 @@ import (
 	"time"
 
 	"github.com/chenhg5/cc-connect/core"
+
+	"github.com/stretchr/testify/assert"
 )
 
 // Some adapters run list/version commands without their configured extra args.
@@ -154,14 +157,14 @@ func TestPiRPCRetryContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer agent.Stop()
+	defer func() { assert.NoError(t, agent.Stop()) }()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	session, err := agent.StartSession(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer session.Close()
+	defer func() { assert.NoError(t, session.Close()) }()
 	if err := session.Send("work", "", nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -272,8 +275,7 @@ func retryFixturePersistent(name string) {
 				return
 			}
 			var n int
-			fmt.Sscanf(header, "Content-Length: %d", &n)
-			if n <= 0 {
+			if _, err := fmt.Sscanf(header, "Content-Length: %d", &n); err != nil || n <= 0 {
 				return
 			}
 			if _, err = reader.ReadString('\n'); err != nil {
@@ -417,7 +419,7 @@ func checkRegisteredRecovery(t *testing.T, agent core.Agent, dir string) {
 	manager.Save()
 	p := &recoveryContractPlatform{}
 	engine := core.NewEngine("fixture", agent, []core.Platform{p}, path, core.LangEnglish)
-	defer engine.Stop()
+	defer func() { assert.NoError(t, engine.Stop()) }()
 	engine.ReceiveMessage(p, &core.Message{Platform: "fixture", SessionKey: "fixture:user", UserID: "user", Content: "/list"})
 	if !strings.Contains(p.snapshot(), "original task") && !strings.Contains(p.snapshot(), "1.") {
 		t.Fatalf("recorded conversation missing from list: %s", p.snapshot())
@@ -465,7 +467,7 @@ func checkRegisteredRecovery(t *testing.T, agent core.Agent, dir string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer s.Close()
+		defer func() { assert.NoError(t, s.Close()) }()
 		if s.CurrentSessionID() == "fixture-thread" || s.CurrentSessionID() == "" {
 			t.Fatal("recovery attached to the old terminal")
 		}
@@ -544,7 +546,9 @@ func newRetryContractAgent(t *testing.T, name string) (core.Agent, string) {
 					case <-r.Context().Done():
 						return
 					case event := <-events:
-						fmt.Fprintf(w, "data: %s\n\n", event)
+						if _, err := fmt.Fprintf(w, "data: %s\n\n", event); err != nil {
+							return
+						}
 						w.(http.Flusher).Flush()
 					}
 				}
@@ -557,9 +561,11 @@ func newRetryContractAgent(t *testing.T, name string) (core.Agent, string) {
 				} else {
 					events <- `{"kind":"turn_done","err":"HTTP 429 Too Many Requests"}`
 				}
-				fmt.Fprint(w, `{}`)
+				_, err := fmt.Fprint(w, `{}`)
+				assert.NoError(t, err)
 			default:
-				fmt.Fprint(w, `{}`)
+				_, err := fmt.Fprint(w, `{}`)
+				assert.NoError(t, err)
 			}
 		}))
 		t.Cleanup(server.Close)
@@ -612,7 +618,7 @@ func TestRegisteredAgentsAutoRetryCompletesTask(t *testing.T) {
 			engine := core.NewEngine("fixture", agent, []core.Platform{p}, path, core.LangEnglish)
 			engine.SetProjectStateStore(core.NewProjectStateStore(filepath.Join(dir, "state.json")))
 			engine.SetAdminFrom("admin")
-			defer engine.Stop()
+			defer func() { assert.NoError(t, engine.Stop()) }()
 			send := func(text string) {
 				engine.ReceiveMessage(p, &core.Message{Platform: "fixture", SessionKey: "fixture:user", UserID: "admin", Content: text})
 			}
@@ -659,8 +665,9 @@ func retryFixtureAttempt(prompt string) int {
 	if err != nil {
 		panic(err)
 	}
-	defer f.Close()
-	_ = json.NewEncoder(f).Encode(prompt)
+	if err := errors.Join(json.NewEncoder(f).Encode(prompt), f.Close()); err != nil {
+		panic(err)
+	}
 	return count
 }
 

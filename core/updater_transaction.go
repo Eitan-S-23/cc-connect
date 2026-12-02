@@ -77,24 +77,7 @@ func (t UpdateTransaction) save() error {
 	if err := CheckUpdatePath(path); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(t.Directory(), ".receipt-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	defer os.Remove(tmp)
-	_, err = f.Write(data)
-	if err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return AtomicWriteFile(path, data, 0o600)
 }
 
 func updateTransactions(target string) ([]UpdateTransaction, error) {

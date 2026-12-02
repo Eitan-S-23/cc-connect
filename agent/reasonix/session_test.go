@@ -528,7 +528,7 @@ func TestReasonixAgentRejectsUnverifiableOrConcurrentResume(t *testing.T) {
 	defer ts.Close()
 	a, err := New(map[string]any{"serve_url": ts.URL})
 	require.NoError(t, err)
-	defer a.Stop()
+	defer func() { assert.NoError(t, a.Stop()) }()
 	_, err = a.StartSession(context.Background(), "saved-but-unverifiable")
 	require.ErrorIs(t, err, core.ErrSessionResumeUnsafe)
 	first, err := a.StartSession(context.Background(), "")

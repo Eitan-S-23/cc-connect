@@ -83,7 +83,7 @@ func (a *Agent) WorkspaceAgentOptions() map[string]any {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	opts := map[string]any{"serve_url": a.serveURL, "mode": a.mode}
-	a.ConfiguredModelCatalog.CopyOptions(opts)
+	a.CopyOptions(opts)
 	return opts
 }
 

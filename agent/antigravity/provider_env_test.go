@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/chenhg5/cc-connect/core"
+
+	"github.com/stretchr/testify/assert"
 )
 
 func TestAgyProviderBaseURLReachesTurnAndReasoning(t *testing.T) {
@@ -72,7 +74,7 @@ func TestAgyProviderBaseURLReachesTurnAndReasoning(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer s.Close()
+				defer func() { assert.NoError(t, s.Close()) }()
 				if err := s.Send("retry", "", nil, nil); err != nil {
 					t.Fatal(err)
 				}
