@@ -1,6 +1,7 @@
 package core
 
 import (
+	"archive/zip"
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
@@ -22,6 +23,7 @@ type urlUpdateFixture struct {
 	previous                  *ReleaseInfo
 	archiveName               string
 	binary, archive, manifest []byte
+	corruptAt                 int
 	corrupt                   atomic.Bool
 	requests, lists, mirrors  atomic.Int32
 	checksums, official       atomic.Int32
@@ -37,6 +39,20 @@ func newURLUpdateFixture(t *testing.T, goos, arch string, configure func(*urlUpd
 	f.release.Assets = []ReleaseAsset{{name, int64(len(f.archive))}, {"checksums.txt", int64(len(f.manifest))}}
 	if configure != nil {
 		configure(f)
+	}
+	f.corruptAt = len(f.archive) - 1
+	if goos == "windows" {
+		z, err := zip.NewReader(bytes.NewReader(f.archive), int64(len(f.archive)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		offset, err := z.File[0].DataOffset()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Preserve the ZIP directory so this fixture reaches SHA-256
+		// verification instead of failing while identifying the release.
+		f.corruptAt = int(offset)
 	}
 	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.requests.Add(1)
@@ -61,7 +77,7 @@ func newURLUpdateFixture(t *testing.T, goos, arch string, configure func(*urlUpd
 			}
 			payload := append([]byte(nil), f.archive...)
 			if f.corrupt.Load() {
-				payload[len(payload)-1] ^= 1
+				payload[f.corruptAt] ^= 1
 			}
 			_, _ = w.Write(payload)
 		case "/redirect":
@@ -112,6 +128,12 @@ func TestURLUpdateInstallsUnlistedReleaseFromPageAndMirrors(t *testing.T) {
 					}
 					if source != "release" && (f.official.Load() != 0 || f.mirrors.Load() != 1) {
 						t.Fatal("mirror was ignored or downloaded more than once")
+					}
+					if source != "release" {
+						f.corrupt.Store(true)
+						if binary, _, err := f.u.prepareURLUpdate(urlUpdateCurrent, address, goos, arch); err == nil || binary != nil || !strings.Contains(err.Error(), "SHA-256") {
+							t.Fatalf("corrupt %s archive did not fail checksum verification: %v", goos, err)
+						}
 					}
 				})
 			}

@@ -990,7 +990,7 @@ cc-connect relay send --to gemini "你觉得这个架构怎么样？"
 `/upgrade` 检查更新，`/upgrade confirm` 安装查到的更新。从 beta.16 起，`/upgrade <链接>`（也支持 `/update <链接>`）会直接安装链接指定的版本并请求重启，无需再发送 confirm。支持当前 GitHub 更新仓库的 Release 页面，也支持任意域名的公网 HTTP(S) 安装包直链，包括你自己的服务器、CDN 和镜像站。
 
 ```text
-/upgrade https://github.com/Eitan-S-23/cc-connect/releases/tag/fork-v1.5.1-beta.16%2Bupgrade-url.1
+/upgrade https://github.com/Eitan-S-23/cc-connect/releases/tag/fork-v1.5.1-beta.16%2Bupgrade-url.2
 /upgrade https://mirror.example.com/download?id=archive
 ```
 

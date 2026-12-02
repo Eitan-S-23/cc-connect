@@ -22,7 +22,7 @@ mirror URLs do not need to preserve the archive filename. Feishu formatted links
 and plain URLs are both accepted.
 
 ```text
-/upgrade https://github.com/Eitan-S-23/cc-connect/releases/tag/fork-v1.5.1-beta.16%2Bupgrade-url.1
+/upgrade https://github.com/Eitan-S-23/cc-connect/releases/tag/fork-v1.5.1-beta.16%2Bupgrade-url.2
 /upgrade https://mirror.example.com/download?id=release-archive
 ```
 
