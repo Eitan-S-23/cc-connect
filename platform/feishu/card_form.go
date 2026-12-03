@@ -25,23 +25,34 @@ func isProviderNewCardCommand(action string) bool {
 func renderInputForm(form core.CardForm, sessionKey string) map[string]any {
 	var elements []map[string]any
 	for _, field := range form.Fields {
+		inputType := "text"
+		if field.Secret {
+			inputType = "password"
+		}
+		// The Feishu v1 input schema only accepts max_length in [1, 1000].
+		maxLength := field.MaxLength
+		if maxLength <= 0 || maxLength > 1000 {
+			maxLength = 1000
+		}
 		elements = append(elements, map[string]any{
 			"tag": "input", "name": field.Name,
 			"label": plainText(field.Label), "label_position": "top",
 			"placeholder": plainText(field.Placeholder), "width": "fill",
-			"required": field.Required, "max_length": field.MaxLength,
+			"required": field.Required, "max_length": maxLength, "input_type": inputType,
 		})
 	}
 	var columns []map[string]any
 	for i, btn := range []core.CardButton{form.Submit, form.Cancel} {
 		button := map[string]any{
 			"tag": "button", "name": "provider_form_cancel", "text": plainText(btn.Text),
-			"type": btn.Type, "width": "fill",
+			"type": btn.Type, "width": "fill", "action_type": "request",
 			"value": map[string]string{"action": btn.Value, "form_id": form.ID, "session_key": sessionKey},
 		}
 		if i == 0 {
 			button["name"] = "provider_form_submit"
-			button["form_action_type"] = "submit"
+			// renderCardMap emits the v1 schema, which uses action_type.
+			// https://open.feishu.cn/document/feishu-cards/card-components/containers/form-container
+			button["action_type"] = "form_submit"
 		}
 		columns = append(columns, map[string]any{
 			"tag": "column", "width": "weighted", "weight": 1,

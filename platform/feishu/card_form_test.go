@@ -16,7 +16,7 @@ func TestProviderFormRenderingUsesNativeNamedInputs(t *testing.T) {
 		Fields: []core.CardFormField{
 			{Name: "name", Label: "Provider 名称", Required: true, MaxLength: 64},
 			{Name: "base_url", Label: "API 地址", Required: true, MaxLength: 2048},
-			{Name: "api_key", Label: "API Key", Required: true, MaxLength: 8192},
+			{Name: "api_key", Label: "API Key", Required: true, Secret: true, MaxLength: 8192},
 			{Name: "model", Label: "模型（可选）", MaxLength: 200},
 		},
 		Submit: core.PrimaryBtn("保存", "cmd:/provider new submit"),
@@ -33,6 +33,12 @@ func TestProviderFormRenderingUsesNativeNamedInputs(t *testing.T) {
 		if field["tag"] != "input" || field["name"] != name || field["required"] != (i != 3) || field["label_position"] != "top" {
 			t.Fatalf("bad native input: %v", field)
 		}
+		if max, ok := field["max_length"].(int); !ok || max < 1 || max > 1000 {
+			t.Fatal("input length violates the published Feishu schema")
+		}
+		if name == "api_key" && field["input_type"] != "password" {
+			t.Fatal("API Key is not masked")
+		}
 		if _, ok := field["default_value"]; ok {
 			t.Fatal("input unexpectedly echoes a saved credential")
 		}
@@ -44,10 +50,10 @@ func TestProviderFormRenderingUsesNativeNamedInputs(t *testing.T) {
 		if value["form_id"] != form.ID || value["session_key"] != "feishu:chat:owner" {
 			t.Fatal("form callback lost its scope")
 		}
-		if i == 0 && button["form_action_type"] != "submit" {
+		if i == 0 && button["action_type"] != "form_submit" {
 			t.Fatal("Save does not submit input values")
 		}
-		if i == 1 && button["form_action_type"] == "submit" {
+		if i == 1 && button["action_type"] != "request" {
 			t.Fatal("Cancel must not validate required inputs")
 		}
 	}

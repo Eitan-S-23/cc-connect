@@ -120,11 +120,11 @@ func validateProviderForm(values map[string]string) (ProviderConfig, MsgKey) {
 			return prov, MsgProviderFormNameInvalid
 		}
 	}
-	if prov.APIKey == "" || len(prov.APIKey) > 8192 || strings.ContainsFunc(prov.APIKey, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+	if prov.APIKey == "" || len(prov.APIKey) > 1000 || strings.ContainsFunc(prov.APIKey, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
 		return prov, MsgProviderFormKeyInvalid
 	}
 	parsed, err := url.Parse(prov.BaseURL)
-	if err != nil || len(prov.BaseURL) > 2048 || parsed == nil ||
+	if err != nil || len(prov.BaseURL) > 1000 || parsed == nil ||
 		(parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Hostname() == "" ||
 		parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" ||
 		strings.ContainsFunc(prov.BaseURL, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
@@ -151,8 +151,8 @@ func (e *Engine) renderProviderNewForm(id string) *Card {
 			ID: id,
 			Fields: []CardFormField{
 				{Name: "name", Label: e.i18n.T(MsgProviderFormName), Placeholder: "my-api", Required: true, MaxLength: 64},
-				{Name: "base_url", Label: e.i18n.T(MsgProviderFormURL), Placeholder: "https://api.example.com/v1", Required: true, MaxLength: 2048},
-				{Name: "api_key", Label: e.i18n.T(MsgProviderFormKey), Placeholder: "sk-…", Required: true, MaxLength: 8192},
+				{Name: "base_url", Label: e.i18n.T(MsgProviderFormURL), Placeholder: "https://api.example.com/v1", Required: true, MaxLength: 1000},
+				{Name: "api_key", Label: e.i18n.T(MsgProviderFormKey), Placeholder: "sk-…", Required: true, Secret: true, MaxLength: 1000},
 				{Name: "model", Label: e.i18n.T(MsgProviderFormModel), Placeholder: e.i18n.T(MsgProviderFormModelHint), MaxLength: 200},
 			},
 			Submit: PrimaryBtn(e.i18n.T(MsgProviderFormSave), "cmd:/provider new submit"),

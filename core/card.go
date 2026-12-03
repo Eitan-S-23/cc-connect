@@ -82,6 +82,7 @@ type CardFormField struct {
 	Label       string
 	Placeholder string
 	Required    bool
+	Secret      bool
 	MaxLength   int
 }
 

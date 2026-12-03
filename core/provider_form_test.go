@@ -58,7 +58,7 @@ func TestProviderNewFormValidation(t *testing.T) {
 		{"name", "", MsgProviderFormNameInvalid}, {"name", "two words", MsgProviderFormNameInvalid},
 		{"name", "clear", MsgProviderFormNameInvalid}, {"name", "bad/name", MsgProviderFormNameInvalid},
 		{"name", strings.Repeat("a", 65), MsgProviderFormNameInvalid},
-		{"api_key", "", MsgProviderFormKeyInvalid}, {"api_key", "key\nwith-newline", MsgProviderFormKeyInvalid},
+		{"api_key", "", MsgProviderFormKeyInvalid}, {"api_key", strings.Repeat("k", 1001), MsgProviderFormKeyInvalid}, {"api_key", "key\nwith-newline", MsgProviderFormKeyInvalid},
 		{"base_url", "", MsgProviderFormURLInvalid}, {"base_url", "api.example.com/v1", MsgProviderFormURLInvalid},
 		{"base_url", "file:///tmp/key", MsgProviderFormURLInvalid}, {"base_url", "https://user:pass@api.example.com", MsgProviderFormURLInvalid},
 		{"base_url", "https://api.example.com/?key=secret", MsgProviderFormURLInvalid}, {"base_url", "https://api.example.com/#fragment", MsgProviderFormURLInvalid},

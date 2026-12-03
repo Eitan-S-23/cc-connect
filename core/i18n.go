@@ -2332,11 +2332,11 @@ var messages = map[MsgKey]map[Language]string{
 		LangSpanish:            "Nombre: 1–64 letras, dígitos, puntos, guiones o guiones bajos; clear está reservado.",
 	},
 	MsgProviderFormKeyInvalid: {
-		LangEnglish:            "API Key is required and cannot contain spaces or line breaks (maximum 8192 bytes).",
-		LangChinese:            "API Key 必填，内部不能有空格或换行，最长 8192 字节。",
-		LangTraditionalChinese: "API Key 必填，內部不可有空格或換行，最長 8192 位元組。",
-		LangJapanese:           "API Key は必須です。空白・改行は使用できません（最大8192バイト）。",
-		LangSpanish:            "API Key es obligatorio, sin espacios ni saltos de línea (máximo 8192 bytes).",
+		LangEnglish:            "API Key is required and cannot contain spaces or line breaks (maximum 1000 bytes).",
+		LangChinese:            "API Key 必填，内部不能有空格或换行，最长 1000 字节。",
+		LangTraditionalChinese: "API Key 必填，內部不可有空格或換行，最長 1000 位元組。",
+		LangJapanese:           "API Key は必須です。空白・改行は使用できません（最大1000バイト）。",
+		LangSpanish:            "API Key es obligatorio, sin espacios ni saltos de línea (máximo 1000 bytes).",
 	},
 	MsgProviderFormURLInvalid: {
 		LangEnglish:            "API address: enter a complete http:// or https:// URL without credentials, query parameters or fragments.",
