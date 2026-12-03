@@ -66,19 +66,37 @@ func TestProviderMenuIncludesTransferButtonsWithAndWithoutProviders(t *testing.T
 					t.Fatalf("missing/wrong %s menu entry for %s (empty=%v)", key, lang, empty)
 				}
 			}
-			found := false
+			wantRows := [][]string{
+				{"cmd:/provider import", "cmd:/provider export"},
+				{"cmd:/provider new", "cmd:/provider import --force"},
+				{"nav:/provider/add"}, {"nav:/help"},
+			}
+			var rows []CardActions
 			for _, element := range card.Elements {
-				if row, ok := element.(CardActions); ok && len(row.Buttons) == 3 && row.Buttons[0].Value == "cmd:/provider import" {
-					found = row.Layout == CardActionLayoutEqualColumns
-					for _, btn := range row.Buttons {
-						if btn.Type != "default" {
-							t.Fatal("transfer menu buttons have inconsistent styles")
-						}
-					}
+				if row, ok := element.(CardActions); ok {
+					rows = append(rows, row)
 				}
 			}
-			if !found {
-				t.Fatal("transfer buttons must share an equal-width row")
+			if len(rows) != len(wantRows) {
+				t.Fatalf("Provider menu has %d rows, want 4", len(rows))
+			}
+			for i, want := range wantRows {
+				if rows[i].Layout != CardActionLayoutEqualColumns || len(rows[i].Buttons) != len(want) {
+					t.Fatalf("wrong width/count for Provider row %d", i+1)
+				}
+				for j, action := range want {
+					btn := rows[i].Buttons[j]
+					if btn.Value != action {
+						t.Fatalf("Provider row %d button %d = %q, want %q", i+1, j+1, btn.Value, action)
+					}
+					style := "default"
+					if action == "cmd:/provider new" {
+						style = "primary"
+					}
+					if btn.Type != style {
+						t.Fatalf("wrong style for %s", action)
+					}
+				}
 			}
 		}
 	}

@@ -430,7 +430,8 @@ type Engine struct {
 	providerExportFunc      func() ([]byte, int, error)
 	providerImportFunc      func([][]byte) (*ProviderImportResult, error)
 	providerReplaceFunc     func([][]byte) (*ProviderImportResult, error)
-	providerForceImports    map[providerImportScope]time.Time // guarded by providerTransferMu
+	providerForceImports    map[providerImportScope]time.Time         // guarded by providerTransferMu
+	providerForms           map[providerImportScope]providerFormState // guarded by providerTransferMu
 	modelSaveFunc           func(model string) error
 
 	ttsSaveFunc func(mode string) error
@@ -1367,7 +1368,7 @@ func isPrivilegedCommandInvocation(cmdID string, args []string) bool {
 	switch cmdID {
 	case "provider":
 		sub = matchSubCommand(sub, providerSubcommands)
-		return sub == "export" || sub == "import"
+		return sub == "export" || sub == "import" || sub == "new"
 	case "notify", "autoretry", "relay":
 		return sub == "on" || sub == "off"
 	case "commands":
@@ -3046,6 +3047,15 @@ func (e *Engine) startMessageRecallMonitor(sessionKey string) context.CancelFunc
 }
 
 func (e *Engine) handleMessage(p Platform, msg *Message) {
+	// Native form submissions are configuration, never conversation content.
+	// Dispatch through the regular command policy before workspace or prompt handling.
+	if msg.Form != nil {
+		if msg.Content == "/provider new submit" || msg.Content == "/provider new cancel" {
+			e.handleCommand(p, msg, msg.Content)
+		}
+		return
+	}
+
 	if msg.Recalled {
 		e.cancelAutoRetry(msg.SessionKey)
 		e.handleMessageRecall(p, msg)
@@ -3152,7 +3162,7 @@ func (e *Engine) handleMessage(p Platform, msg *Message) {
 		e.handleCommand(p, msg, command)
 		return
 	}
-	if isProviderTransferCommand(content) {
+	if isProviderTransferCommand(content) || isProviderNewCommand(content) {
 		e.handleCommand(p, msg, content)
 		return
 	}
@@ -7404,7 +7414,7 @@ func (e *Engine) handleCommand(p Platform, msg *Message, raw string) bool {
 			e.cancelAutoRetry(msg.SessionKey)
 		}
 	case "provider":
-		if len(args) > 0 {
+		if len(args) > 0 && matchSubCommand(strings.ToLower(args[0]), providerSubcommands) != "new" {
 			e.cancelAutoRetry(msg.SessionKey)
 		}
 	case "model":
@@ -11567,6 +11577,9 @@ func (e *Engine) cmdProvider(p Platform, msg *Message, args []string) {
 		case "export":
 			e.cmdProviderExport(p, msg)
 			return
+		case "new":
+			e.cmdProviderNew(p, msg, args[1:])
+			return
 		case "import":
 			e.cmdProviderImport(p, msg, args[1:]...)
 			return
@@ -14401,7 +14414,8 @@ func (e *Engine) renderProviderCard(agent Agent) *Card {
 		cb := NewCard().Title(e.i18n.T(MsgCardTitleProvider), "indigo").
 			Markdown(e.i18n.T(MsgProviderNone))
 		e.addProviderTransferButtons(cb)
-		cb.Buttons(PrimaryBtn("➕ "+e.i18n.T(MsgCardTitleProviderAdd), "nav:/provider/add"), e.cardBackButton())
+		cb.ButtonsEqual(DefaultBtn("➕ "+e.i18n.T(MsgCardTitleProviderAdd), "nav:/provider/add"))
+		cb.ButtonsEqual(e.cardBackButton())
 		return cb.Build()
 	}
 
@@ -14435,7 +14449,8 @@ func (e *Engine) renderProviderCard(agent Agent) *Card {
 		cb.Select(e.i18n.T(MsgProviderSelectPlaceholder), opts, initVal)
 	}
 	e.addProviderTransferButtons(cb)
-	cb.Buttons(PrimaryBtn("➕ "+e.i18n.T(MsgCardTitleProviderAdd), "nav:/provider/add"), e.cardBackButton())
+	cb.ButtonsEqual(DefaultBtn("➕ "+e.i18n.T(MsgCardTitleProviderAdd), "nav:/provider/add"))
+	cb.ButtonsEqual(e.cardBackButton())
 	return cb.Build()
 }
 

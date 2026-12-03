@@ -17,7 +17,7 @@ type providerImportScope struct {
 }
 
 var providerSubcommands = []string{
-	"list", "add", "remove", "switch", "current", "clear", "reset", "none", "export", "import",
+	"list", "add", "remove", "switch", "current", "clear", "reset", "none", "export", "import", "new",
 }
 
 type ProviderImportResult struct {
@@ -43,6 +43,9 @@ func (e *Engine) addProviderTransferButtons(cb *CardBuilder) {
 	cb.ButtonsEqual(
 		DefaultBtn(e.i18n.T(MsgProviderImportButton), "cmd:/provider import"),
 		DefaultBtn(e.i18n.T(MsgProviderExportButton), "cmd:/provider export"),
+	)
+	cb.ButtonsEqual(
+		PrimaryBtn(e.i18n.T(MsgProviderNewButton), "cmd:/provider new"),
 		DefaultBtn(e.i18n.T(MsgProviderForceButton), "cmd:/provider import --force"),
 	)
 }

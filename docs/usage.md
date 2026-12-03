@@ -1422,3 +1422,15 @@ This option was added in PR #389.
 Send `/model refresh`, or click **Refresh list** in `/model`, to query the active provider immediately. Codex and Claude Code support this command. It bypasses configured/native lists and saves a successful response for subsequent `/model` commands and restarts. The current model and any running task remain unchanged. Manually registered models remain selectable.
 
 The provider must expose a compatible `/v1/models` endpoint. Both a root base URL and one already ending in `/v1` are accepted. A failed, empty or timed-out response retains the previous list and reports the reason. Switching providers or changing endpoint/auth settings selects a separate cache; run the command again to update it. The refreshed provider list can include gateway-specific models; select one compatible with your agent.
+
+### Add a Provider with a form
+
+In Feishu, open `/provider` and click **New**. Fill in the Provider name,
+API address (Base URL), API Key and optional model, then click **Save**.
+This action requires administrator permission. Validation errors leave your
+inputs in place; a successful save refreshes the list so you can select the
+new Provider. **Cancel** closes the form without saving.
+
+The menu uses four rows: **Import / Export**, **New / Force sync**,
+**Add Provider**, then **Back**. Add Provider retains preset selection and
+linking existing providers. On platforms without forms, use `/provider add`.
