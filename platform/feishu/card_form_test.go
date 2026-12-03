@@ -1,0 +1,157 @@
+package feishu
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/chenhg5/cc-connect/core"
+	"github.com/larksuite/oapi-sdk-go/v3/event/dispatcher/callback"
+)
+
+func TestProviderFormRenderingUsesNativeNamedInputs(t *testing.T) {
+	form := core.CardForm{
+		ID: "opaque-form-id",
+		Fields: []core.CardFormField{
+			{Name: "name", Label: "Provider 名称", Required: true, MaxLength: 64},
+			{Name: "base_url", Label: "API 地址", Required: true, MaxLength: 2048},
+			{Name: "api_key", Label: "API Key", Required: true, MaxLength: 8192},
+			{Name: "model", Label: "模型（可选）", MaxLength: 200},
+		},
+		Submit: core.PrimaryBtn("保存", "cmd:/provider new submit"),
+		Cancel: core.DefaultBtn("取消", "cmd:/provider new cancel"),
+	}
+	rendered := renderCardMap(core.NewCard().Form(form).Build(), "feishu:chat:owner")
+	native := rendered["elements"].([]map[string]any)[0]
+	if native["tag"] != "form" {
+		t.Fatal("missing native form container")
+	}
+	elements := native["elements"].([]map[string]any)
+	for i, name := range []string{"name", "base_url", "api_key", "model"} {
+		field := elements[i]
+		if field["tag"] != "input" || field["name"] != name || field["required"] != (i != 3) || field["label_position"] != "top" {
+			t.Fatalf("bad native input: %v", field)
+		}
+		if _, ok := field["default_value"]; ok {
+			t.Fatal("input unexpectedly echoes a saved credential")
+		}
+	}
+	columns := elements[4]["columns"].([]map[string]any)
+	for i, column := range columns {
+		button := column["elements"].([]map[string]any)[0]
+		value := button["value"].(map[string]string)
+		if value["form_id"] != form.ID || value["session_key"] != "feishu:chat:owner" {
+			t.Fatal("form callback lost its scope")
+		}
+		if i == 0 && button["form_action_type"] != "submit" {
+			t.Fatal("Save does not submit input values")
+		}
+		if i == 1 && button["form_action_type"] == "submit" {
+			t.Fatal("Cancel must not validate required inputs")
+		}
+	}
+}
+
+func TestProviderMenuRendersFourExplicitRows(t *testing.T) {
+	card := core.NewCard().ButtonsEqual(core.DefaultBtn("导入", "cmd:/provider import"), core.DefaultBtn("导出", "cmd:/provider export")).
+		ButtonsEqual(core.PrimaryBtn("New", "cmd:/provider new"), core.DefaultBtn("强制同步", "cmd:/provider import --force")).
+		ButtonsEqual(core.DefaultBtn("添加服务商", "nav:/provider/add")).ButtonsEqual(core.DefaultBtn("返回", "nav:/help")).Build()
+	rows := renderCardMap(card, "feishu:chat:owner")["elements"].([]map[string]any)
+	if len(rows) != 4 {
+		t.Fatalf("got %d rows, want 4", len(rows))
+	}
+	for i, count := range []int{2, 2, 1, 1} {
+		columns := rows[i]["columns"].([]map[string]any)
+		if rows[i]["tag"] != "column_set" || len(columns) != count {
+			t.Fatal("row layout depends on automatic wrapping")
+		}
+		for _, col := range columns {
+			button := col["elements"].([]map[string]any)[0]
+			if col["weight"] != 1 || button["width"] != "fill" {
+				t.Fatal("buttons must fill their equal-width columns")
+			}
+		}
+	}
+}
+
+func TestProviderFormCallbacksKeepValuesStructuredAndRetainInputsOnError(t *testing.T) {
+	for _, action := range []string{"submit", "invalid", "cancel"} {
+		t.Run(action, func(t *testing.T) {
+			platform, err := New(map[string]any{"app_id": "cli_fixture", "app_secret": "fixture", "enable_feishu_card": true, "allow_from": "owner"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := platform.(*interactivePlatform)
+			seen := make(chan *core.Message, 1)
+			p.handler = func(received core.Platform, msg *core.Message) {
+				seen <- msg
+				if action == "invalid" {
+					_ = received.Reply(context.Background(), msg.ReplyCtx, "API address is invalid")
+					return
+				}
+				cs := received.(core.CardSender)
+				_ = cs.ReplyCard(context.Background(), msg.ReplyCtx, core.NewCard().Title("Provider", "indigo").Markdown("Saved").Build())
+			}
+			suffix := "submit"
+			if action == "cancel" {
+				suffix = "cancel"
+			}
+			event := &callback.CardActionTriggerEvent{Event: &callback.CardActionTriggerRequest{
+				Operator: &callback.Operator{OpenID: "owner"},
+				Action: &callback.CallBackAction{
+					Value:     map[string]any{"action": "cmd:/provider new " + suffix, "form_id": "opaque-id", "session_key": "feishu:chat:someone-else"},
+					FormValue: map[string]any{"name": " new-api ", "base_url": " https://api.example.com/v1 ", "api_key": " fixture-secret-with-spaces ", "model": "model-1", "unexpected": "ignored"},
+				},
+				Context: &callback.Context{OpenChatID: "chat", OpenMessageID: "form-card"},
+			}}
+			resp, err := p.onCardAction(event)
+			if err != nil || resp == nil {
+				t.Fatalf("callback failed: %v", err)
+			}
+			msg := <-seen
+			if msg.Form == nil || msg.Form.ID != "opaque-id" || msg.SessionKey != "feishu:chat:owner" || msg.UserID != "owner" || msg.Content != "/provider new "+suffix {
+				t.Fatal("form lost clicker's identity or its structured payload")
+			}
+			if strings.Contains(msg.Content, "fixture-secret") {
+				t.Fatal("credential was converted into command text")
+			}
+			if suffix == "submit" && (msg.Form.Values["api_key"] != " fixture-secret-with-spaces " || len(msg.Form.Values) != 4) {
+				t.Fatal("native values were split or unknown fields were accepted")
+			}
+			if suffix == "cancel" && len(msg.Form.Values) != 0 {
+				t.Fatal("Cancel collected sensitive inputs")
+			}
+			if action == "invalid" {
+				if resp.Card != nil || resp.Toast == nil || resp.Toast.Type != "error" {
+					t.Fatal("invalid input must retain the original form and show feedback")
+				}
+			} else if resp.Card == nil {
+				t.Fatal("completed form was not replaced with the menu")
+			}
+			encoded, _ := json.Marshal(resp)
+			if strings.Contains(string(encoded), "fixture-secret") {
+				t.Fatal("callback response leaked credentials")
+			}
+		})
+	}
+}
+
+func TestProviderFormCallbackRejectsUnverifiedActors(t *testing.T) {
+	for _, actor := range []string{"guest", ""} {
+		platform, err := New(map[string]any{"app_id": "cli_fixture", "app_secret": "fixture", "enable_feishu_card": true, "allow_from": "owner"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := platform.(*interactivePlatform)
+		p.handler = func(core.Platform, *core.Message) { t.Error("disallowed actor reached form handler") }
+		resp, err := p.onCardAction(&callback.CardActionTriggerEvent{Event: &callback.CardActionTriggerRequest{
+			Operator: &callback.Operator{OpenID: actor},
+			Action:   &callback.CallBackAction{Value: map[string]any{"action": "cmd:/provider new submit", "form_id": "opaque-id", "session_key": "feishu:chat:owner"}},
+			Context:  &callback.Context{OpenChatID: "chat", OpenMessageID: "card"},
+		}})
+		if err != nil || resp != nil {
+			t.Fatal("disallowed form callback should be ignored")
+		}
+	}
+}

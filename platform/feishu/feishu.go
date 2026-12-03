@@ -129,6 +129,7 @@ type replyContext struct {
 	sessionKey      string
 	bootstrapThread bool
 	privateChat     bool
+	formResult      chan cardFormResult
 }
 
 type Platform struct {
@@ -906,7 +907,7 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 	if event.Event.Operator != nil {
 		userID = event.Event.Operator.OpenID
 	}
-	providerTransfer := isProviderTransferCardCommand(actionVal)
+	providerTransfer := isProviderTransferCardCommand(actionVal) || isProviderNewCardCommand(actionVal)
 	requiresActor := providerTransfer || strings.HasPrefix(actionVal, "act:/notify") || strings.HasPrefix(actionVal, "nav:/notify") ||
 		strings.HasPrefix(actionVal, "act:/relay") || strings.HasPrefix(actionVal, "nav:/relay") ||
 		strings.HasPrefix(actionVal, "act:/autoretry") || strings.HasPrefix(actionVal, "nav:/autoretry") ||
@@ -932,6 +933,10 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 		if !p.threadIsolation || !strings.HasPrefix(sessionKey, p.tag()+":"+chatID+":root:") {
 			sessionKey = p.makeSessionKey(nil, chatID, userID)
 		}
+	}
+
+	if actionVal == "cmd:/provider new submit" || actionVal == "cmd:/provider new cancel" {
+		return p.onCardFormSubmit(event, actionVal, sessionKey, userID, chatID, messageID)
 	}
 
 	// nav: / act: — synchronous card update
@@ -3106,6 +3111,10 @@ func (p *Platform) Reply(ctx context.Context, rctx any, content string) error {
 	rc, ok := rctx.(replyContext)
 	if !ok {
 		return fmt.Errorf("%s: invalid reply context type %T", p.tag(), rctx)
+	}
+	if rc.formResult != nil {
+		rc.formResult <- cardFormResult{message: content}
+		return nil
 	}
 
 	content = p.resolveMentionsInContent(ctx, rc.chatID, content)

@@ -23,6 +23,10 @@ func (p *interactivePlatform) ReplyCard(ctx context.Context, rctx any, card *cor
 	if !ok {
 		return fmt.Errorf("%s: invalid reply context type %T", p.tag(), rctx)
 	}
+	if rc.formResult != nil {
+		rc.formResult <- cardFormResult{card: card}
+		return nil
+	}
 
 	cardJSON := renderCard(card, rc.sessionKey)
 	if !p.shouldUseThreadOrReplyAPI(rc) {
@@ -64,6 +68,10 @@ func (p *interactivePlatform) RefreshCard(ctx context.Context, sessionKey string
 		return fmt.Errorf("%s: no tracked card messageID for session %q", p.tag(), sessionKey)
 	}
 
+	return p.patchFormCard(ctx, msgID, card, sessionKey)
+}
+
+func (p *Platform) patchFormCard(ctx context.Context, msgID string, card *core.Card, sessionKey string) error {
 	cardJSON := renderCard(card, sessionKey)
 	req := larkim.NewPatchMessageReqBuilder().
 		MessageId(msgID).
@@ -115,6 +123,8 @@ func renderCardMap(card *core.Card, sessionKey string) map[string]any {
 	var elements []map[string]any
 	for _, elem := range card.Elements {
 		switch e := elem.(type) {
+		case core.CardForm:
+			elements = append(elements, renderInputForm(e, sessionKey))
 		case core.CardMarkdown:
 			elements = append(elements, map[string]any{
 				"tag":     "markdown",

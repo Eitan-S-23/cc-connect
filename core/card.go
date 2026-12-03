@@ -68,6 +68,25 @@ type CardSelectOption struct {
 	Value string
 }
 
+// CardForm is a native input form. Secrets travel only in CardFormSubmission,
+// never in button values, markdown, or a generated slash command.
+type CardForm struct {
+	ID     string
+	Fields []CardFormField
+	Submit CardButton
+	Cancel CardButton
+}
+
+type CardFormField struct {
+	Name        string
+	Label       string
+	Placeholder string
+	Required    bool
+	MaxLength   int
+}
+
+func (CardForm) cardElement() {}
+
 func (CardMarkdown) cardElement() {}
 func (CardDivider) cardElement()  {}
 func (CardActions) cardElement()  {}
@@ -201,6 +220,12 @@ func (b *CardBuilder) Select(placeholder string, options []CardSelectOption, ini
 	return b
 }
 
+// Form appends a native input form for platforms implementing CardFormSender.
+func (b *CardBuilder) Form(form CardForm) *CardBuilder {
+	b.card.Elements = append(b.card.Elements, form)
+	return b
+}
+
 // Note appends a footnote element.
 func (b *CardBuilder) Note(text string) *CardBuilder {
 	if text != "" {
@@ -281,7 +306,7 @@ func (c *Card) RenderText() string {
 func (c *Card) HasButtons() bool {
 	for _, elem := range c.Elements {
 		switch elem.(type) {
-		case CardActions, CardListItem, CardSelect:
+		case CardActions, CardListItem, CardSelect, CardForm:
 			return true
 		}
 	}

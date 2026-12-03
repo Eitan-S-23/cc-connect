@@ -10,7 +10,7 @@ import (
 )
 
 func TestProviderTransferMenuCallbacksRequireAllowedActor(t *testing.T) {
-	for _, command := range []string{"/provider import", "/provider export", "/provider import --force"} {
+	for _, command := range []string{"/provider import", "/provider export", "/provider import --force", "/provider new"} {
 		for _, tc := range []struct {
 			name, actor, allowFrom, allowChat string
 			missingOperator, allowed          bool
@@ -121,12 +121,11 @@ func TestProviderTransferMenuRenderingKeepsCommandCallbacks(t *testing.T) {
 	card := core.NewCard().ButtonsEqual(
 		core.DefaultBtn("导入", "cmd:/provider import"),
 		core.DefaultBtn("导出", "cmd:/provider export"),
-		core.DefaultBtn("强制同步", "cmd:/provider import --force"),
 	).Build()
 	rendered := renderCardMap(card, "feishu:chat:owner")
 	row := rendered["elements"].([]map[string]any)[0]
 	columns := row["columns"].([]map[string]any)
-	if len(columns) != 3 || row["flex_mode"] != "none" {
+	if len(columns) != 2 || row["flex_mode"] != "bisect" {
 		t.Fatal("transfer controls must occupy one equal-width row")
 	}
 	for _, column := range columns {

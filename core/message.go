@@ -404,6 +404,13 @@ type LocationAttachment struct {
 	ProximityAlertRadius int     // maximum distance for proximity alerts in meters (optional)
 }
 
+// CardFormSubmission carries native form values separately from command text.
+// It must never be forwarded to an agent or included in message history/logs.
+type CardFormSubmission struct {
+	ID     string
+	Values map[string]string
+}
+
 // Message represents a unified incoming message from any platform.
 type Message struct {
 	SessionKey    string // unique key for user context, e.g. "feishu:{chatID}:{userID}"
@@ -415,6 +422,7 @@ type Message struct {
 	UserName      string
 	ChatName      string // human-readable chat/group name (optional)
 	Content       string
+	Form          *CardFormSubmission
 	Images        []ImageAttachment   // attached images (if any)
 	Files         []FileAttachment    // attached files (if any)
 	Audio         *AudioAttachment    // voice message (if any)

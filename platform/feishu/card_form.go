@@ -1,0 +1,105 @@
+package feishu
+
+import (
+	"context"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/chenhg5/cc-connect/core"
+	"github.com/larksuite/oapi-sdk-go/v3/event/dispatcher/callback"
+)
+
+func (*interactivePlatform) SupportsCardForms() bool { return true }
+
+type cardFormResult struct {
+	card    *core.Card
+	message string
+}
+
+func isProviderNewCardCommand(action string) bool {
+	args := strings.Fields(strings.TrimPrefix(action, "cmd:"))
+	return strings.HasPrefix(action, "cmd:") && len(args) >= 2 && args[0] == "/provider" && args[1] == "new"
+}
+
+func renderInputForm(form core.CardForm, sessionKey string) map[string]any {
+	var elements []map[string]any
+	for _, field := range form.Fields {
+		elements = append(elements, map[string]any{
+			"tag": "input", "name": field.Name,
+			"label": plainText(field.Label), "label_position": "top",
+			"placeholder": plainText(field.Placeholder), "width": "fill",
+			"required": field.Required, "max_length": field.MaxLength,
+		})
+	}
+	var columns []map[string]any
+	for i, btn := range []core.CardButton{form.Submit, form.Cancel} {
+		button := map[string]any{
+			"tag": "button", "name": "provider_form_cancel", "text": plainText(btn.Text),
+			"type": btn.Type, "width": "fill",
+			"value": map[string]string{"action": btn.Value, "form_id": form.ID, "session_key": sessionKey},
+		}
+		if i == 0 {
+			button["name"] = "provider_form_submit"
+			button["form_action_type"] = "submit"
+		}
+		columns = append(columns, map[string]any{
+			"tag": "column", "width": "weighted", "weight": 1,
+			"elements": []map[string]any{button},
+		})
+	}
+	elements = append(elements, map[string]any{"tag": "column_set", "flex_mode": "bisect", "columns": columns})
+	return map[string]any{"tag": "form", "name": "provider_new_form", "elements": elements}
+}
+
+// Text replies become validation toasts, leaving every native input untouched.
+// A successful submit/cancel replaces the form with the updated Provider menu.
+func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, action, sessionKey, userID, chatID, messageID string) (*callback.CardActionTriggerResponse, error) {
+	id, _ := event.Event.Action.Value["form_id"].(string)
+	values := make(map[string]string)
+	if action == "cmd:/provider new submit" {
+		for _, name := range []string{"name", "base_url", "api_key", "model"} {
+			values[name], _ = event.Event.Action.FormValue[name].(string)
+		}
+	}
+	done := make(chan cardFormResult, 1)
+	rc := replyContext{messageID: messageID, chatID: chatID, sessionKey: sessionKey, formResult: done}
+	go p.dispatchCoreMessage(&core.Message{
+		SessionKey: sessionKey, Platform: p.platformName, UserID: userID,
+		Content: strings.TrimPrefix(action, "cmd:"), ReplyCtx: rc,
+		Form: &core.CardFormSubmission{ID: id, Values: values},
+	})
+	select {
+	case result := <-done:
+		return cardFormResponse(result, sessionKey), nil
+	case <-time.After(cardNavTimeout):
+		go func() {
+			select {
+			case result := <-done:
+				// Address this exact form message, not whichever card was clicked last.
+				rc.formResult = nil
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				var err error
+				if result.card != nil {
+					err = p.patchFormCard(ctx, messageID, result.card, sessionKey)
+				} else {
+					err = p.Reply(ctx, rc, result.message)
+				}
+				if err != nil {
+					slog.Warn(p.tag() + ": form feedback delivery failed")
+				}
+			case <-time.After(2 * time.Minute):
+				slog.Warn(p.tag() + ": form submission timed out")
+			}
+		}()
+		return &callback.CardActionTriggerResponse{Toast: &callback.Toast{Type: "info", Content: "⏳ …"}}, nil
+	}
+}
+
+func cardFormResponse(result cardFormResult, sessionKey string) *callback.CardActionTriggerResponse {
+	if result.card != nil {
+		return &callback.CardActionTriggerResponse{Card: &callback.Card{Type: "raw", Data: renderCardMap(result.card, sessionKey)}}
+	}
+	return &callback.CardActionTriggerResponse{Toast: &callback.Toast{Type: "error", Content: result.message}}
+}

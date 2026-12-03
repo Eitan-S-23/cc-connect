@@ -303,6 +303,25 @@ const (
 	MsgProviderLinkGlobal        MsgKey = "provider_link_global"
 	MsgProviderLinked            MsgKey = "provider_linked"
 
+	MsgProviderNewButton                MsgKey = "provider_new_button"
+	MsgProviderFormTitle                MsgKey = "provider_form_title"
+	MsgProviderFormHint                 MsgKey = "provider_form_hint"
+	MsgProviderFormName                 MsgKey = "provider_form_name"
+	MsgProviderFormURL                  MsgKey = "provider_form_u_r_l"
+	MsgProviderFormKey                  MsgKey = "provider_form_key"
+	MsgProviderFormModel                MsgKey = "provider_form_model"
+	MsgProviderFormModelHint            MsgKey = "provider_form_model_hint"
+	MsgProviderFormSave                 MsgKey = "provider_form_save"
+	MsgProviderFormCancel               MsgKey = "provider_form_cancel"
+	MsgProviderFormUnsupported          MsgKey = "provider_form_unsupported"
+	MsgProviderFormExpired              MsgKey = "provider_form_expired"
+	MsgProviderFormDuplicate            MsgKey = "provider_form_duplicate"
+	MsgProviderFormSaveFailed           MsgKey = "provider_form_save_failed"
+	MsgProviderFormSaved                MsgKey = "provider_form_saved"
+	MsgProviderFormNameInvalid          MsgKey = "provider_form_name_invalid"
+	MsgProviderFormKeyInvalid           MsgKey = "provider_form_key_invalid"
+	MsgProviderFormURLInvalid           MsgKey = "provider_form_u_r_l_invalid"
+	MsgProviderFormModelInvalid         MsgKey = "provider_form_model_invalid"
 	MsgProviderImportButton             MsgKey = "provider_import_button"
 	MsgProviderExportButton             MsgKey = "provider_export_button"
 	MsgProviderForceButton              MsgKey = "provider_force_button"
@@ -2199,6 +2218,139 @@ var messages = map[MsgKey]map[Language]string{
 		LangTraditionalChinese: "❌ 沒有活躍會話，請先傳送訊息或切換到一個會話。",
 		LangJapanese:           "❌ アクティブなセッションがありません。メッセージを送信するかセッションに切り替えてください。",
 		LangSpanish:            "❌ No hay sesión activa. Envía un mensaje primero o cambia a una sesión.",
+	},
+	MsgProviderNewButton: {
+		LangEnglish:            "New",
+		LangChinese:            "New",
+		LangTraditionalChinese: "New",
+		LangJapanese:           "New",
+		LangSpanish:            "New",
+	},
+	MsgProviderFormTitle: {
+		LangEnglish:            "New Provider",
+		LangChinese:            "新增 Provider",
+		LangTraditionalChinese: "新增 Provider",
+		LangJapanese:           "プロバイダーを作成",
+		LangSpanish:            "Nuevo proveedor",
+	},
+	MsgProviderFormHint: {
+		LangEnglish:            "Fill in the fields, then save. You can select the new provider from the Provider menu.",
+		LangChinese:            "填写以下配置后保存，即可在 Provider 列表中选择。",
+		LangTraditionalChinese: "填寫以下設定後儲存，即可在 Provider 清單中選擇。",
+		LangJapanese:           "入力して保存すると、Provider メニューから選択できます。",
+		LangSpanish:            "Completa los campos y guarda. Después podrás seleccionarlo en el menú Provider.",
+	},
+	MsgProviderFormName: {
+		LangEnglish:            "Provider name",
+		LangChinese:            "Provider 名称",
+		LangTraditionalChinese: "Provider 名稱",
+		LangJapanese:           "プロバイダー名",
+		LangSpanish:            "Nombre del proveedor",
+	},
+	MsgProviderFormURL: {
+		LangEnglish:            "API address (Base URL)",
+		LangChinese:            "API 地址（Base URL）",
+		LangTraditionalChinese: "API 位址（Base URL）",
+		LangJapanese:           "API アドレス（Base URL）",
+		LangSpanish:            "Dirección de API (Base URL)",
+	},
+	MsgProviderFormKey: {
+		LangEnglish:            "API Key",
+		LangChinese:            "API Key",
+		LangTraditionalChinese: "API Key",
+		LangJapanese:           "API Key",
+		LangSpanish:            "API Key",
+	},
+	MsgProviderFormModel: {
+		LangEnglish:            "Model (optional)",
+		LangChinese:            "模型（可选）",
+		LangTraditionalChinese: "模型（選填）",
+		LangJapanese:           "モデル（任意）",
+		LangSpanish:            "Modelo (opcional)",
+	},
+	MsgProviderFormModelHint: {
+		LangEnglish:            "Leave blank to use the default model",
+		LangChinese:            "留空使用默认模型",
+		LangTraditionalChinese: "留空使用預設模型",
+		LangJapanese:           "空欄なら既定のモデルを使用",
+		LangSpanish:            "Vacío para usar el modelo predeterminado",
+	},
+	MsgProviderFormSave: {
+		LangEnglish:            "Save",
+		LangChinese:            "保存",
+		LangTraditionalChinese: "儲存",
+		LangJapanese:           "保存",
+		LangSpanish:            "Guardar",
+	},
+	MsgProviderFormCancel: {
+		LangEnglish:            "Cancel",
+		LangChinese:            "取消",
+		LangTraditionalChinese: "取消",
+		LangJapanese:           "キャンセル",
+		LangSpanish:            "Cancelar",
+	},
+	MsgProviderFormUnsupported: {
+		LangEnglish:            "This platform does not support input forms. Use /provider add to add a provider.",
+		LangChinese:            "当前平台不支持输入表单，请使用 /provider add 添加。",
+		LangTraditionalChinese: "目前平台不支援輸入表單，請使用 /provider add 新增。",
+		LangJapanese:           "このプラットフォームでは入力フォームを使用できません。/provider add を使用してください。",
+		LangSpanish:            "Esta plataforma no admite formularios. Usa /provider add.",
+	},
+	MsgProviderFormExpired: {
+		LangEnglish:            "This form has expired, was completed, or belongs to another user. Click New again.",
+		LangChinese:            "此表单已过期、已完成或不属于你，请重新点击 New。",
+		LangTraditionalChinese: "此表單已過期、已完成或不屬於你，請重新點擊 New。",
+		LangJapanese:           "このフォームは期限切れ、完了済み、または別のユーザーのものです。New を押してください。",
+		LangSpanish:            "El formulario caducó, ya se completó o pertenece a otro usuario. Pulsa New de nuevo.",
+	},
+	MsgProviderFormDuplicate: {
+		LangEnglish:            "Provider name already exists. Choose another name.",
+		LangChinese:            "Provider 名称已存在，请换一个名称。",
+		LangTraditionalChinese: "Provider 名稱已存在，請使用其他名稱。",
+		LangJapanese:           "同じプロバイダー名が存在します。別の名前を入力してください。",
+		LangSpanish:            "Ya existe un proveedor con ese nombre. Elige otro.",
+	},
+	MsgProviderFormSaveFailed: {
+		LangEnglish:            "Could not save the configuration. Nothing was added. Please retry.",
+		LangChinese:            "配置保存失败，尚未新增，请重试。",
+		LangTraditionalChinese: "設定儲存失敗，尚未新增，請重試。",
+		LangJapanese:           "設定を保存できませんでした。追加されていません。再試行してください。",
+		LangSpanish:            "No se pudo guardar la configuración. No se añadió nada. Inténtalo de nuevo.",
+	},
+	MsgProviderFormSaved: {
+		LangEnglish:            "✅ Provider saved. Select it below to activate.",
+		LangChinese:            "✅ Provider 已保存，可在下方选择并启用。",
+		LangTraditionalChinese: "✅ Provider 已儲存，可在下方選擇並啟用。",
+		LangJapanese:           "✅ プロバイダーを保存しました。以下から選択して有効にしてください。",
+		LangSpanish:            "✅ Proveedor guardado. Selecciónalo abajo para activarlo.",
+	},
+	MsgProviderFormNameInvalid: {
+		LangEnglish:            "Provider name: use 1–64 letters, digits, dots, hyphens or underscores; \"clear\" is reserved.",
+		LangChinese:            "Provider 名称：请使用 1–64 个字母、汉字、数字、点、短横线或下划线，不能使用保留名称 clear。",
+		LangTraditionalChinese: "Provider 名稱：請使用 1–64 個字母、漢字、數字、點、連字號或底線，不可使用保留名稱 clear。",
+		LangJapanese:           "名前は1～64文字の文字・数字・ドット・ハイフン・アンダースコアを使用してください。clear は予約語です。",
+		LangSpanish:            "Nombre: 1–64 letras, dígitos, puntos, guiones o guiones bajos; clear está reservado.",
+	},
+	MsgProviderFormKeyInvalid: {
+		LangEnglish:            "API Key is required and cannot contain spaces or line breaks (maximum 8192 bytes).",
+		LangChinese:            "API Key 必填，内部不能有空格或换行，最长 8192 字节。",
+		LangTraditionalChinese: "API Key 必填，內部不可有空格或換行，最長 8192 位元組。",
+		LangJapanese:           "API Key は必須です。空白・改行は使用できません（最大8192バイト）。",
+		LangSpanish:            "API Key es obligatorio, sin espacios ni saltos de línea (máximo 8192 bytes).",
+	},
+	MsgProviderFormURLInvalid: {
+		LangEnglish:            "API address: enter a complete http:// or https:// URL without credentials, query parameters or fragments.",
+		LangChinese:            "API 地址：请填写完整的 http:// 或 https:// 地址，不要包含账号密码、查询参数或 # 片段。",
+		LangTraditionalChinese: "API 位址：請填寫完整的 http:// 或 https:// 位址，不要包含帳號密碼、查詢參數或 # 片段。",
+		LangJapanese:           "API アドレスは完全な http:// または https:// URL を入力してください。認証情報・クエリ・フラグメントは使用できません。",
+		LangSpanish:            "Dirección de API: URL completa http:// o https://, sin credenciales, parámetros de consulta ni fragmentos.",
+	},
+	MsgProviderFormModelInvalid: {
+		LangEnglish:            "Model: use a model ID without spaces or line breaks (maximum 200 bytes), or leave blank.",
+		LangChinese:            "模型：请填写不含空格或换行的模型 ID（最长 200 字节），也可留空。",
+		LangTraditionalChinese: "模型：請填寫不含空格或換行的模型 ID（最長 200 位元組），亦可留空。",
+		LangJapanese:           "モデルIDに空白・改行は使用できません（最大200バイト）。空欄でも構いません。",
+		LangSpanish:            "Modelo: ID sin espacios ni saltos de línea (máximo 200 bytes), o déjalo vacío.",
 	},
 	MsgProviderImportButton: {
 		LangEnglish:            "Import",

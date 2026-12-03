@@ -2959,3 +2959,7 @@ func TestCUJ_P1_ProviderExportForwardImportAndRepeat(t *testing.T) {
 func TestCUJ_P2_ProviderForceImportForwardReplacesThenReturnsToMerge(t *testing.T) {
 	runProviderForceTransferJourney(t)
 }
+
+func TestCUJ_F6_ProviderNewFormValidateSaveAndSwitch(t *testing.T) {
+	runProviderFormJourney(t)
+}
