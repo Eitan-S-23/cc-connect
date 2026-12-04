@@ -139,7 +139,7 @@ func TestRelayCompletionSurvivesManagerRestart(t *testing.T) {
 	if err := f.rm.Close(); err != nil {
 		t.Fatal(err)
 	}
-	recovered := NewRelayManager(strings.TrimSuffix(f.rm.livePath, "/relay_live.json"))
+	recovered := NewRelayManager(filepath.Dir(f.rm.livePath))
 	defer func() { _ = recovered.Close() }()
 	recovered.RegisterEngine("a", f.a)
 	f.pa.mu.Lock()

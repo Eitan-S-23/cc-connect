@@ -313,6 +313,11 @@ func TestRelayLiveSwitchIsGlobalPersistentAndDoesNotInterrupt(t *testing.T) {
 		t.Fatal("switch not global")
 	}
 	loaded := NewRelayManager(filepath.Dir(f.rm.livePath))
+	t.Cleanup(func() {
+		if err := loaded.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	loaded.SetLiveDefault(true)
 	if loaded.LiveEnabled() {
 		t.Fatal("explicit off lost after restart")
@@ -639,6 +644,11 @@ func TestRelayLiveCorruptSettingsNeverFallBackToLegacy(t *testing.T) {
 		t.Fatal(err)
 	}
 	rm := NewRelayManager(dir)
+	t.Cleanup(func() {
+		if err := rm.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	if err := rm.SetLiveEnabled(false); err == nil {
 		t.Fatal("overwrote corrupt state")
 	}

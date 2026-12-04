@@ -77,6 +77,11 @@ func TestRelayLive_FeishuCardReadinessAndMutualBindings(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	rm := core.NewRelayManager(t.TempDir())
+	t.Cleanup(func() {
+		if err := rm.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	type peer struct {
 		name, key string
 		p         core.Platform

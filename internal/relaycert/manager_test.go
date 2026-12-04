@@ -20,6 +20,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -108,8 +109,15 @@ func TestLifecycleRenewalFailureHotReloadExpiryAndRestart(t *testing.T) {
 	if _, err = restored.GetCertificate(nil); err == nil {
 		t.Fatal("expired TLS accepted")
 	}
-	if stat, err := os.Stat(filepath.Join(dir, "current.json")); err != nil || stat.Mode().Perm()&0077 != 0 {
-		t.Fatal("unprotected private key", err)
+	stat, err := os.Stat(filepath.Join(dir, "current.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Windows reports synthetic Unix permission bits. Certificate storage uses
+	// the data directory's inherited DACL there; deployment must restrict that
+	// directory as documented. The lifecycle assertions above run on both OSes.
+	if runtime.GOOS != "windows" && stat.Mode().Perm()&0077 != 0 {
+		t.Fatalf("unprotected private key: %v", stat.Mode().Perm())
 	}
 }
 func TestImportedCertificateHotReloadAndWrongIdentity(t *testing.T) {

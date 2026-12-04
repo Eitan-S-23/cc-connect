@@ -48,6 +48,13 @@ GitHub 登录缺少新增工作流的 `workflow` scope，因此发布分支复�
 Windows 全仓验证及 Release 工作流，不新增工作流文件；功能源码和测试与开发归档一致。
 本报告记录开发时的本地验证；远端检查与发布结论以对应 PR、Actions 和 Release 为准。
 
+首次 Windows CI（run `47375833712`）发现五个测试可移植性问题：三个持久任务库
+未在测试清理中关闭、重启测试使用 `/` 拼接路径、证书测试将 Unix mode 当作
+Windows ACL。发布分支补齐关闭、使用 `filepath.Dir`，并只在 Unix 检查 mode；
+Windows 仍完整执行证书保存、续期、重载和过期拒绝断言。Windows 数据目录 DACL
+保持部署时的明确前置条件，不以测试通过声称已完成实际 ACL 验收。
+功能源码未因这些测试修正而改变；最终 Windows 结论以修正提交的 Actions 为准。
+
 ## 行为证据与回归
 
 - `relay-regression-before.log`：在原基线复现等待超时后来源丢失通知、目标平台最终发送失败覆盖执行结果。
