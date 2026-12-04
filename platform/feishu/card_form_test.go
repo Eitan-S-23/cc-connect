@@ -10,6 +10,21 @@ import (
 	"github.com/larksuite/oapi-sdk-go/v3/event/dispatcher/callback"
 )
 
+func TestRelaySetupFormPrefillsOnlyNonSecretFields(t *testing.T) {
+	form := core.CardForm{ID: "setup", Fields: []core.CardFormField{
+		{Name: "mode", DefaultValue: "cloudstudio"},
+		{Name: "port", DefaultValue: "9000"},
+		{Name: "invitation", Secret: true, DefaultValue: "must-not-render"},
+	}}
+	inputs := renderInputForm(form, "session")["elements"].([]map[string]any)
+	if inputs[0]["default_value"] != "cloudstudio" || inputs[1]["default_value"] != "9000" {
+		t.Fatal("listener setup lost its editable defaults")
+	}
+	if _, exists := inputs[2]["default_value"]; exists {
+		t.Fatal("secret field was prefilled")
+	}
+}
+
 func TestProviderFormRenderingUsesNativeNamedInputs(t *testing.T) {
 	form := core.CardForm{
 		ID: "opaque-form-id",

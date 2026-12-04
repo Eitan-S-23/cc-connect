@@ -34,12 +34,16 @@ func renderInputForm(form core.CardForm, sessionKey string) map[string]any {
 		if maxLength <= 0 || maxLength > 1000 {
 			maxLength = 1000
 		}
-		elements = append(elements, map[string]any{
+		input := map[string]any{
 			"tag": "input", "name": field.Name,
 			"label": plainText(field.Label), "label_position": "top",
 			"placeholder": plainText(field.Placeholder), "width": "fill",
 			"required": field.Required, "max_length": maxLength, "input_type": inputType,
-		})
+		}
+		if field.DefaultValue != "" && !field.Secret {
+			input["default_value"] = field.DefaultValue
+		}
+		elements = append(elements, input)
 	}
 	var columns []map[string]any
 	for i, btn := range []core.CardButton{form.Submit, form.Cancel} {

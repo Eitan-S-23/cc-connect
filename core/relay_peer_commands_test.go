@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
+	"net"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -11,6 +13,143 @@ import (
 
 	"github.com/chenhg5/cc-connect/internal/relaypeer"
 )
+
+type peerSetupPlatform struct {
+	stubCardPlatform
+	files   []FileAttachment
+	fileErr error
+}
+
+func (*peerSetupPlatform) SupportsCardForms() bool { return true }
+func (*peerSetupPlatform) IsPrivateChat(ctx any) bool {
+	c, ok := ctx.(liveTestContext)
+	return ok && c.private
+}
+func (p *peerSetupPlatform) SendFile(_ context.Context, _ any, file FileAttachment) error {
+	if p.fileErr != nil {
+		return p.fileErr
+	}
+	p.files = append(p.files, file)
+	return nil
+}
+func (p *peerSetupPlatform) lastCard(t *testing.T) *Card {
+	t.Helper()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.repliedCards) == 0 {
+		t.Fatalf("no card received; replies: %v", p.getSent())
+	}
+	return p.repliedCards[len(p.repliedCards)-1]
+}
+
+func TestRelayPeerMenuFullWidthButtons(t *testing.T) {
+	f := newLiveFixture(t)
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	rows := 0
+	for _, element := range f.b.peerMenu().Elements {
+		if row, ok := element.(CardActions); ok {
+			rows++
+			if len(row.Buttons) != 1 || row.Layout != CardActionLayoutEqualColumns {
+				t.Fatal("instance actions must each occupy a full-width row on small screens")
+			}
+		}
+	}
+	if rows != 7 {
+		t.Fatalf("got %d action rows, want 7", rows)
+	}
+}
+
+func runPeerFirstInviteJourney(t *testing.T) {
+	for _, deliveryFailure := range []bool{false, true} {
+		t.Run(map[bool]string{false: "delivery", true: "retry_delivery"}[deliveryFailure], func(t *testing.T) {
+			runPeerInviteSetup(t, deliveryFailure)
+		})
+	}
+}
+
+func runPeerInviteSetup(t *testing.T, deliveryFailure bool) {
+	t.Setenv("X_IDE_SPACE_KEY", "fixture")
+	t.Setenv("IDE_APP_ACCESS_URL_DOMAIN", "app.cloudstudio.work")
+	t.Setenv("X_IDE_SPACE_REGION", "")
+	t.Setenv("X_IDE_SPACE_HOST", "")
+	f := newLiveFixture(t)
+	p := &peerSetupPlatform{stubCardPlatform: stubCardPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}}}
+	f.b.platforms = []Platform{p}
+	msg := Message{Platform: "test", SessionKey: "test:b-chat:admin", UserID: "admin", ReplyCtx: liveTestContext{key: "test:b-chat:admin", private: true}}
+	send := func(command string, form *CardFormSubmission) {
+		m := msg
+		m.Content, m.Form = command, form
+		f.b.ReceiveMessage(p, &m)
+	}
+	send("/relay peer", nil)
+	menu := p.lastCard(t)
+	button, ok := findCardAction(menu, "cmd:/relay peer invite")
+	if !ok {
+		t.Fatal("instance menu has no invitation action")
+	}
+	send(strings.TrimPrefix(button.Value, "cmd:"), nil)
+	setup := p.lastCard(t)
+	var form CardForm
+	for _, element := range setup.Elements {
+		if value, ok := element.(CardForm); ok {
+			form = value
+		}
+	}
+	if form.ID == "" || len(p.files) != 0 {
+		t.Fatalf("first invitation must guide endpoint setup; replies: %v", p.getSent())
+	}
+	defaults := map[string]string{}
+	for _, field := range form.Fields {
+		defaults[field.Name] = field.DefaultValue
+	}
+	if defaults["mode"] != "cloudstudio" || defaults["port"] != "9000" || defaults["alias"] == "" || defaults["url"] != "" {
+		t.Fatal("Cloud Studio setup should prefill editable settings and derive the URL from the submitted port")
+	}
+	// Choose an available port, just as a user may change the suggested port.
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, port, _ := net.SplitHostPort(listener.Addr().String())
+	_ = listener.Close()
+	if deliveryFailure {
+		p.fileErr = errors.New("fixture attachment delivery unavailable")
+	}
+	send(strings.TrimPrefix(form.Submit.Value, "cmd:"), &CardFormSubmission{ID: form.ID, Values: map[string]string{"alias": "studio", "mode": "cloudstudio", "port": port, "url": ""}})
+	if deliveryFailure {
+		menu = p.lastCard(t)
+		if !strings.Contains(menu.RenderText(), p.fileErr.Error()) || len(p.files) != 0 {
+			t.Fatal("failed file delivery must be visible")
+		}
+		retry, ok := findCardAction(menu, "cmd:/relay peer invite")
+		if !ok {
+			t.Fatal("configured listener must leave a usable invitation retry action")
+		}
+		p.fileErr = nil
+		send(strings.TrimPrefix(retry.Value, "cmd:"), nil)
+	}
+	if len(p.files) != 1 || p.files[0].FileName != "cc-connect-invitation.txt" {
+		t.Fatalf("setup confirmation must deliver the requested invitation; replies: %v", p.getSent())
+	}
+	invite, err := relaypeer.DecodeInvite(string(p.files[0].Data))
+	if err != nil || invite.URL != "https://fixture--"+port+".app.cloudstudio.work" {
+		t.Fatalf("invitation does not use the submitted Cloud Studio port: %v", err)
+	}
+	if !strings.Contains(p.lastCard(t).RenderText()+strings.Join(p.getSent(), "\n"), f.b.i18n.T(MsgRelayPeerInviteSent)) {
+		t.Fatal("setup did not confirm invitation delivery")
+	}
+	for _, text := range p.getSent() {
+		if strings.Contains(text, "ccx1.") {
+			t.Fatal("invitation secret escaped into a text message")
+		}
+	}
+	send("/relay peer invite", nil)
+	if len(p.files) != 2 {
+		t.Fatal("configured instance should generate another invitation directly")
+	}
+}
 
 func TestRelayPeerFormActorSessionExpiryFieldsAndPrivateContext(t *testing.T) {
 	f := newLiveFixture(t)

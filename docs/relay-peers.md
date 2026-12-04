@@ -1,7 +1,7 @@
 # CC Connect v0.7 分支操作说明
 
-这是 `feat/relay-v07` 开发分支的实现说明。运行中的
-`v1.5.1-beta.17+provider-form.1` 不具备这些新增能力。
+跨实例协作从 `fork-v1.5.1-beta.18+relay-v07.1` 开始提供。
+`fork-v1.5.1-beta.19+relay-setup.1` 补齐首次邀请引导、当前 Cloud Studio 域名识别和小屏按钮布局。
 代码及隔离测试与真实平台/公网验收、发布、部署是不同状态；不得把工作区二进制替换进现有 daemon。
 发布和安装仍遵守仓库 AGENTS.md 的 Actions Release → 内置 updater 门槛。
 
@@ -48,15 +48,19 @@ cc-connect relay ack TASK_ID
 下面假定 Cloud Studio 项目是 `worker`，本地项目是 `desktop`。
 
 1. 在 Cloud Studio 的机器人管理员私聊中输入 `/relay`，点击 **实例连接**，
-   点击 **提供连接入口**。填写实例别名 `studio`、模式 `cloudstudio`、监听端口（例如 `9000`）。
-   URL 留空时使用 `X_IDE_SPACE_KEY`、`X_IDE_SPACE_REGION`、`X_IDE_SPACE_HOST` 生成：
-   `https://${X_IDE_SPACE_KEY}--${PORT}.${X_IDE_SPACE_REGION}.${X_IDE_SPACE_HOST}`。
+   点击 **生成配对邀请**。尚未配置入口时，会先打开设置表单；识别到 Cloud Studio 后预填模式
+   `cloudstudio` 和建议端口 `9000`，可以修改端口和实例别名（例如 `studio`）。
+   确认后保存入口并发送邀请附件。也可以通过 **提供连接入口** 单独配置。
+   URL 留空时，优先使用 `X_IDE_SPACE_KEY` 和 `IDE_APP_ACCESS_URL_DOMAIN` 生成
+   `https://${X_IDE_SPACE_KEY}--${PORT}.${IDE_APP_ACCESS_URL_DOMAIN}`；
+   旧环境仍支持 `https://${X_IDE_SPACE_KEY}--${PORT}.${X_IDE_SPACE_REGION}.${X_IDE_SPACE_HOST}`。
    环境缺失时粘贴平台提供的完整 HTTPS 公网端口链接。证书与私钥字段留空。
 2. 管理员在 Cloud Studio 平台公开对应端口。**这一步属于部署操作，需要单独授权**；
    CC Connect 不会自动修改端口公开、防火墙或安全组。
    候选地址、容器内监听、平台公开、外部 WSS 可达必须分别检查。
 3. 在 `worker` 原私聊中 `/relay on`、`/bind here`。
-4. 在实例连接菜单点 **生成配对邀请**，收到 `cc-connect-invitation.txt` 附件。
+4. 在实例连接菜单点 **生成配对邀请**，收到 `cc-connect-invitation.txt` 附件；
+   若首次配置时已经收到且尚未过期，可以直接使用。菜单七个操作均为一行一个按钮。
    邀请 10 分钟有效、单次申请使用，编码上限 950 字符；不截断。
    将文件内容交给本地管理员，**不要作为聊天正文发给模型，也不要放入 URL**。
 5. 在本地 `desktop` 管理员私聊打开 `/relay` → **实例连接** → **连接其他实例**，

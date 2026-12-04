@@ -857,23 +857,25 @@ const (
 )
 
 const (
-	MsgRelayCertificate     MsgKey = "relay_certificate"
-	MsgRelayPeerTitle       MsgKey = "relay_peer_title"
-	MsgRelayPeerCandidate   MsgKey = "relay_peer_candidate"
-	MsgRelayPeerListen      MsgKey = "relay_peer_listen"
-	MsgRelayPeerConnect     MsgKey = "relay_peer_connect"
-	MsgRelayPeerInvite      MsgKey = "relay_peer_invite"
-	MsgRelayPeerPermissions MsgKey = "relay_peer_permissions"
-	MsgRelayPeerShare       MsgKey = "relay_peer_share"
-	MsgRelayPeerAlias       MsgKey = "relay_peer_alias"
-	MsgRelayPeerAddress     MsgKey = "relay_peer_address"
-	MsgRelayPeerConfirm     MsgKey = "relay_peer_confirm"
-	MsgRelayPeerCancel      MsgKey = "relay_peer_cancel"
-	MsgRelayPeerVerified    MsgKey = "relay_peer_verified"
-	MsgRelayPeerPending     MsgKey = "relay_peer_pending"
-	MsgRelayPeerInviteSent  MsgKey = "relay_peer_invitesent"
-	MsgRelayPeerSecureCLI   MsgKey = "relay_peer_securecli"
-	MsgRelayPeerFormExpired MsgKey = "relay_peer_formexpired"
+	MsgRelayCertificate       MsgKey = "relay_certificate"
+	MsgRelayPeerTitle         MsgKey = "relay_peer_title"
+	MsgRelayPeerCandidate     MsgKey = "relay_peer_candidate"
+	MsgRelayPeerSetupRequired MsgKey = "relay_peer_setup_required"
+	MsgRelayPeerSetupInvite   MsgKey = "relay_peer_setup_invite"
+	MsgRelayPeerListen        MsgKey = "relay_peer_listen"
+	MsgRelayPeerConnect       MsgKey = "relay_peer_connect"
+	MsgRelayPeerInvite        MsgKey = "relay_peer_invite"
+	MsgRelayPeerPermissions   MsgKey = "relay_peer_permissions"
+	MsgRelayPeerShare         MsgKey = "relay_peer_share"
+	MsgRelayPeerAlias         MsgKey = "relay_peer_alias"
+	MsgRelayPeerAddress       MsgKey = "relay_peer_address"
+	MsgRelayPeerConfirm       MsgKey = "relay_peer_confirm"
+	MsgRelayPeerCancel        MsgKey = "relay_peer_cancel"
+	MsgRelayPeerVerified      MsgKey = "relay_peer_verified"
+	MsgRelayPeerPending       MsgKey = "relay_peer_pending"
+	MsgRelayPeerInviteSent    MsgKey = "relay_peer_invitesent"
+	MsgRelayPeerSecureCLI     MsgKey = "relay_peer_securecli"
+	MsgRelayPeerFormExpired   MsgKey = "relay_peer_formexpired"
 )
 
 const (
@@ -945,6 +947,8 @@ var messages = map[MsgKey]map[Language]string{
 
 	MsgRelayPeerTitle:                    {LangEnglish: "Instance connections", LangChinese: "实例连接", LangTraditionalChinese: "實例連接", LangJapanese: "インスタンス接続", LangSpanish: "Conexiones de instancia"},
 	MsgRelayPeerCandidate:                {LangEnglish: "Candidate address only. Port publication and external WSS reachability require separate verification.", LangChinese: "候选地址已生成不代表端口已公开或 WSS 可达。", LangTraditionalChinese: "候選地址不代表埠已公開或 WSS 可達。", LangJapanese: "候補アドレスです。公開ポートと外部 WSS 接続は別途検証が必要です。", LangSpanish: "Dirección candidata; publique el puerto y verifique WSS externamente."},
+	MsgRelayPeerSetupRequired:            {LangEnglish: "No connection endpoint configured. Choose Generate invitation to set one up, or connect using another instance's invitation.", LangChinese: "尚未设置连接入口。点击“生成配对邀请”开始配置，或使用其他实例的邀请连接。", LangTraditionalChinese: "尚未設定連接入口。點擊「生成配對邀請」開始設定，或使用其他實例的邀請連接。", LangJapanese: "接続先が未設定です。「招待を生成」から設定するか、他のインスタンスの招待で接続してください。", LangSpanish: "No hay un punto de conexión configurado. Genere una invitación para configurarlo o use la de otra instancia."},
+	MsgRelayPeerSetupInvite:              {LangEnglish: "First configure this instance's connection endpoint. Confirming sends the invitation file. Cloud Studio can generate the HTTPS URL when left blank; publish the chosen port and verify external access before pairing.", LangChinese: "请先设置本实例的连接入口，确认后自动发送邀请文件。Cloud Studio 的 HTTPS 地址可留空自动生成；配对前请公开所选端口并确认外部可访问。", LangTraditionalChinese: "請先設定本實例的連接入口，確認後自動傳送邀請檔案。Cloud Studio 的 HTTPS 位址可留空自動產生；配對前請公開所選埠並確認外部可存取。", LangJapanese: "最初にこのインスタンスの接続先を設定してください。確認すると招待ファイルを送信します。Cloud Studio の HTTPS URL は空欄なら自動生成されます。ペアリング前に選んだポートを公開し、外部から接続できることを確認してください。", LangSpanish: "Configure primero el punto de conexión. Al confirmar se envía la invitación. Cloud Studio genera la URL HTTPS si se deja vacía; publique el puerto y compruebe el acceso externo antes de emparejar."},
 	MsgRelayPeerListen:                   {LangEnglish: "Provide an endpoint", LangChinese: "提供连接入口", LangTraditionalChinese: "提供連接入口", LangJapanese: "接続入口を提供", LangSpanish: "Ofrecer conexión"},
 	MsgRelayPeerConnect:                  {LangEnglish: "Connect another instance", LangChinese: "连接其他实例", LangTraditionalChinese: "連接其他實例", LangJapanese: "別のインスタンスに接続", LangSpanish: "Conectar otra instancia"},
 	MsgRelayPeerInvite:                   {LangEnglish: "Create invitation", LangChinese: "生成配对邀请", LangTraditionalChinese: "產生配對邀請", LangJapanese: "招待を作成", LangSpanish: "Crear invitación"},
