@@ -92,8 +92,22 @@ func CloudStudioURL(env func(string) string, port int) (string, error) {
 	}
 	key, region, host := env("X_IDE_SPACE_KEY"), env("X_IDE_SPACE_REGION"), env("X_IDE_SPACE_HOST")
 	label := regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
-	if !label.MatchString(key) || !label.MatchString(region) {
+	if !label.MatchString(key + "--" + strconv.Itoa(port)) {
 		return "", errors.New("relay: Cloud Studio environment incomplete; enter its public port URL")
+	}
+	// Current workspaces expose the complete application domain without a region.
+	// Older workspaces use a separate region and host. Both are candidates only;
+	// constructing a URL does not publish the port or prove WSS reachability.
+	if domain := env("IDE_APP_ACCESS_URL_DOMAIN"); domain != "" {
+		host = domain
+	} else {
+		if !label.MatchString(region) {
+			return "", errors.New("relay: Cloud Studio environment incomplete; enter its public port URL")
+		}
+		if !strings.Contains(host, ".") {
+			return "", errors.New("relay: invalid Cloud Studio host")
+		}
+		host = region + "." + host
 	}
 	for _, part := range strings.Split(host, ".") {
 		if !label.MatchString(part) {
@@ -103,7 +117,10 @@ func CloudStudioURL(env func(string) string, port int) (string, error) {
 	if !strings.Contains(host, ".") {
 		return "", errors.New("relay: invalid Cloud Studio host")
 	}
-	return fmt.Sprintf("https://%s--%d.%s.%s", key, port, region, host), nil
+	if len(key)+len(strconv.Itoa(port))+len(host)+3 > 253 || !label.MatchString(key) {
+		return "", errors.New("relay: invalid Cloud Studio host")
+	}
+	return fmt.Sprintf("https://%s--%d.%s", key, port, host), nil
 }
 
 func PublicURL(host string, port int) (string, error) {

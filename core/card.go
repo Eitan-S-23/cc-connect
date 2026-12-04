@@ -78,12 +78,13 @@ type CardForm struct {
 }
 
 type CardFormField struct {
-	Name        string
-	Label       string
-	Placeholder string
-	Required    bool
-	Secret      bool
-	MaxLength   int
+	Name         string
+	Label        string
+	Placeholder  string
+	DefaultValue string // Non-secret initial input; renderers must never prefill secrets.
+	Required     bool
+	Secret       bool
+	MaxLength    int
 }
 
 func (CardForm) cardElement() {}

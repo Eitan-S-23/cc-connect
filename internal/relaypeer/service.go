@@ -173,6 +173,9 @@ func (s *Service) Pending() []Invitation {
 func (s *Service) Invite(owner Owner) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.state.Listener.URL == "" {
+		return "", errors.New("relay: configure a connection endpoint before generating an invitation")
+	}
 	if _, err := Endpoint(s.state.Listener.URL); err != nil {
 		return "", err
 	}
