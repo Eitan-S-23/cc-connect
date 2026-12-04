@@ -133,6 +133,8 @@ type replyContext struct {
 }
 
 type Platform struct {
+	privateChatMu              sync.RWMutex
+	privateChats               map[string]bool
 	mu                         sync.RWMutex
 	platformName               string
 	domain                     string
@@ -907,7 +909,7 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 	if event.Event.Operator != nil {
 		userID = event.Event.Operator.OpenID
 	}
-	providerTransfer := isProviderTransferCardCommand(actionVal) || isProviderNewCardCommand(actionVal)
+	providerTransfer := isProviderTransferCardCommand(actionVal) || isProviderNewCardCommand(actionVal) || strings.HasPrefix(actionVal, "cmd:/relay peer")
 	requiresActor := providerTransfer || strings.HasPrefix(actionVal, "act:/notify") || strings.HasPrefix(actionVal, "nav:/notify") ||
 		strings.HasPrefix(actionVal, "act:/relay") || strings.HasPrefix(actionVal, "nav:/relay") ||
 		strings.HasPrefix(actionVal, "act:/autoretry") || strings.HasPrefix(actionVal, "nav:/autoretry") ||
@@ -935,7 +937,7 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 		}
 	}
 
-	if actionVal == "cmd:/provider new submit" || actionVal == "cmd:/provider new cancel" {
+	if actionVal == "cmd:/provider new submit" || actionVal == "cmd:/provider new cancel" || actionVal == "cmd:/relay peer submit" || actionVal == "cmd:/relay peer cancel" {
 		return p.onCardFormSubmit(event, actionVal, sessionKey, userID, chatID, messageID)
 	}
 
@@ -1021,7 +1023,7 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 			return nil, nil
 		}
 
-		rctx := replyContext{messageID: messageID, chatID: chatID, sessionKey: sessionKey}
+		rctx := replyContext{privateChat: p.trustedPrivateChat(chatID), messageID: messageID, chatID: chatID, sessionKey: sessionKey}
 		go p.dispatchCoreMessage(&core.Message{
 			SessionKey:           sessionKey,
 			Platform:             p.platformName,
@@ -1053,7 +1055,7 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 
 	// askq: — AskUserQuestion option selected, forward as user message
 	if strings.HasPrefix(actionVal, "askq:") {
-		rctx := replyContext{messageID: messageID, chatID: chatID, sessionKey: sessionKey}
+		rctx := replyContext{privateChat: p.trustedPrivateChat(chatID), messageID: messageID, chatID: chatID, sessionKey: sessionKey}
 		go p.dispatchCoreMessage(&core.Message{
 			SessionKey: sessionKey,
 			Platform:   p.platformName,
@@ -1085,7 +1087,7 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 	// cmd: — async command dispatch, with optional in-place card replacement
 	if strings.HasPrefix(actionVal, "cmd:") {
 		cmdText := strings.TrimPrefix(actionVal, "cmd:")
-		rctx := replyContext{messageID: messageID, chatID: chatID, sessionKey: sessionKey}
+		rctx := replyContext{privateChat: p.trustedPrivateChat(chatID), messageID: messageID, chatID: chatID, sessionKey: sessionKey}
 
 		slog.Info(p.tag()+": card action dispatched as command", "cmd", cmdText, "user", userID)
 
@@ -1733,6 +1735,12 @@ func (p *Platform) onMessage(ctx context.Context, event *larkim.P2MessageReceive
 	mentions := msg.Mentions
 	parentID := stringValue(msg.ParentId)
 
+	p.privateChatMu.Lock()
+	if p.privateChats == nil {
+		p.privateChats = map[string]bool{}
+	}
+	p.privateChats[chatID] = chatType == "p2p"
+	p.privateChatMu.Unlock()
 	rctx := replyContext{messageID: messageID, chatID: chatID, sessionKey: sessionKey, privateChat: chatType == "p2p"}
 	slog.Debug(p.tag()+": routed inbound message",
 		"message_id", messageID,
@@ -7283,4 +7291,10 @@ func (p *Platform) SetPreviewStatus(previewHandle any, status core.CardStatus) {
 	if !resp.Success() {
 		slog.Debug("feishu: set preview status patch failed", "code", resp.Code, "msg", resp.Msg)
 	}
+}
+
+func (p *Platform) trustedPrivateChat(chatID string) bool {
+	p.privateChatMu.RLock()
+	defer p.privateChatMu.RUnlock()
+	return p.privateChats[chatID]
 }

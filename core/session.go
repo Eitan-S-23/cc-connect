@@ -1173,3 +1173,11 @@ func (sm *SessionManager) PruneEmptySessions() int {
 	}
 	return removed
 }
+
+// ownsTurn tests the generation, not just the busy bit: a force-unlocked turn
+// cannot dispatch again after a newer lock has been acquired.
+func (s *Session) ownsTurn(gen uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.busy && s.lockGen == gen
+}

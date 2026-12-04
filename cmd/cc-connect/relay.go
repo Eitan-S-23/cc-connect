@@ -15,6 +15,14 @@ func runRelay(args []string) {
 		return
 	}
 	switch args[0] {
+	case "probe":
+		runRelayProbe(args[1:])
+	case "peer":
+		runRelayPeer(args[1:])
+	case "artifact", "share":
+		runRelayFiles(args[0], args[1:])
+	case "query", "stop", "pending", "ack":
+		runRelayTask(args[0], args[1:])
 	case "send":
 		runRelaySend(args[1:])
 	case "--help", "-h", "help":
@@ -29,9 +37,15 @@ func runRelay(args []string) {
 func runRelaySend(args []string) {
 	var from, to, sessionKey, message, dataDir string
 
-	var positional []string
+	var positional, inputs []string
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
+		case "--input":
+			if i+1 >= len(args) {
+				relayFatal(fmt.Errorf("--input requires a path"))
+			}
+			i++
+			inputs = append(inputs, args[i])
 		case "--from", "-f":
 			if i+1 < len(args) {
 				i++
@@ -96,7 +110,8 @@ func runRelaySend(args []string) {
 		os.Exit(1)
 	}
 
-	payload, _ := json.Marshal(map[string]string{
+	payload, _ := json.Marshal(map[string]any{
+		"input_paths": inputs,
 		"from":        from,
 		"to":          to,
 		"session_key": sessionKey,
@@ -118,10 +133,15 @@ func runRelaySend(args []string) {
 
 	var result struct {
 		Response string `json:"response"`
+		TaskID   string `json:"task_id"`
+		State    string `json:"state"`
 	}
 	if err := json.Unmarshal(body, &result); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: decode response: %v\n", err)
 		os.Exit(1)
+	}
+	if result.TaskID != "" {
+		fmt.Printf("Task %s [%s]\n", result.TaskID, result.State)
 	}
 	fmt.Print(result.Response)
 }
@@ -131,6 +151,14 @@ func printRelayUsage() {
 
 Commands:
   send      Send a message to another bot via relay
+  query     Read a durable result by task ID
+  pending   List unacknowledged tasks in the current source chat
+  stop      Request cancellation of exactly one task
+  ack       Acknowledge that the model has read a task result
+  peer      Manage authenticated direct instance connections
+  probe     Verify external WSS and pinned identity without browser cookies
+  artifact  Export or retrieve immutable task artifacts
+  share     List, stat or read an authorized remote directory
 
 Run 'cc-connect relay <command> --help' for details.`)
 }
@@ -142,6 +170,7 @@ Send a message to another bot and wait for the response.
 
 Options:
   -f, --from <project>       Source project (auto-detected from CC_PROJECT env)
+      --input <path>         Pre-upload an input file (repeatable)
   -t, --to <project>         Target bot project name
   -s, --session-key <key>    Session key (auto-detected from CC_SESSION_KEY env)
   -m, --message <text>       Message to send
@@ -151,4 +180,61 @@ Options:
 Examples:
   cc-connect relay send --to claude-bot "What's the weather today?"
   cc-connect relay send claude-bot What is the weather today`)
+}
+
+func runRelayTask(operation string, args []string) {
+	if len(args) > 0 && (args[0] == "--help" || args[0] == "-h") {
+		fmt.Println("Usage: cc-connect relay " + operation + " [TASK_ID] [--from PROJECT] [--session-key KEY] [--data-dir DIR]")
+		return
+	}
+	var id, dataDir string
+	from, session := os.Getenv("CC_PROJECT"), os.Getenv("CC_SESSION_KEY")
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--data-dir", "--from", "--session-key", "--task":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "Error: option requires a value")
+				os.Exit(1)
+			}
+			flag := args[i]
+			i++
+			switch flag {
+			case "--data-dir":
+				dataDir = args[i]
+			case "--from":
+				from = args[i]
+			case "--session-key":
+				session = args[i]
+			case "--task":
+				id = args[i]
+			}
+		default:
+			if id != "" {
+				fmt.Fprintln(os.Stderr, "Error: unexpected argument")
+				os.Exit(1)
+			}
+			id = args[i]
+		}
+	}
+	if from == "" || session == "" || (id == "" && operation != "pending") {
+		fmt.Fprintln(os.Stderr, "Error: source project, session and task ID are required (pending needs no ID)")
+		os.Exit(1)
+	}
+	payload, _ := json.Marshal(map[string]string{"operation": operation, "from": from, "session_key": session, "task_id": id})
+	resp, err := apiPost(resolveSocketPath(dataDir), "/relay/task", payload)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		os.Exit(1)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		os.Exit(1)
+	}
+	if resp.StatusCode != http.StatusOK {
+		fmt.Fprintln(os.Stderr, "Error:", string(body))
+		os.Exit(1)
+	}
+	fmt.Println(string(body))
 }
