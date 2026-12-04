@@ -850,7 +850,150 @@ const (
 	MsgAgentRelayToolPrompt MsgKey = "agent_relay_tool_prompt"
 )
 
+const (
+	MsgRelayTaskNotice  MsgKey = "relay_task_notice"
+	MsgRelayTaskQuery   MsgKey = "relay_task_query"
+	MsgRelayTaskContext MsgKey = "relay_task_context"
+)
+
+const (
+	MsgRelayCertificate     MsgKey = "relay_certificate"
+	MsgRelayPeerTitle       MsgKey = "relay_peer_title"
+	MsgRelayPeerCandidate   MsgKey = "relay_peer_candidate"
+	MsgRelayPeerListen      MsgKey = "relay_peer_listen"
+	MsgRelayPeerConnect     MsgKey = "relay_peer_connect"
+	MsgRelayPeerInvite      MsgKey = "relay_peer_invite"
+	MsgRelayPeerPermissions MsgKey = "relay_peer_permissions"
+	MsgRelayPeerShare       MsgKey = "relay_peer_share"
+	MsgRelayPeerAlias       MsgKey = "relay_peer_alias"
+	MsgRelayPeerAddress     MsgKey = "relay_peer_address"
+	MsgRelayPeerConfirm     MsgKey = "relay_peer_confirm"
+	MsgRelayPeerCancel      MsgKey = "relay_peer_cancel"
+	MsgRelayPeerVerified    MsgKey = "relay_peer_verified"
+	MsgRelayPeerPending     MsgKey = "relay_peer_pending"
+	MsgRelayPeerInviteSent  MsgKey = "relay_peer_invitesent"
+	MsgRelayPeerSecureCLI   MsgKey = "relay_peer_securecli"
+	MsgRelayPeerFormExpired MsgKey = "relay_peer_formexpired"
+)
+
+const (
+	MsgRelayPeerOnline               MsgKey = "relay_peer_online"
+	MsgRelayPeerOffline              MsgKey = "relay_peer_offline"
+	MsgRelayPeerApprovalUsage        MsgKey = "relay_peer_approval_usage"
+	MsgRelayPeerOwner                MsgKey = "relay_peer_owner"
+	MsgRelayPeerRequestID            MsgKey = "relay_peer_request_id"
+	MsgRelayPeerInvalidField         MsgKey = "relay_peer_invalid_field"
+	MsgRelayPeerInvalidAlias         MsgKey = "relay_peer_invalid_alias"
+	MsgRelayPeerDecision             MsgKey = "relay_peer_decision"
+	MsgRelayPeerPort                 MsgKey = "relay_peer_port"
+	MsgRelayPeerMode                 MsgKey = "relay_peer_mode"
+	MsgRelayPeerUnknown              MsgKey = "relay_peer_unknown"
+	MsgRelayLocalInput               MsgKey = "relay_local_input"
+	MsgRelayStateApproved            MsgKey = "relay_state_approved"
+	MsgRelayStateRejected            MsgKey = "relay_state_rejected"
+	MsgRelayStatePending             MsgKey = "relay_state_pending"
+	MsgRelayStateAllocated           MsgKey = "relay_state_allocated"
+	MsgRelayStateSubmitting          MsgKey = "relay_state_submitting"
+	MsgRelayStateAccepted            MsgKey = "relay_state_accepted"
+	MsgRelayStateRunning             MsgKey = "relay_state_running"
+	MsgRelayStateCompleted           MsgKey = "relay_state_completed"
+	MsgRelayStateInterrupted         MsgKey = "relay_state_interrupted"
+	MsgRelayStateUnknown             MsgKey = "relay_state_unknown"
+	MsgRelayStateFailedBeforeExec    MsgKey = "relay_state_failed_before_exec"
+	MsgRelayStateFenced              MsgKey = "relay_state_fenced"
+	MsgRelayStateStopRequested       MsgKey = "relay_state_stop_requested"
+	MsgRelayStateAwaitingCertificate MsgKey = "relay_state_awaiting_certificate"
+	MsgRelayStateReady               MsgKey = "relay_state_ready"
+	MsgRelayStateRenewalFailed       MsgKey = "relay_state_renewal_failed"
+	MsgRelayStateExpired             MsgKey = "relay_state_expired"
+)
+
 var messages = map[MsgKey]map[Language]string{
+	MsgRelayPeerOnline:               {LangEnglish: "Connected", LangChinese: "已连接", LangTraditionalChinese: "已連接", LangJapanese: "接続済み", LangSpanish: "Conectado"},
+	MsgRelayPeerOffline:              {LangEnglish: "Disconnected", LangChinese: "未连接", LangTraditionalChinese: "未連接", LangJapanese: "未接続", LangSpanish: "Desconectado"},
+	MsgRelayPeerApprovalUsage:        {LangEnglish: "Use /relay peer approve|reject REQUEST_ID ALIAS.", LangChinese: "用法：/relay peer approve|reject 申请ID 对端别名。", LangTraditionalChinese: "用法：/relay peer approve|reject 申請ID 對端別名。", LangJapanese: "使用法: /relay peer approve|reject REQUEST_ID ALIAS。", LangSpanish: "Uso: /relay peer approve|reject REQUEST_ID ALIAS."},
+	MsgRelayPeerOwner:                {LangEnglish: "Use the administrator chat that created the invitation.", LangChinese: "请在生成邀请的管理员原会话中操作。", LangTraditionalChinese: "請在產生邀請的管理員原會話中操作。", LangJapanese: "招待を作成した管理者のチャットで操作してください。", LangSpanish: "Use el chat del administrador que creó la invitación."},
+	MsgRelayPeerRequestID:            {LangEnglish: "Pairing request ID required.", LangChinese: "需要配对申请 ID。", LangTraditionalChinese: "需要配對申請 ID。", LangJapanese: "ペアリング申請 ID が必要です。", LangSpanish: "Se requiere el ID de solicitud."},
+	MsgRelayPeerInvalidField:         {LangEnglish: "Unexpected or oversized form field.", LangChinese: "表单字段无效或超出长度限制。", LangTraditionalChinese: "表單欄位無效或超出長度限制。", LangJapanese: "フォーム項目が無効、または長すぎます。", LangSpanish: "Campo no permitido o demasiado largo."},
+	MsgRelayPeerInvalidAlias:         {LangEnglish: "Alias: 1–64 ASCII letters, digits, _, . or -; start with a letter, digit or _.", LangChinese: "别名限 1–64 个英文字母、数字、_、. 或 -，以字母、数字或 _ 开头。", LangTraditionalChinese: "別名限 1–64 個英文字母、數字、_、. 或 -，以字母、數字或 _ 開頭。", LangJapanese: "別名は英数字・_・.・- の1～64文字。先頭は英数字か _。", LangSpanish: "Alias de 1–64 caracteres: letras ASCII, números, _, . o -; inicie con letra, número o _."},
+	MsgRelayPeerDecision:             {LangEnglish: "Decision must be approve or reject.", LangChinese: "决定须填写 approve 或 reject。", LangTraditionalChinese: "決定須填寫 approve 或 reject。", LangJapanese: "判断は approve または reject を指定してください。", LangSpanish: "La decisión debe ser approve o reject."},
+	MsgRelayPeerPort:                 {LangEnglish: "Port must be an integer from 1 to 65535.", LangChinese: "端口须为 1–65535 的整数。", LangTraditionalChinese: "連接埠須為 1–65535 的整數。", LangJapanese: "ポートは1～65535の整数です。", LangSpanish: "El puerto debe ser un entero entre 1 y 65535."},
+	MsgRelayPeerMode:                 {LangEnglish: "Mode must be cloudstudio, proxy or certificate.", LangChinese: "模式须为 cloudstudio、proxy 或 certificate。", LangTraditionalChinese: "模式須為 cloudstudio、proxy 或 certificate。", LangJapanese: "モードは cloudstudio、proxy または certificate です。", LangSpanish: "El modo debe ser cloudstudio, proxy o certificate."},
+	MsgRelayPeerUnknown:              {LangEnglish: "Instance not paired; select a paired alias.", LangChinese: "实例尚未配对，请填写已配对实例的别名。", LangTraditionalChinese: "實例尚未配對，請填寫已配對實例的別名。", LangJapanese: "未ペアリングのインスタンスです。接続済みの別名を指定してください。", LangSpanish: "Instancia no emparejada; elija un alias emparejado."},
+	MsgRelayLocalInput:               {LangEnglish: "--input requires a remote project@node target.", LangChinese: "--input 需要 project@node 格式的跨实例目标。", LangTraditionalChinese: "--input 需要 project@node 格式的跨實例目標。", LangJapanese: "--input には project@node 形式のリモート対象が必要です。", LangSpanish: "--input requiere un destino remoto project@node."},
+	MsgRelayStateApproved:            {LangEnglish: "Pairing approved", LangChinese: "配对已批准", LangTraditionalChinese: "配對已核准", LangJapanese: "ペアリング承認済み", LangSpanish: "Emparejamiento aprobado"},
+	MsgRelayStateRejected:            {LangEnglish: "Rejected", LangChinese: "已拒绝", LangTraditionalChinese: "已拒絕", LangJapanese: "拒否済み", LangSpanish: "Rechazado"},
+	MsgRelayStatePending:             {LangEnglish: "Awaiting approval", LangChinese: "等待批准", LangTraditionalChinese: "等待核准", LangJapanese: "承認待ち", LangSpanish: "Pendiente de aprobación"},
+	MsgRelayStateAllocated:           {LangEnglish: "Allocated", LangChinese: "已分配", LangTraditionalChinese: "已分配", LangJapanese: "割り当て済み", LangSpanish: "Asignado"},
+	MsgRelayStateSubmitting:          {LangEnglish: "Submitting", LangChinese: "正在提交", LangTraditionalChinese: "正在提交", LangJapanese: "送信中", LangSpanish: "Enviando"},
+	MsgRelayStateAccepted:            {LangEnglish: "Accepted", LangChinese: "已接单", LangTraditionalChinese: "已接單", LangJapanese: "受理済み", LangSpanish: "Aceptado"},
+	MsgRelayStateRunning:             {LangEnglish: "Running", LangChinese: "执行中", LangTraditionalChinese: "執行中", LangJapanese: "実行中", LangSpanish: "En ejecución"},
+	MsgRelayStateCompleted:           {LangEnglish: "Completed", LangChinese: "执行完成", LangTraditionalChinese: "執行完成", LangJapanese: "実行完了", LangSpanish: "Completado"},
+	MsgRelayStateInterrupted:         {LangEnglish: "Interrupted", LangChinese: "执行中断", LangTraditionalChinese: "執行中斷", LangJapanese: "中断", LangSpanish: "Interrumpido"},
+	MsgRelayStateUnknown:             {LangEnglish: "Execution outcome unknown", LangChinese: "执行结果未知", LangTraditionalChinese: "執行結果未知", LangJapanese: "実行結果不明", LangSpanish: "Resultado desconocido"},
+	MsgRelayStateFailedBeforeExec:    {LangEnglish: "Failed before execution", LangChinese: "执行前失败", LangTraditionalChinese: "執行前失敗", LangJapanese: "実行前に失敗", LangSpanish: "Fallo antes de ejecutar"},
+	MsgRelayStateFenced:              {LangEnglish: "Fenced; not admitted", LangChinese: "已封禁，未接单", LangTraditionalChinese: "已封鎖，未接單", LangJapanese: "無効化済み・未受理", LangSpanish: "Bloqueado; no aceptado"},
+	MsgRelayStateStopRequested:       {LangEnglish: "Stop requested; awaiting outcome", LangChinese: "已请求停止，等待结果确认", LangTraditionalChinese: "已要求停止，等待結果確認", LangJapanese: "停止要求済み・結果待ち", LangSpanish: "Parada solicitada; resultado pendiente"},
+	MsgRelayStateAwaitingCertificate: {LangEnglish: "Awaiting certificate", LangChinese: "等待证书", LangTraditionalChinese: "等待憑證", LangJapanese: "証明書待ち", LangSpanish: "Esperando certificado"},
+	MsgRelayStateReady:               {LangEnglish: "Certificate ready", LangChinese: "证书可用", LangTraditionalChinese: "憑證可用", LangJapanese: "証明書利用可能", LangSpanish: "Certificado disponible"},
+	MsgRelayStateRenewalFailed:       {LangEnglish: "Certificate renewal failed", LangChinese: "证书续期失败", LangTraditionalChinese: "憑證續期失敗", LangJapanese: "証明書更新失敗", LangSpanish: "Renovación fallida"},
+	MsgRelayStateExpired:             {LangEnglish: "Expired", LangChinese: "已过期", LangTraditionalChinese: "已過期", LangJapanese: "期限切れ", LangSpanish: "Vencido"},
+
+	MsgRelayCertificate:              {LangEnglish: "HTTPS certificate %s: %s; expires %s. %s. Check relay peer status. Candidate address does not prove inbound reachability.", LangChinese: "HTTPS 证书 %s：%s；到期 %s。%s。详情见实例状态；候选地址不代表入站可达。", LangTraditionalChinese: "HTTPS 憑證 %s：%s；到期 %s。%s。請查看實例狀態；候選位址不代表入站可達。", LangJapanese: "HTTPS 証明書 %s: %s、有効期限 %s。%s。接続状態を確認してください。候補アドレスは外部からの到達性を保証しません。", LangSpanish: "Certificado HTTPS %s: %s; vence %s. %s. Consulte el estado; una dirección candidata no prueba acceso externo."},
+	MsgKey("relay_field_request_id"): {LangEnglish: "Request ID", LangChinese: "配对申请 ID", LangTraditionalChinese: "配對申請 ID", LangJapanese: "申請 ID", LangSpanish: "ID de solicitud"},
+	MsgKey("relay_field_decision"):   {LangEnglish: "Decision: approve / reject", LangChinese: "决定：approve 批准 / reject 拒绝", LangTraditionalChinese: "決定：approve / reject", LangJapanese: "判断: approve / reject", LangSpanish: "Decisión: approve / reject"},
+
+	MsgRelayPeerTitle:                    {LangEnglish: "Instance connections", LangChinese: "实例连接", LangTraditionalChinese: "實例連接", LangJapanese: "インスタンス接続", LangSpanish: "Conexiones de instancia"},
+	MsgRelayPeerCandidate:                {LangEnglish: "Candidate address only. Port publication and external WSS reachability require separate verification.", LangChinese: "候选地址已生成不代表端口已公开或 WSS 可达。", LangTraditionalChinese: "候選地址不代表埠已公開或 WSS 可達。", LangJapanese: "候補アドレスです。公開ポートと外部 WSS 接続は別途検証が必要です。", LangSpanish: "Dirección candidata; publique el puerto y verifique WSS externamente."},
+	MsgRelayPeerListen:                   {LangEnglish: "Provide an endpoint", LangChinese: "提供连接入口", LangTraditionalChinese: "提供連接入口", LangJapanese: "接続入口を提供", LangSpanish: "Ofrecer conexión"},
+	MsgRelayPeerConnect:                  {LangEnglish: "Connect another instance", LangChinese: "连接其他实例", LangTraditionalChinese: "連接其他實例", LangJapanese: "別のインスタンスに接続", LangSpanish: "Conectar otra instancia"},
+	MsgRelayPeerInvite:                   {LangEnglish: "Create invitation", LangChinese: "生成配对邀请", LangTraditionalChinese: "產生配對邀請", LangJapanese: "招待を作成", LangSpanish: "Crear invitación"},
+	MsgRelayPeerPermissions:              {LangEnglish: "Permissions", LangChinese: "权限设置", LangTraditionalChinese: "權限設定", LangJapanese: "権限", LangSpanish: "Permisos"},
+	MsgRelayPeerShare:                    {LangEnglish: "Read-only shares", LangChinese: "只读共享", LangTraditionalChinese: "唯讀分享", LangJapanese: "読み取り専用共有", LangSpanish: "Recursos de solo lectura"},
+	MsgRelayPeerAlias:                    {LangEnglish: "Project alias", LangChinese: "项目对外别名", LangTraditionalChinese: "專案別名", LangJapanese: "プロジェクト別名", LangSpanish: "Alias de proyecto"},
+	MsgRelayPeerAddress:                  {LangEnglish: "Update address", LangChinese: "修改访问地址", LangTraditionalChinese: "修改存取位址", LangJapanese: "アドレス変更", LangSpanish: "Cambiar dirección"},
+	MsgRelayPeerConfirm:                  {LangEnglish: "Confirm", LangChinese: "确认", LangTraditionalChinese: "確認", LangJapanese: "確認", LangSpanish: "Confirmar"},
+	MsgRelayPeerCancel:                   {LangEnglish: "Cancel", LangChinese: "取消", LangTraditionalChinese: "取消", LangJapanese: "キャンセル", LangSpanish: "Cancelar"},
+	MsgRelayPeerVerified:                 {LangEnglish: "Target identity verified. Select projects and operations before requesting approval.", LangChinese: "目标身份已核验。选定项目和操作后确认申请。", LangTraditionalChinese: "目標身分已驗證。選定專案與操作後確認申請。", LangJapanese: "対象を検証しました。プロジェクトと操作を選択してください。", LangSpanish: "Identidad verificada. Seleccione proyectos y operaciones."},
+	MsgRelayPeerPending:                  {LangEnglish: "Pairing awaits approval. Compare the code in both administrator windows.", LangChinese: "配对待批准，请核对两端管理员窗口的短码。", LangTraditionalChinese: "配對待核准，請核對兩端短碼。", LangJapanese: "承認待ちです。両管理者画面のコードを確認してください。", LangSpanish: "Emparejamiento pendiente. Compare ambos códigos."},
+	MsgRelayPeerInviteSent:               {LangEnglish: "Invitation attached. Expires in 10 minutes, single use. Keep it out of model prompts and chat messages.", LangChinese: "邀请已作为文件发送，10 分钟有效、单次使用。请粘贴到连接表单，不要发给模型或作为聊天消息。", LangTraditionalChinese: "邀請已附檔，10 分鐘有效、單次使用。請貼到連接表單，不要發給模型。", LangJapanese: "招待を添付しました。有効期限は10分です。モデルやチャットに貼らず接続フォームに入力してください。", LangSpanish: "Invitación adjunta: un uso, 10 minutos. Péguela en el formulario, no en el chat ni en un prompt."},
+	MsgRelayPeerSecureCLI:                {LangEnglish: "Use the local CLI: cc-connect relay peer --request-file <protected.json>. Never paste invitation secrets into chat. See docs/relay-peers.md.", LangChinese: "请使用本机 CLI：cc-connect relay peer --request-file <受保护的.json>。邀请凭据不要发到聊天，见 docs/relay-peers.md。", LangTraditionalChinese: "請使用本機 CLI：cc-connect relay peer --request-file <受保護的.json>。邀請憑據不要發到聊天。", LangJapanese: "ローカル CLI を使用: cc-connect relay peer --request-file <protected.json>。招待はチャットに貼らないでください。", LangSpanish: "Use el CLI local: cc-connect relay peer --request-file <protected.json>. No envíe secretos por chat."},
+	MsgRelayPeerFormExpired:              {LangEnglish: "Form expired or belongs to another actor/session. Open a new form.", LangChinese: "表单过期或不属于当前用户和会话，请重新打开。", LangTraditionalChinese: "表單過期或不屬於目前使用者與會話。", LangJapanese: "フォームが期限切れ、または別の利用者のものです。", LangSpanish: "Formulario vencido o de otro usuario/sesión."},
+	MsgKey("relay_field_alias"):          {LangEnglish: "Instance/project alias", LangChinese: "实例/项目别名", LangTraditionalChinese: "實例/專案別名", LangJapanese: "別名", LangSpanish: "Alias"},
+	MsgKey("relay_field_mode"):           {LangEnglish: "Mode: cloudstudio / proxy / certificate", LangChinese: "入口模式：cloudstudio / proxy / certificate", LangTraditionalChinese: "入口模式：cloudstudio / proxy / certificate", LangJapanese: "モード: cloudstudio / proxy / certificate", LangSpanish: "Modo: cloudstudio / proxy / certificate"},
+	MsgKey("relay_field_port"):           {LangEnglish: "Listener port", LangChinese: "监听端口", LangTraditionalChinese: "監聽埠", LangJapanese: "待受ポート", LangSpanish: "Puerto"},
+	MsgKey("relay_field_url"):            {LangEnglish: "Public HTTPS URL (optional for Cloud Studio)", LangChinese: "公网 HTTPS 地址（Cloud Studio 可自动生成）", LangTraditionalChinese: "公開 HTTPS 位址", LangJapanese: "公開 HTTPS URL", LangSpanish: "URL HTTPS pública"},
+	MsgKey("relay_field_certificate"):    {LangEnglish: "Certificate file (certificate mode)", LangChinese: "证书文件（certificate 模式）", LangTraditionalChinese: "憑證檔案", LangJapanese: "証明書ファイル", LangSpanish: "Archivo de certificado"},
+	MsgKey("relay_field_key"):            {LangEnglish: "Private key file (certificate mode)", LangChinese: "私钥文件（certificate 模式）", LangTraditionalChinese: "私鑰檔案", LangJapanese: "秘密鍵ファイル", LangSpanish: "Archivo de clave"},
+	MsgKey("relay_field_invitation"):     {LangEnglish: "Invitation (secret)", LangChinese: "配对邀请（保密）", LangTraditionalChinese: "配對邀請（保密）", LangJapanese: "招待（秘密）", LangSpanish: "Invitación secreta"},
+	MsgKey("relay_field_source_project"): {LangEnglish: "Source project", LangChinese: "来源项目", LangTraditionalChinese: "來源專案", LangJapanese: "送信元プロジェクト", LangSpanish: "Proyecto de origen"},
+	MsgKey("relay_field_target_project"): {LangEnglish: "Target project", LangChinese: "目标项目", LangTraditionalChinese: "目標專案", LangJapanese: "対象プロジェクト", LangSpanish: "Proyecto de destino"},
+	MsgKey("relay_field_operations"):     {LangEnglish: "Operations: submit,query,stop,input,artifact,read", LangChinese: "操作：submit,query,stop,input,artifact,read", LangTraditionalChinese: "操作：submit,query,stop,input,artifact,read", LangJapanese: "操作: submit,query,stop,input,artifact,read", LangSpanish: "Operaciones: submit,query,stop,input,artifact,read"},
+	MsgKey("relay_field_peer"):           {LangEnglish: "Paired instance alias", LangChinese: "已配对实例别名", LangTraditionalChinese: "已配對實例別名", LangJapanese: "接続先別名", LangSpanish: "Alias emparejado"},
+	MsgKey("relay_field_share"):          {LangEnglish: "Share name", LangChinese: "共享名称", LangTraditionalChinese: "分享名稱", LangJapanese: "共有名", LangSpanish: "Nombre compartido"},
+	MsgKey("relay_field_path"):           {LangEnglish: "Absolute shared directory", LangChinese: "共享目录绝对路径", LangTraditionalChinese: "分享目錄絕對路徑", LangJapanese: "共有ディレクトリ", LangSpanish: "Directorio absoluto"},
+	MsgKey("relay_field_project"):        {LangEnglish: "Local project name", LangChinese: "本机实际项目名", LangTraditionalChinese: "本機專案名", LangJapanese: "ローカルプロジェクト", LangSpanish: "Proyecto local"},
+	MsgRelayTaskNotice: {
+		LangEnglish:            "Relay task %s · %s · %s. Result saved; chat notification does not mean the model has resumed.",
+		LangChinese:            "协作任务 %s · %s · %s。结果已保存；聊天通知不代表模型已继续处理。",
+		LangTraditionalChinese: "協作任務 %s · %s · %s。結果已儲存；聊天通知不代表模型已繼續處理。",
+		LangJapanese:           "連携タスク %s · %s · %s。結果を保存しました。チャット通知はモデルの処理再開を意味しません。",
+		LangSpanish:            "Tarea %s · %s · %s. Resultado guardado; la notificación no significa que el modelo haya reanudado el trabajo.",
+	},
+	MsgRelayTaskQuery: {
+		LangEnglish:            "Task ID: %s. Retrieve with cc-connect relay query <task-id>; pending results remain available after this tool returns.",
+		LangChinese:            "任务 ID：%s。使用 cc-connect relay query <任务ID> 查询；工具返回后仍可收取结果。",
+		LangTraditionalChinese: "任務 ID：%s。使用 cc-connect relay query <任務ID> 查詢；工具返回後仍可收取結果。",
+		LangJapanese:           "タスク ID: %s。cc-connect relay query <task-id> で結果を取得できます。",
+		LangSpanish:            "ID: %s. Consulte cc-connect relay query <task-id>; el resultado sigue disponible tras el retorno de la herramienta.",
+	},
+	MsgRelayTaskContext: {
+		LangEnglish:            "[Relay task %s. Reply normally. Export deliverables explicitly with cc-connect relay artifact export --task <task-id> --file <path>.]",
+		LangChinese:            "[协作任务 %s。请正常回复；用 cc-connect relay artifact export --task <任务ID> --file <路径> 显式导出交付文件。]",
+		LangTraditionalChinese: "[協作任務 %s。請正常回覆；用 cc-connect relay artifact export --task <任務ID> --file <路徑> 明確匯出交付檔案。]",
+		LangJapanese:           "[連携タスク %s。通常どおり返信し、cc-connect relay artifact export --task <task-id> --file <path> で成果物を明示的に出力してください。]",
+		LangSpanish:            "[Tarea %s. Responda normalmente. Exporte archivos con cc-connect relay artifact export --task <task-id> --file <path>.]",
+	},
 	MsgAutoRetryUnavailable: {
 		LangEnglish:            "Automatic retry stopped: the original backend session is unavailable or its ID no longer matches the selected conversation.",
 		LangChinese:            "自动重试已停止：原后端会话不可用，或会话 ID 与当前选择不一致。",

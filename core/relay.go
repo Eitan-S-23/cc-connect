@@ -10,6 +10,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/chenhg5/cc-connect/internal/relayfiles"
+	"github.com/chenhg5/cc-connect/internal/relaypeer"
+	"github.com/chenhg5/cc-connect/internal/relaytask"
 )
 
 const relayTimeout = 120 * time.Second
@@ -29,16 +33,37 @@ type RelayBinding struct {
 
 // RelayManager coordinates bot-to-bot message relay across engines.
 type RelayManager struct {
-	mu          sync.RWMutex
-	engines     map[string]*Engine       // project name → engine (runtime only)
-	bindings    map[string]*RelayBinding // chatID → binding
-	storePath   string                   // empty = no persistence
-	timeout     time.Duration
-	visibility  string
-	live        relayLiveState
-	livePath    string
-	liveError   error
-	liveDefault bool
+	mu               sync.RWMutex
+	engines          map[string]*Engine       // project name → engine (runtime only)
+	bindings         map[string]*RelayBinding // chatID → binding
+	storePath        string                   // empty = no persistence
+	timeout          time.Duration
+	visibility       string
+	live             relayLiveState
+	livePath         string
+	liveError        error
+	liveDefault      bool
+	peerForms        map[string]peerForm
+	pairRequests     map[string]peerForm
+	peersMu          sync.Mutex
+	peers            *relaypeer.Service
+	files            *relayfiles.Store
+	remote           remoteState
+	submitLocks      map[string]*sync.Mutex
+	remotePollCursor int
+	deliveryCursor   int
+	fileCursor       int
+	admitMu          sync.Mutex
+	tasksMu          sync.Mutex
+	tasks            *relaytask.Store
+	tasksErr         error
+	turns            map[string]*relayTurn
+	taskWake         chan struct{}
+	taskStop         chan struct{}
+	taskStopped      chan struct{}
+	taskCtx          context.Context
+	taskCancel       context.CancelFunc
+	tasksClosed      bool
 }
 
 func NewRelayManager(dataDir string) *RelayManager {
@@ -54,6 +79,11 @@ func NewRelayManager(dataDir string) *RelayManager {
 		rm.livePath = filepath.Join(dataDir, "relay_live.json")
 	}
 	rm.loadLive()
+	if dataDir != "" {
+		if err := rm.ensureTasks(); err != nil {
+			slog.Error("relay: task journal unavailable", "error", err)
+		}
+	}
 	return rm
 }
 
@@ -196,15 +226,22 @@ func (rm *RelayManager) ListBoundBots(chatID, selfProject string) map[string]str
 
 // RelayRequest is the payload for a relay send.
 type RelayRequest struct {
-	From       string `json:"from"`        // source project name
-	To         string `json:"to"`          // target project name
-	SessionKey string `json:"session_key"` // source session key (contains platform + chatID)
-	Message    string `json:"message"`
+	From       string   `json:"from"`        // source project name
+	To         string   `json:"to"`          // target project name
+	SessionKey string   `json:"session_key"` // source session key (contains platform + chatID)
+	Message    string   `json:"message"`
+	InputPaths []string `json:"input_paths,omitempty"`
 }
 
 // RelayResponse is the result of a relay send.
 type RelayResponse struct {
-	Response string `json:"response"`
+	Response       string `json:"response"`
+	TaskID         string `json:"task_id,omitempty"`
+	State          string `json:"state,omitempty"`
+	SourceReceived bool   `json:"source_received"`
+	ChatDelivered  bool   `json:"chat_delivered"`
+	ToolReturned   bool   `json:"tool_returned"`
+	ModelRead      bool   `json:"model_read"`
 }
 
 // Send delivers a message from one bot to another and returns the response.
@@ -214,6 +251,19 @@ func (rm *RelayManager) Send(ctx context.Context, req RelayRequest) (*RelayRespo
 	rm.mu.RUnlock()
 	if loadErr != nil {
 		return nil, fmt.Errorf("relay: live settings unavailable; refusing fallback: %w", loadErr)
+	}
+	// Existing exact local names keep their meaning, including names with @.
+	if strings.Contains(req.To, "@") && !rm.HasEngine(req.To) {
+		return rm.sendRemote(ctx, req)
+	}
+	if len(req.InputPaths) != 0 {
+		i18n := NewI18n(LangEnglish)
+		rm.mu.RLock()
+		if source := rm.engines[req.From]; source != nil {
+			i18n = source.i18n
+		}
+		rm.mu.RUnlock()
+		return nil, fmt.Errorf("%s", i18n.T(MsgRelayLocalInput))
 	}
 	if rm.LiveEnabled() {
 		return rm.sendLive(ctx, req)

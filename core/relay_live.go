@@ -9,8 +9,9 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"time"
+
+	"github.com/chenhg5/cc-connect/internal/relaytask"
 )
 
 type relayInbox struct {
@@ -25,9 +26,10 @@ type relayLiveLink struct {
 }
 
 type relayLiveState struct {
-	Enabled *bool                               `json:"enabled,omitempty"`
-	Inboxes map[string]relayInbox               `json:"inboxes"`
-	Links   map[string]map[string]relayLiveLink `json:"links"`
+	InboxGenerations map[string]string                   `json:"inbox_generations,omitempty"`
+	Enabled          *bool                               `json:"enabled,omitempty"`
+	Inboxes          map[string]relayInbox               `json:"inboxes"`
+	Links            map[string]map[string]relayLiveLink `json:"links"`
 }
 
 func relaySourceKey(project, sessionKey string) string { return project + "\n" + sessionKey }
@@ -110,10 +112,14 @@ func (rm *RelayManager) updateLive(change func(*relayLiveState) error) error {
 }
 
 func (rm *RelayManager) SetLiveEnabled(enabled bool) error {
+	rm.admitMu.Lock()
+	defer rm.admitMu.Unlock()
 	return rm.updateLive(func(s *relayLiveState) error { s.Enabled = &enabled; return nil })
 }
 
 func (rm *RelayManager) registerInbox(project string, inbox relayInbox) error {
+	rm.admitMu.Lock()
+	defer rm.admitMu.Unlock()
 	return rm.updateLive(func(s *relayLiveState) error {
 		if old, ok := s.Inboxes[project]; ok && old != inbox {
 			// Moving B's inbox requires A to bind again; never silently redirect
@@ -121,6 +127,12 @@ func (rm *RelayManager) registerInbox(project string, inbox relayInbox) error {
 			for _, links := range s.Links {
 				delete(links, project)
 			}
+		}
+		if s.InboxGenerations == nil {
+			s.InboxGenerations = map[string]string{}
+		}
+		if s.Inboxes[project] != inbox || s.InboxGenerations[project] == "" {
+			s.InboxGenerations[project] = relaytask.NewID()
 		}
 		s.Inboxes[project] = inbox
 		return nil
@@ -144,11 +156,16 @@ func (rm *RelayManager) bindLive(project string, source relayInbox, target strin
 
 func (rm *RelayManager) liveTargets(project, sessionKey string) []string {
 	rm.mu.RLock()
-	defer rm.mu.RUnlock()
 	var names []string
 	for name := range rm.live.Links[relaySourceKey(project, sessionKey)] {
 		names = append(names, name)
 	}
+	rm.mu.RUnlock()
+	rm.peersMu.Lock()
+	for name := range rm.remote.Bindings[relaySourceKey(project, sessionKey)] {
+		names = append(names, name)
+	}
+	rm.peersMu.Unlock()
 	sort.Strings(names)
 	return names
 }
@@ -176,19 +193,42 @@ func (rm *RelayManager) sendLive(ctx context.Context, req RelayRequest) (*RelayR
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	result, err := target.startLiveRelay(req.From, req.Message, link.Target)
+	if err := rm.ensureTasks(); err != nil {
+		return nil, err
+	}
+	task, err := rm.tasks.Allocate(relaytask.Request{TargetNode: rm.tasks.Node, TargetProject: req.To, SourceProject: req.From, Generation: rm.tasks.Generation, Message: req.Message}, taskRoute(link.Source), 0)
 	if err != nil {
+		return nil, err
+	}
+	turn := &relayTurn{id: task.ID, request: task.Request, rm: rm, done: make(chan relayOutcome, 1), engine: target}
+	rm.tasksMu.Lock()
+	rm.turns[task.ID] = turn
+	rm.tasksMu.Unlock()
+	result, err := target.startLiveRelay(req.From, req.Message, link.Target, turn)
+	if err != nil {
+		_ = turn.finish("", err, false)
 		return nil, err
 	}
 	waitCtx, cancel := rm.relayContext(ctx)
 	defer cancel()
 	select {
 	case outcome := <-result:
-		return &RelayResponse{Response: outcome.text}, outcome.err
+		_ = rm.tasks.Update(task.ID, func(t *relaytask.Task) error { t.ToolReturned = true; t.SourceReceived = true; return nil })
+		saved, err := rm.tasks.Get(task.ID)
+		if err != nil {
+			return nil, err
+		}
+		response := rm.taskResponse(saved)
+		response.Response = outcome.text
+		return response, outcome.err
 	case <-waitCtx.Done():
-		// Waiting is separate from execution. B retains the normal conversation
-		// and keeps displaying progress until its turn completes or is stopped.
-		return &RelayResponse{Response: source.i18n.Tf(MsgRelayLiveWaiting, req.To)}, nil
+		saved, err := rm.tasks.Get(task.ID)
+		if err != nil {
+			return nil, err
+		}
+		response := rm.taskResponse(saved)
+		response.Response = source.i18n.Tf(MsgRelayLiveWaiting, req.To) + "\n" + source.i18n.Tf(MsgRelayTaskQuery, task.ID)
+		return response, nil
 	}
 }
 
@@ -197,7 +237,7 @@ type relayOutcome struct {
 	err  error
 }
 
-func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox) (<-chan relayOutcome, error) {
+func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *relayTurn) (<-chan relayOutcome, error) {
 	if !e.relayActivity.reserve() {
 		return nil, fmt.Errorf("%s", e.i18n.T(MsgRelayLiveBusy))
 	}
@@ -250,41 +290,71 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox) (<-chan r
 		}
 		workspace, key = forced, forced+":"+inbox.SessionKey
 	}
-	// Keep only the project reservation until delivery succeeds. A busy session
-	// would let user messages queue before a processor exists to drain them.
-	sendCtx, cancel := context.WithTimeout(e.ctx, 15*time.Second)
-	err = p.Send(sendCtx, replyCtx, e.i18n.Tf(MsgRelayLiveReceived, from, truncateRelay(prompt, 1500)))
-	cancel()
+	rm := turn.rm
+	rm.admitMu.Lock()
+	rm.mu.RLock()
+	current := rm.live.Inboxes[e.name]
+	rm.mu.RUnlock()
+	if (turn.request.InboxGeneration != "" && rm.inboxGeneration(e.name) != turn.request.InboxGeneration) || current != inbox || !rm.LiveEnabled() || !e.isAdmin(inbox.UserID) || e.relayCommandDisabled("bind", inbox.UserID) {
+		rm.admitMu.Unlock()
+		return nil, fmt.Errorf("relay: target authorization or inbox changed")
+	}
+	_, created, err := rm.tasks.Admit(turn.request, false, func(t *relaytask.Task) error {
+		t.TargetRoute = taskRoute(inbox)
+		t.TargetRoute.Project = e.name
+		return nil
+	})
+	rm.admitMu.Unlock()
 	if err != nil {
-		return nil, fmt.Errorf("relay: target delivery failed: %w", err)
+		return nil, err
 	}
-	session := sessions.GetOrCreateActive(inbox.SessionKey)
-	lockGen, locked := session.tryLock(true)
-	if !locked {
-		return nil, fmt.Errorf("%s", e.i18n.T(MsgRelayLiveBusy))
+	if !created {
+		return nil, fmt.Errorf("relay: task already admitted; query its existing status")
 	}
-	// The session now owns the reservation. Unlock releases both atomically,
-	// avoiding a gap that could strand a normal message in an orphaned queue.
+	turn.mu.Lock()
+	turn.key = key
+	turn.mu.Unlock()
+	msg.relayTurn = turn
+	msg.Content = e.i18n.Tf(MsgRelayTaskContext, turn.id) + "\n" + prompt
+	// Admission is durable before returning. The slow platform operation holds
+	// only the project reservation, never a session lock or admission mutex.
 	reservationOwned = false
-	done := make(chan relayOutcome, 1)
-	var once sync.Once
-	msg.onRelayResult = func(text string, err error) { once.Do(func() { done <- relayOutcome{text, err} }) }
-	e.ensureInteractiveStateForQueueing(key, p, replyCtx)
 	go func() {
+		ownsReservation := true
+		defer func() {
+			if ownsReservation {
+				e.relayActivity.release()
+			}
+		}()
+		defer func() { _ = turn.finish("", fmt.Errorf("%s", e.i18n.T(MsgRelayLiveInterrupted)), false) }()
+		sendCtx, cancel := context.WithTimeout(e.ctx, 15*time.Second)
+		err := p.Send(sendCtx, replyCtx, e.i18n.Tf(MsgRelayLiveReceived, from, truncateRelay(prompt, 1500)))
+		cancel()
+		if err != nil {
+			_ = turn.finish("", fmt.Errorf("relay: target delivery failed: %w", err), false)
+			return
+		}
+		if !turn.active() {
+			return
+		}
+		session := sessions.GetOrCreateActive(inbox.SessionKey)
+		lockGen, locked := session.tryLock(true)
+		if !locked {
+			return
+		}
+		ownsReservation = false
+		turn.mu.Lock()
+		turn.session = session
+		turn.lockGen = lockGen
+		turn.mu.Unlock()
+		e.ensureInteractiveStateForQueueing(key, p, replyCtx)
 		e.processInteractiveMessageWith(p, msg, session, agent, sessions, key, workspace, inbox.SessionKey, lockGen)
 	}()
-	return done, nil
+	return turn.done, nil
 }
 
-func (s *interactiveState) completeRelay(text string, err error) {
-	s.mu.Lock()
-	callback := s.onRelayResult
-	s.onRelayResult = nil
-	if callback != nil && err == nil && s.attentionStopRequested {
-		err = context.Canceled
-	}
-	s.mu.Unlock()
-	if callback != nil {
-		callback(text, err)
-	}
+func (rm *RelayManager) inboxGeneration(project string) string {
+	rm.mu.RLock()
+	defer rm.mu.RUnlock()
+	return rm.live.InboxGenerations[project]
 }

@@ -2963,3 +2963,32 @@ func TestCUJ_P2_ProviderForceImportForwardReplacesThenReturnsToMerge(t *testing.
 func TestCUJ_F6_ProviderNewFormValidateSaveAndSwitch(t *testing.T) {
 	runProviderFormJourney(t)
 }
+
+func TestCUJ_Relay2_LateCompletionNoticeDoesNotResumeModel(t *testing.T) {
+	f := newLiveFixture(t)
+	f.setup() // /bind here -> /relay on -> /bind b via ReceiveMessage
+	f.rm.SetTimeout(time.Millisecond)
+	response, err := f.rm.Send(context.Background(), RelayRequest{From: "a", To: "b", SessionKey: "test:a-chat:admin", Message: "late work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	liveAwaitPrompt(t, f.as)
+	f.as.events <- Event{Type: EventResult, Content: "late visible result", Done: true}
+	liveWait(t, func() bool {
+		for _, text := range f.pa.getSent() {
+			if strings.Contains(text, response.TaskID) && strings.Contains(text, "late visible result") && strings.Contains(text, "does not mean the model has resumed") {
+				return true
+			}
+		}
+		return false
+	})
+	f.command(f.a, f.pa, "a-chat", "/bind")
+	liveWait(t, func() bool {
+		for _, text := range f.pa.getSent() {
+			if strings.Contains(text, "b") {
+				return true
+			}
+		}
+		return false
+	})
+}

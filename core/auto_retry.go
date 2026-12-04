@@ -328,7 +328,7 @@ func maxTime(a, b time.Time) time.Time {
 
 // Serialize the dispatch decision with new-input/off cancellation. Once claimed,
 // this is running work; turning the switch off only suppresses later attempts.
-func (e *Engine) dispatchAutoRetry(r *autoRetryRun, state *interactiveState, session *Session, sessions *SessionManager, as AgentSession) <-chan error {
+func (e *Engine) dispatchAutoRetry(r *autoRetryRun, state *interactiveState, session *Session, sessions *SessionManager, as AgentSession, turns ...*relayTurn) <-chan error {
 	e.autoRetryMu.Lock()
 	defer e.autoRetryMu.Unlock()
 	if !e.retryStillCurrent(r, state, session, sessions, as) {
@@ -340,6 +340,11 @@ func (e *Engine) dispatchAutoRetry(r *autoRetryRun, state *interactiveState, ses
 	prompt := e.i18n.T(MsgAutoRetryPrompt)
 	session.AddHistory("user", prompt)
 	sessions.Save()
+	if len(turns) > 0 {
+		if err := turns[0].dispatch(); err != nil {
+			return nil
+		}
+	}
 	next := make(chan error, 1)
 	go func() { next <- as.Send(session.withRecoveryContext(prompt), "", nil, nil) }()
 	return next
@@ -347,7 +352,11 @@ func (e *Engine) dispatchAutoRetry(r *autoRetryRun, state *interactiveState, ses
 
 // Keep the same session lock and sender/heartbeat identity across attempts.
 // The caller, not a detached timer, remains responsible for queue draining.
-func (e *Engine) processInteractiveEvents(state *interactiveState, session *Session, sessions *SessionManager, sessionKey string, msgID string, turnStart time.Time, stopTyping func(), sendDone <-chan error, replyCtx any, lockGen uint64) {
+func (e *Engine) processInteractiveEvents(state *interactiveState, session *Session, sessions *SessionManager, sessionKey string, msgID string, turnStart time.Time, stopTyping func(), sendDone <-chan error, replyCtx any, lockGen uint64, turns ...*relayTurn) {
+	var turn *relayTurn
+	if len(turns) > 0 {
+		turn = turns[0]
+	}
 	state.mu.Lock()
 	as := state.agentSession
 	state.mu.Unlock()
@@ -371,19 +380,19 @@ func (e *Engine) processInteractiveEvents(state *interactiveState, session *Sess
 		if r != nil {
 			buffered, r.completed = r.completed, nil
 		}
-		err := e.processInteractiveAttempt(state, session, sessions, sessionKey, msgID, turnStart, stopTyping, sendDone, replyCtx, r, lockGen, buffered)
+		err := e.processInteractiveAttempt(state, session, sessions, sessionKey, msgID, turnStart, stopTyping, sendDone, replyCtx, r, lockGen, buffered, turn)
 		if r == nil || !e.waitAutoRetry(r, state, session, sessions, as, policy, err) {
 			if err == nil {
 				err = fmt.Errorf("%s", e.i18n.T(MsgRelayLiveInterrupted))
 			}
-			state.completeRelay("", err)
+			_ = turn.finish("", err, false)
 			return
 		}
 		if len(r.completed) > 0 {
 			sendDone = nil
 			continue
 		}
-		next := e.dispatchAutoRetry(r, state, session, sessions, as)
+		next := e.dispatchAutoRetry(r, state, session, sessions, as, turn)
 		if next == nil {
 			return
 		}

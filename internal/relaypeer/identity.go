@@ -1,0 +1,175 @@
+// Package relaypeer provides the authenticated, direct WSS transport. It never
+// exposes the local management API and has no transitive routing.
+package relaypeer
+
+import (
+	"crypto/ed25519"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/chenhg5/cc-connect/internal/relaytask"
+)
+
+const Protocol = "cc-connect-relay/1"
+const Path = "/cc-connect/relay/v1"
+const InviteLimit = 950
+const MaxFrame = 128 << 10
+
+var aliasPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$`)
+
+func ValidAlias(s string) bool { return aliasPattern.MatchString(s) }
+
+type Invite struct {
+	URL     string `json:"u"`
+	Node    string `json:"n"`
+	ID      string `json:"i"`
+	Secret  string `json:"s"`
+	Expires int64  `json:"e"`
+}
+
+func (i Invite) Encode() (string, error) {
+	b, err := json.Marshal(i)
+	if err != nil {
+		return "", err
+	}
+	encoded := "ccx1." + base64.RawURLEncoding.EncodeToString(b)
+	if len(encoded) > InviteLimit {
+		return "", errors.New("relay: invitation exceeds field limit")
+	}
+	return encoded, nil
+}
+func DecodeInvite(text string) (Invite, error) {
+	var i Invite
+	if len(text) > InviteLimit || !strings.HasPrefix(text, "ccx1.") {
+		return i, errors.New("relay: invalid invitation")
+	}
+	b, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(text, "ccx1."))
+	if err != nil {
+		return i, errors.New("relay: invalid invitation")
+	}
+	if err = json.Unmarshal(b, &i); err != nil {
+		return i, errors.New("relay: invalid invitation")
+	}
+	if _, err = Endpoint(i.URL); err != nil {
+		return i, err
+	}
+	pub, err := base64.RawURLEncoding.DecodeString(i.Node)
+	if err != nil || len(pub) != ed25519.PublicKeySize {
+		return i, errors.New("relay: invalid node identity")
+	}
+	if len(i.ID) != 48 || len(i.Secret) != 48 || time.Now().Unix() >= i.Expires {
+		return i, errors.New("relay: invitation expired or malformed")
+	}
+	return i, nil
+}
+func Endpoint(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u == nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "wss") || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery {
+		return "", errors.New("relay: an HTTPS/WSS address without credentials, query or fragment is required")
+	}
+	if u.Path != "" && u.Path != "/" && u.Path != Path {
+		return "", errors.New("relay: URL must address the dedicated relay origin")
+	}
+	u.Scheme = "wss"
+	u.Path = Path
+	return u.String(), nil
+}
+
+func CloudStudioURL(env func(string) string, port int) (string, error) {
+	if port < 1 || port > 65535 {
+		return "", errors.New("relay: invalid port")
+	}
+	key, region, host := env("X_IDE_SPACE_KEY"), env("X_IDE_SPACE_REGION"), env("X_IDE_SPACE_HOST")
+	label := regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
+	if !label.MatchString(key) || !label.MatchString(region) {
+		return "", errors.New("relay: Cloud Studio environment incomplete; enter its public port URL")
+	}
+	for _, part := range strings.Split(host, ".") {
+		if !label.MatchString(part) {
+			return "", errors.New("relay: invalid Cloud Studio host")
+		}
+	}
+	if !strings.Contains(host, ".") {
+		return "", errors.New("relay: invalid Cloud Studio host")
+	}
+	return fmt.Sprintf("https://%s--%d.%s.%s", key, port, region, host), nil
+}
+
+func PublicURL(host string, port int) (string, error) {
+	if port < 1 || port > 65535 {
+		return "", errors.New("relay: invalid public port")
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.IsPrivate() || ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() {
+			return "", errors.New("relay: public address required")
+		}
+	} else if !strings.Contains(host, ".") {
+		return "", errors.New("relay: fully qualified domain required")
+	}
+	return "https://" + net.JoinHostPort(host, strconv.Itoa(port)), nil
+}
+
+type Scope struct {
+	Source     string   `json:"source"`
+	Target     string   `json:"target"`
+	Operations []string `json:"operations"`
+}
+
+func ValidateScopes(scopes []Scope) error {
+	if len(scopes) == 0 || len(scopes) > 32 {
+		return errors.New("relay: select 1-32 project permissions")
+	}
+	seen := map[string]bool{}
+	for _, s := range scopes {
+		if !ValidAlias(s.Source) || !ValidAlias(s.Target) || len(s.Operations) == 0 || len(s.Operations) > 6 {
+			return errors.New("relay: invalid project/operation request")
+		}
+		for _, op := range s.Operations {
+			switch op {
+			case "submit", "query", "stop", "input", "artifact", "read":
+			default:
+				return errors.New("relay: invalid operation")
+			}
+			k := s.Source + "\n" + s.Target + "\n" + op
+			if seen[k] {
+				return errors.New("relay: repeated permission")
+			}
+			seen[k] = true
+		}
+	}
+	return nil
+}
+
+func transcript(values ...any) []byte {
+	b, _ := json.Marshal(values)
+	return b
+}
+func sign(key ed25519.PrivateKey, data []byte) string {
+	return base64.RawURLEncoding.EncodeToString(ed25519.Sign(key, data))
+}
+func verify(node, sig string, data []byte) bool {
+	pub, e := base64.RawURLEncoding.DecodeString(node)
+	s, e2 := base64.RawURLEncoding.DecodeString(sig)
+	return e == nil && e2 == nil && len(pub) == ed25519.PublicKeySize && ed25519.Verify(pub, data, s)
+}
+func proof(secret, purpose string, values ...any) string {
+	h := hmac.New(sha256.New, []byte(secret))
+	h.Write(transcript(Protocol, purpose, values))
+	return hex.EncodeToString(h.Sum(nil))
+}
+func shortCode(data []byte) string {
+	h := sha256.Sum256(data)
+	return strings.ToUpper(hex.EncodeToString(h[:6]))
+}
+func randomID() string { return relaytask.NewID() }

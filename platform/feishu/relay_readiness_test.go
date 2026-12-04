@@ -142,13 +142,13 @@ func TestRelayLive_FeishuCardReadinessAndMutualBindings(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s -> %s: %v", from.name, to.name, err)
 		}
-		if !strings.Contains(response.Response, "ACK:"+token) {
+		if !strings.HasPrefix(response.Response, "ACK:") || !strings.Contains(response.Response, token) || response.TaskID == "" {
 			t.Fatalf("unexpected relay response: %q", response.Response)
 		}
 		mu.Lock()
 		found := false
 		for _, message := range deliveries {
-			if message.Chat == "chat-"+to.name && strings.Contains(message.Content, "ACK:"+token) {
+			if message.Chat == "chat-"+to.name && strings.Contains(message.Content, "ACK:") && strings.Contains(message.Content, token) {
 				found = true
 			}
 		}

@@ -1308,6 +1308,11 @@ func main() {
 		apiSrv.SetMaxAttachmentSize(resolveMaxAttachmentSize(cfg))
 
 		relayMgr := core.NewRelayManager(cfg.DataDir)
+		defer func() {
+			if err := relayMgr.Close(); err != nil {
+				slog.Warn("relay: shutdown failed", "error", err)
+			}
+		}()
 		if cfg.Relay.TimeoutSecs != nil {
 			secs := *cfg.Relay.TimeoutSecs
 			if secs <= 0 {
@@ -1340,6 +1345,9 @@ func main() {
 		}
 		if timerSched != nil {
 			apiSrv.SetTimerScheduler(timerSched)
+		}
+		if err := relayMgr.StartRemote(); err != nil {
+			slog.Error("relay: peer startup failed", "error", err)
 		}
 		apiSrv.Start()
 	}

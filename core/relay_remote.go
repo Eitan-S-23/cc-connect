@@ -1,0 +1,626 @@
+package core
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/chenhg5/cc-connect/internal/relayfiles"
+	"github.com/chenhg5/cc-connect/internal/relaypeer"
+	"github.com/chenhg5/cc-connect/internal/relaytask"
+)
+
+type remoteBinding struct {
+	SourceProject string // Stable external source alias selected when binding.
+	Node          string
+	Project       string
+	Inbox         string
+	Source        relayInbox
+}
+type relaySharedRoot struct{ Node, Source, Project, Name, Path string }
+type remoteState struct {
+	Bindings map[string]map[string]remoteBinding
+	Aliases  map[string]string // external alias -> actual local project
+	Shares   []relaySharedRoot
+}
+type remoteDescription struct {
+	Node, Project, Generation, Inbox string
+	HighWater                        int64
+}
+type relayWireRequest struct {
+	Source string            `json:"source"`
+	Target string            `json:"target"`
+	Task   relaytask.Request `json:"task"`
+	ID     string            `json:"id,omitempty"`
+	File   relaytask.File    `json:"file,omitempty"`
+	Offset int64             `json:"offset,omitempty"`
+	Data   []byte            `json:"data,omitempty"`
+	Share  string            `json:"share,omitempty"`
+	Path   string            `json:"path,omitempty"`
+}
+
+// Only public execution fields cross the wire; routes/actors stay local.
+type relayWireResult struct {
+	TextBytes          int64
+	TextSHA256         string
+	Request            relaytask.Request
+	State, Text, Error string
+	Silent             bool
+	DispatchStarted    bool
+	Artifacts          []relaytask.File
+}
+
+func wireResult(t *relaytask.Task) relayWireResult {
+	out := relayWireResult{Request: t.Request, State: t.State, Text: t.Text, Error: t.Error, Silent: t.Silent, DispatchStarted: t.DispatchStarted, Artifacts: t.Artifacts}
+	b, _ := json.Marshal(t.Text)
+	if len(b) > 16<<10 {
+		out.TextBytes = int64(len(t.Text))
+		sum := sha256.Sum256([]byte(t.Text))
+		out.TextSHA256 = hex.EncodeToString(sum[:])
+		out.Text = ""
+	}
+	return out
+}
+
+func (rm *RelayManager) ensurePeers() error {
+	if err := rm.ensureTasks(); err != nil {
+		return err
+	}
+	rm.peersMu.Lock()
+	defer rm.peersMu.Unlock()
+	if rm.peers != nil {
+		return nil
+	}
+	dir := filepath.Dir(rm.livePath)
+	if rm.livePath == "" {
+		return errors.New("relay: network relay requires persistent data directory")
+	}
+	files, err := relayfiles.New(filepath.Join(dir, "relay-files"))
+	if err != nil {
+		return err
+	}
+	peers, err := relaypeer.New(rm.tasks, rm.handlePeer)
+	if err != nil {
+		return err
+	}
+	rm.remote = remoteState{Bindings: map[string]map[string]remoteBinding{}, Aliases: map[string]string{}}
+	if err = rm.tasks.Meta("remote_routes", &rm.remote); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		_ = peers.Close()
+		return err
+	}
+	if rm.remote.Bindings == nil {
+		rm.remote.Bindings = map[string]map[string]remoteBinding{}
+	}
+	if rm.remote.Aliases == nil {
+		rm.remote.Aliases = map[string]string{}
+	}
+	if err = rm.tasks.Meta("pair_requests", &rm.pairRequests); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		_ = peers.Close()
+		return err
+	}
+	rm.files, rm.peers = files, peers
+	rm.submitLocks = map[string]*sync.Mutex{}
+	peers.OnPair = rm.notifyPair
+	peers.OnCertificate = rm.notifyCertificate
+	return nil
+}
+
+func (rm *RelayManager) saveRemoteLocked(next remoteState) error {
+	if err := rm.tasks.SetMeta("remote_routes", next); err != nil {
+		return err
+	}
+	rm.remote = next
+	return nil
+}
+func (rm *RelayManager) copyRemoteLocked() remoteState {
+	b, _ := json.Marshal(rm.remote)
+	var next remoteState
+	_ = json.Unmarshal(b, &next)
+	return next
+}
+func (rm *RelayManager) localProject(alias string) string {
+	rm.peersMu.Lock()
+	name := rm.remote.Aliases[alias]
+	rm.peersMu.Unlock()
+	if name != "" {
+		return name
+	}
+	if relaypeer.ValidAlias(alias) {
+		return alias
+	}
+	return ""
+}
+func (rm *RelayManager) sourceAuthorized(project string, route relayInbox) error {
+	rm.mu.RLock()
+	e := rm.engines[project]
+	rm.mu.RUnlock()
+	if e == nil || route.UserID == "" || !e.isAdmin(route.UserID) || e.relayCommandDisabled("bind", route.UserID) {
+		return errors.New("relay: source administrator permission required")
+	}
+	return nil
+}
+
+func (rm *RelayManager) bindRemote(ctx context.Context, project string, source relayInbox, target string) error {
+	if err := rm.ensurePeers(); err != nil {
+		return err
+	}
+	parts := strings.Split(target, "@")
+	if len(parts) != 2 || !relaypeer.ValidAlias(parts[0]) || !relaypeer.ValidAlias(parts[1]) {
+		return errors.New("relay: use project@node")
+	}
+	if err := rm.sourceAuthorized(project, source); err != nil {
+		return err
+	}
+	p, ok := rm.peers.Peer(parts[1])
+	if !ok {
+		return errors.New("relay: instance is not paired")
+	}
+	sourceAlias, err := rm.externalProject(project)
+	if err != nil {
+		return err
+	}
+	var desc remoteDescription
+	if err := rm.peers.Call(ctx, p.Node, "describe", relayWireRequest{Source: sourceAlias, Target: parts[0]}, &desc); err != nil {
+		return err
+	}
+	rm.peersMu.Lock()
+	defer rm.peersMu.Unlock()
+	next := rm.copyRemoteLocked()
+	key := relaySourceKey(project, source.SessionKey)
+	if next.Bindings[key] == nil {
+		next.Bindings[key] = map[string]remoteBinding{}
+	}
+	next.Bindings[key][target] = remoteBinding{SourceProject: sourceAlias, Node: p.Node, Project: parts[0], Inbox: desc.Inbox, Source: source}
+	return rm.saveRemoteLocked(next)
+}
+
+func (rm *RelayManager) sendRemote(ctx context.Context, req RelayRequest) (*RelayResponse, error) {
+	if b, _ := json.Marshal(req.Message); len(b) > 32<<10 {
+		return nil, errors.New("relay: message exceeds 32 KiB")
+	}
+	if !rm.LiveEnabled() {
+		return nil, errors.New("relay: live relay must be enabled")
+	}
+	if err := rm.ensurePeers(); err != nil {
+		return nil, err
+	}
+	rm.peersMu.Lock()
+	binding, ok := rm.remote.Bindings[relaySourceKey(req.From, req.SessionKey)][req.To]
+	if !ok {
+		rm.peersMu.Unlock()
+		return nil, errors.New("relay: remote target is not bound in this chat")
+	}
+	lockKey := binding.Node + "\n" + binding.Project
+	lock := rm.submitLocks[lockKey]
+	if lock == nil {
+		lock = &sync.Mutex{}
+		rm.submitLocks[lockKey] = lock
+	}
+	rm.peersMu.Unlock()
+	if err := rm.sourceAuthorized(req.From, binding.Source); err != nil {
+		return nil, err
+	}
+	if !lock.TryLock() {
+		return nil, errors.New("relay: confirming a previous submission; try again shortly")
+	}
+	locked := true
+	defer func() {
+		if locked {
+			lock.Unlock()
+		}
+	}()
+	// Fence unresolved submissions before a newer sequence can move the HWM.
+	if err := rm.reconcileRemote(ctx, binding.Node, binding.Project); err != nil {
+		return nil, err
+	}
+	var desc remoteDescription
+	wire := relayWireRequest{Source: binding.SourceProject, Target: binding.Project}
+	if err := rm.peers.Call(ctx, binding.Node, "describe", wire, &desc); err != nil {
+		return nil, err
+	}
+	if binding.Inbox != desc.Inbox {
+		return nil, errors.New("relay: inbox changed; bind the target again")
+	}
+	inputs, err := rm.uploadInputs(ctx, binding, req)
+	if err != nil {
+		return nil, err
+	}
+	route := taskRoute(binding.Source)
+	route.Project = req.From
+	task, err := rm.tasks.Allocate(relaytask.Request{SourceProject: binding.SourceProject, TargetProject: binding.Project, TargetNode: binding.Node, Generation: desc.Generation, InboxGeneration: binding.Inbox, Message: req.Message, Inputs: inputs}, route, desc.HighWater)
+	if err != nil {
+		return nil, err
+	}
+	if err = rm.tasks.Update(task.ID, func(t *relaytask.Task) error { t.SendStarted = true; t.State = "submitting"; return nil }); err != nil {
+		return nil, err
+	}
+	wire.Task = task.Request
+	var result relayWireResult
+	callErr := rm.peers.Call(ctx, binding.Node, "submit", wire, &result)
+	if callErr == nil {
+		err = rm.receiveRemoteComplete(ctx, result)
+		if err != nil {
+			return nil, err
+		}
+	}
+	lock.Unlock()
+	locked = false
+	rm.wakeTasks()
+	waitCtx, cancel := rm.relayContext(ctx)
+	defer cancel()
+	tick := time.NewTicker(200 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		saved, err := rm.tasks.Get(task.ID)
+		if err != nil {
+			return nil, err
+		}
+		if saved.Terminal() {
+			if err := rm.tasks.Update(task.ID, func(t *relaytask.Task) error { t.ToolReturned = true; return nil }); err != nil {
+				return nil, err
+			}
+			saved.ToolReturned = true
+			return rm.taskResponse(saved), nil
+		}
+		if callErr != nil {
+			response := rm.taskResponse(saved)
+			response.Response = "Submission unconfirmed; do not repeat. Query task " + task.ID
+			return response, nil
+		}
+		select {
+		case <-tick.C:
+		case <-waitCtx.Done():
+			response := rm.taskResponse(saved)
+			response.Response = "Task " + task.ID + " accepted; result pending. Query this ID."
+			return response, nil
+		}
+	}
+}
+
+func (rm *RelayManager) receiveRemoteResult(result relayWireResult) error {
+	return rm.tasks.Update(result.Request.ID, func(t *relaytask.Task) error {
+		if t.Digest != result.Request.Digest() {
+			return relaytask.ErrConflict
+		}
+		if t.Terminal() {
+			return nil
+		}
+		t.State = result.State
+		t.Text = result.Text
+		t.Error = result.Error
+		t.Silent = result.Silent
+		t.DispatchStarted = result.DispatchStarted
+		t.Artifacts = result.Artifacts
+		if t.Terminal() {
+			t.SourceReceived = true
+		}
+		return nil
+	})
+}
+
+func (rm *RelayManager) reconcileRemote(ctx context.Context, node, target string) error {
+	tasks, err := rm.tasks.List()
+	if err != nil {
+		return err
+	}
+	processed := 0
+	for _, t := range tasks {
+		if t.TargetNode != node || t.TargetProject != target || t.State != "submitting" {
+			continue
+		}
+		if processed >= 16 {
+			return errors.New("relay: unresolved submission recovery in progress")
+		}
+		var result relayWireResult
+		err = rm.peers.Call(ctx, node, "fence_query", relayWireRequest{Source: t.SourceProject, Target: target, Task: t.Request}, &result)
+		if err != nil {
+			return errors.New("relay: earlier submission remains unknown; reconnect before new submissions")
+		}
+		if err = rm.receiveRemoteComplete(ctx, result); err != nil {
+			return err
+		}
+		processed++
+	}
+	return nil
+}
+
+func (rm *RelayManager) handlePeer(ctx context.Context, c *relaypeer.Connection, op string, data json.RawMessage) (any, error) {
+	var req relayWireRequest
+	if err := json.Unmarshal(data, &req); err != nil {
+		return nil, errors.New("relay: invalid request")
+	}
+	name := rm.localProject(req.Target)
+	rm.mu.RLock()
+	e := rm.engines[name]
+	inbox, registered := rm.live.Inboxes[name]
+	gen := rm.live.InboxGenerations[name]
+	rm.mu.RUnlock()
+	if e == nil || !registered || !e.isAdmin(inbox.UserID) || e.relayCommandDisabled("bind", inbox.UserID) {
+		return nil, errors.New("relay: target unavailable or authority revoked")
+	}
+	permission := op
+	switch op {
+	case "describe", "fence_query":
+		permission = "submit"
+	case "result_ack", "result_text":
+		permission = "query"
+	case "file_begin", "file_chunk", "file_seal", "file_abort":
+		permission = "input"
+	case "file_read":
+		permission = "artifact"
+	case "share_list", "share_stat", "share_open", "share_read":
+		permission = "read"
+	}
+	if permission == "input" || permission == "artifact" || permission == "read" {
+		if err := rm.peers.Guard(c, req.Source, req.Target, permission, func() error { return nil }); err != nil {
+			return nil, err
+		}
+		return rm.handlePeerFiles(c, op, req)
+	}
+	var result any
+	err := rm.peers.Guard(c, req.Source, req.Target, permission, func() error {
+		switch op {
+		case "describe":
+			if !rm.LiveEnabled() {
+				return errors.New("relay: target live relay is off")
+			}
+			h, err := rm.tasks.HighWater(relaytask.Request{Generation: rm.tasks.Generation, SourceNode: c.Node, TargetProject: req.Target})
+			if err != nil {
+				return err
+			}
+			result = remoteDescription{rm.tasks.Node, req.Target, rm.tasks.Generation, gen, h}
+			return nil
+		case "submit":
+			if err := validateRemoteRequest(req); err != nil {
+				return err
+			}
+			if !rm.LiveEnabled() {
+				return errors.New("relay: target live relay is off")
+			}
+			if req.Task.SourceNode != c.Node || req.Task.TargetNode != rm.tasks.Node || req.Task.SourceProject != req.Source || req.Task.TargetProject != req.Target {
+				return errors.New("relay: task identity mismatch")
+			}
+			if req.Task.InboxGeneration != gen {
+				return errors.New("relay: inbox changed; bind again")
+			}
+			if t, err := rm.tasks.Get(req.Task.ID); err == nil {
+				if t.Digest != req.Task.Digest() {
+					return relaytask.ErrConflict
+				}
+				result = wireResult(t)
+				return nil
+			}
+			owner := relayfiles.Owner{Node: c.Node, Source: req.Source, Target: req.Target}
+			paths, err := rm.files.Pin(owner, req.Task.ID, req.Task.Inputs)
+			if err != nil {
+				return err
+			}
+			prompt := req.Task.Message
+			for i, path := range paths {
+				prompt += fmt.Sprintf("\nInput %s: %s", req.Task.Inputs[i].Name, path)
+			}
+			turn := &relayTurn{id: req.Task.ID, request: req.Task, rm: rm, done: make(chan relayOutcome, 1), engine: e}
+			rm.tasksMu.Lock()
+			rm.turns[turn.id] = turn
+			rm.tasksMu.Unlock()
+			_, err = e.startLiveRelay(req.Source+"@"+c.Node[:12], prompt, inbox, turn)
+			if err != nil {
+				rm.tasksMu.Lock()
+				delete(rm.turns, turn.id)
+				rm.tasksMu.Unlock()
+				t, _, saveErr := rm.tasks.Admit(req.Task, false, func(t *relaytask.Task) error { t.State = "rejected"; t.Error = err.Error(); return nil })
+				if saveErr != nil {
+					return saveErr
+				}
+				result = wireResult(t)
+				return nil
+			}
+			t, err := rm.tasks.Get(turn.id)
+			if err != nil {
+				return err
+			}
+			result = wireResult(t)
+			return nil
+		case "fence_query":
+			if err := validateRemoteRequest(req); err != nil {
+				return err
+			}
+			if req.Task.SourceNode != c.Node || req.Task.TargetNode != rm.tasks.Node || req.Task.SourceProject != req.Source || req.Task.TargetProject != req.Target {
+				return errors.New("relay: task identity mismatch")
+			}
+			rm.admitMu.Lock()
+			t, _, err := rm.tasks.Admit(req.Task, true, nil)
+			rm.admitMu.Unlock()
+			if errors.Is(err, relaytask.ErrReplay) || errors.Is(err, relaytask.ErrGeneration) {
+				result = relayWireResult{Request: req.Task, State: "unknown", Error: "task unknown or expired; execution must not be repeated"}
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			result = wireResult(t)
+			return nil
+		case "query", "stop", "result_ack", "result_text":
+			t, err := rm.tasks.Get(req.ID)
+			if err != nil {
+				return err
+			}
+			if t.SourceNode != c.Node || t.SourceProject != req.Source || t.TargetProject != req.Target {
+				return errors.New("relay: wrong task owner")
+			}
+			if op == "result_text" {
+				if !t.Terminal() || req.Offset < 0 || req.Offset > int64(len(t.Text)) {
+					return errors.New("relay: result unavailable")
+				}
+				result = []byte(t.Text[req.Offset:min(int(req.Offset)+(48<<10), len(t.Text))])
+				return nil
+			}
+			if op == "stop" && !t.Terminal() {
+				rm.tasksMu.Lock()
+				turn := rm.turns[t.ID]
+				rm.tasksMu.Unlock()
+				if turn != nil {
+					turn.mu.Lock()
+					key := turn.key
+					turn.mu.Unlock()
+					if !e.stopInteractiveSessionTask(key, false, turn) {
+						turn.requestStop()
+					}
+				}
+				t, err = rm.tasks.Get(t.ID)
+				if err != nil {
+					return err
+				}
+			}
+			if op == "result_ack" {
+				if err := rm.tasks.Update(t.ID, func(t *relaytask.Task) error { t.SourceReceived = true; return nil }); err != nil {
+					return err
+				}
+			}
+			result = wireResult(t)
+			return nil
+		default:
+			var err error
+			result, err = rm.handlePeerFiles(c, op, req)
+			return err
+		}
+	})
+	return result, err
+}
+
+func (rm *RelayManager) pollRemote() {
+	rm.peersMu.Lock()
+	peers := rm.peers
+	rm.peersMu.Unlock()
+	if peers == nil {
+		return
+	}
+	tasks, err := rm.tasks.List()
+	if err != nil {
+		return
+	}
+	count := 0
+	for n := 0; n < len(tasks); n++ {
+		t := tasks[rm.remotePollCursor%len(tasks)]
+		rm.remotePollCursor++
+		if count >= 16 {
+			return
+		}
+		select {
+		case <-rm.taskStop:
+			return
+		default:
+		}
+		if t.SourceNode != rm.tasks.Node || t.TargetNode == rm.tasks.Node || t.Terminal() && t.ResultAcked || !t.SendStarted || !peers.Online(t.TargetNode) {
+			continue
+		}
+		var submission *sync.Mutex
+		if t.State == "submitting" {
+			// Recovery must not race a live sender between SendStarted and
+			// submit/ACK. Otherwise it can fence work that is still on its way.
+			rm.peersMu.Lock()
+			key := t.TargetNode + "\n" + t.TargetProject
+			submission = rm.submitLocks[key]
+			if submission == nil {
+				submission = &sync.Mutex{}
+				rm.submitLocks[key] = submission
+			}
+			rm.peersMu.Unlock()
+			if !submission.TryLock() {
+				continue
+			}
+		}
+		count++
+		ctx, cancel := context.WithTimeout(rm.taskCtx, 3*time.Second)
+		var result relayWireResult
+		op := "query"
+		req := relayWireRequest{Source: t.SourceProject, Target: t.TargetProject, ID: t.ID}
+		if t.State == "submitting" {
+			op = "fence_query"
+			req.Task = t.Request
+		}
+		err := peers.Call(ctx, t.TargetNode, op, req, &result)
+		if err != nil && strings.Contains(err.Error(), "task unknown or expired") {
+			req.Task = t.Request
+			err = peers.Call(ctx, t.TargetNode, "fence_query", req, &result)
+		}
+		cancel()
+		if err == nil {
+			err = rm.receiveRemoteComplete(rm.taskCtx, result)
+		}
+		if err == nil && result.State != "" {
+			saved, _ := rm.tasks.Get(t.ID)
+			if saved != nil && saved.Terminal() {
+				ackCtx, ackCancel := context.WithTimeout(rm.taskCtx, 3*time.Second)
+				if peers.Call(ackCtx, t.TargetNode, "result_ack", req, nil) == nil {
+					_ = rm.tasks.Update(t.ID, func(t *relaytask.Task) error { t.ResultAcked = true; return nil })
+				}
+				ackCancel()
+			}
+		}
+		if submission != nil {
+			submission.Unlock()
+		}
+	}
+}
+
+func (rm *RelayManager) externalProject(project string) (string, error) {
+	rm.peersMu.Lock()
+	defer rm.peersMu.Unlock()
+	for alias, name := range rm.remote.Aliases {
+		if name == project {
+			return alias, nil
+		}
+	}
+	if relaypeer.ValidAlias(project) {
+		return project, nil
+	}
+	return "", errors.New("relay: assign an external alias to this project first")
+}
+func (rm *RelayManager) setProjectAlias(alias, project string) error {
+	if !relaypeer.ValidAlias(alias) {
+		return errors.New("relay: invalid project alias")
+	}
+	rm.mu.RLock()
+	collision := rm.engines[alias] != nil && alias != project
+	rm.mu.RUnlock()
+	if collision {
+		return errors.New("relay: alias conflicts with an existing project")
+	}
+	rm.peersMu.Lock()
+	defer rm.peersMu.Unlock()
+	next := rm.copyRemoteLocked()
+	if old := next.Aliases[alias]; old != "" && old != project {
+		return errors.New("relay: alias already assigned")
+	}
+	for a, p := range next.Aliases {
+		if p == project && a != alias {
+			return errors.New("relay: project already has an external alias")
+		}
+	}
+	next.Aliases[alias] = project
+	return rm.saveRemoteLocked(next)
+}
+func (rm *RelayManager) removeRemoteBinding(project, session, target string) error {
+	if err := rm.ensurePeers(); err != nil {
+		return err
+	}
+	rm.peersMu.Lock()
+	defer rm.peersMu.Unlock()
+	next := rm.copyRemoteLocked()
+	key := relaySourceKey(project, session)
+	if target == "remove" {
+		delete(next.Bindings, key)
+	} else {
+		delete(next.Bindings[key], strings.TrimPrefix(target, "-"))
+	}
+	return rm.saveRemoteLocked(next)
+}

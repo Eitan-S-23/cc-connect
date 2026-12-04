@@ -60,7 +60,7 @@ func renderInputForm(form core.CardForm, sessionKey string) map[string]any {
 		})
 	}
 	elements = append(elements, map[string]any{"tag": "column_set", "flex_mode": "bisect", "columns": columns})
-	return map[string]any{"tag": "form", "name": "provider_new_form", "elements": elements}
+	return map[string]any{"tag": "form", "name": form.ID, "elements": elements}
 }
 
 // Text replies become validation toasts, leaving every native input untouched.
@@ -73,8 +73,17 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 			values[name], _ = event.Event.Action.FormValue[name].(string)
 		}
 	}
+	if action == "cmd:/relay peer submit" {
+		for name, v := range event.Event.Action.FormValue {
+			if text, ok := v.(string); ok {
+				values[name] = text
+			} else {
+				return nil, nil
+			}
+		}
+	}
 	done := make(chan cardFormResult, 1)
-	rc := replyContext{messageID: messageID, chatID: chatID, sessionKey: sessionKey, formResult: done}
+	rc := replyContext{privateChat: p.trustedPrivateChat(chatID), messageID: messageID, chatID: chatID, sessionKey: sessionKey, formResult: done}
 	go p.dispatchCoreMessage(&core.Message{
 		SessionKey: sessionKey, Platform: p.platformName, UserID: userID,
 		Content: strings.TrimPrefix(action, "cmd:"), ReplyCtx: rc,

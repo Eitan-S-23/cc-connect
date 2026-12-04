@@ -97,6 +97,7 @@ type liveFixture struct {
 func newLiveFixture(t *testing.T) *liveFixture {
 	t.Helper()
 	f := &liveFixture{rm: NewRelayManager(t.TempDir())}
+	t.Cleanup(func() { _ = f.rm.Close() })
 	f.pa = &liveTestPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}}
 	f.pb = &liveTestPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}}
 	f.as = &liveTestSession{events: make(chan Event, 20), prompts: make(chan string, 10), permissions: make(chan PermissionResult, 4)}
@@ -342,6 +343,22 @@ func TestRelayLiveWaitTimeoutKeepsTaskAndBusyReservation(t *testing.T) {
 	}
 	f.as.events <- Event{Type: EventResult, Content: "late completion", Done: true}
 	liveWait(t, func() bool { return strings.Contains(strings.Join(f.pb.getSent(), "\n"), "late completion") })
+	liveWait(t, func() bool { return strings.Contains(strings.Join(f.pa.getSent(), "\n"), "late completion") })
+}
+
+func TestRelayLiveFinalDeliveryFailurePreservesResult(t *testing.T) {
+	f := newLiveFixture(t)
+	f.setup()
+	done := f.send()
+	liveAwaitPrompt(t, f.as)
+	f.pb.mu.Lock()
+	f.pb.fail = true
+	f.pb.mu.Unlock()
+	f.as.events <- Event{Type: EventResult, Content: "saved despite platform failure", Done: true}
+	r := liveAwaitResult(t, done)
+	if r.err != nil || r.text != "saved despite platform failure" {
+		t.Fatalf("execution result was lost: %+v", r)
+	}
 }
 
 func TestRelayLivePermissionsStayInteractiveAndBusy(t *testing.T) {

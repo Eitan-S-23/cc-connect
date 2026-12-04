@@ -161,3 +161,35 @@ func TestProviderFormCallbackRejectsUnverifiedActors(t *testing.T) {
 		}
 	}
 }
+
+func TestRelayFormUsesRealActorAndTrustedPrivateContext(t *testing.T) {
+	for _, private := range []bool{true, false} {
+		platform, err := New(map[string]any{"app_id": "cli_fixture", "app_secret": "fixture", "enable_feishu_card": true, "allow_from": "owner"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := platform.(*interactivePlatform)
+		p.privateChats = map[string]bool{"chat": private}
+		seen := make(chan *core.Message, 1)
+		p.handler = func(received core.Platform, msg *core.Message) {
+			seen <- msg
+			_ = received.Reply(context.Background(), msg.ReplyCtx, "handled")
+		}
+		event := &callback.CardActionTriggerEvent{Event: &callback.CardActionTriggerRequest{Operator: &callback.Operator{OpenID: "owner"}, Action: &callback.CallBackAction{Value: map[string]any{"action": "cmd:/relay peer submit", "form_id": "pair-form", "session_key": "feishu:chat:forged", "private": true}, FormValue: map[string]any{"invitation": "ccx1.fixture-secret", "private": "true"}}, Context: &callback.Context{OpenChatID: "chat", OpenMessageID: "form-card"}}}
+		response, err := p.onCardAction(event)
+		if err != nil || response == nil {
+			t.Fatal(err)
+		}
+		msg := <-seen
+		if msg.UserID != "owner" || msg.SessionKey != "feishu:chat:owner" || p.IsPrivateChat(msg.ReplyCtx) != private {
+			t.Fatal("untrusted actor/chat context")
+		}
+		if msg.Content != "/relay peer submit" || msg.Form.Values["invitation"] != "ccx1.fixture-secret" {
+			t.Fatal("secret escaped form payload")
+		}
+		b, _ := json.Marshal(response)
+		if strings.Contains(string(b), "ccx1.") {
+			t.Fatal("secret in feedback")
+		}
+	}
+}

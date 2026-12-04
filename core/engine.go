@@ -662,7 +662,7 @@ type interactiveState struct {
 	// messages retain the existing silent-stop behavior.
 	attentionStopRequested bool
 	attentionStopSilent    bool
-	onRelayResult          func(string, error)
+	activeRelayTurn        *relayTurn
 	// restartAfterTurn is set by /model when it arrives while a turn is in
 	// flight: instead of killing the running agent process (and losing its
 	// reply), drainPendingMessages restarts the session once the session
@@ -3050,7 +3050,7 @@ func (e *Engine) handleMessage(p Platform, msg *Message) {
 	// Native form submissions are configuration, never conversation content.
 	// Dispatch through the regular command policy before workspace or prompt handling.
 	if msg.Form != nil {
-		if msg.Content == "/provider new submit" || msg.Content == "/provider new cancel" {
+		if msg.Content == "/provider new submit" || msg.Content == "/provider new cancel" || msg.Content == "/relay peer submit" || msg.Content == "/relay peer cancel" {
 			e.handleCommand(p, msg, msg.Content)
 		}
 		return
@@ -3068,6 +3068,11 @@ func (e *Engine) handleMessage(p Platform, msg *Message) {
 		"content_len", len(msg.Content),
 		"has_images", len(msg.Images) > 0, "has_audio", msg.Audio != nil, "has_files", len(msg.Files) > 0,
 	)
+	// Keep accidentally pasted invitations out of debug logs, hooks and models.
+	if hasRelayInvitation(msg) {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgRelayPeerSecureCLI))
+		return
+	}
 	// DEBUG: full message content for in-depth debugging (release-gate testing).
 	// Gated behind DEBUG level so production INFO logs don't leak user text.
 	transferFiles := providerTransferFiles(msg)
@@ -3346,6 +3351,14 @@ func (e *Engine) handleMessage(p Platform, msg *Message) {
 		e.interactiveMu.Unlock()
 		if !agentAlive && e.staleLockBreakAfter > 0 {
 			if since, broken := session.BreakStaleLock(e.staleLockBreakAfter); broken {
+				if st != nil {
+					st.mu.Lock()
+					old := st.activeRelayTurn
+					st.mu.Unlock()
+					if old != nil {
+						_ = old.finish("", fmt.Errorf("agent exited while task was active"), false)
+					}
+				}
 				heldFor := time.Since(since).Round(time.Second)
 				slog.Warn("busy-stale-lock: agent process dead but lock held; broken (self-heal)",
 					"session", msg.SessionKey,
@@ -4116,8 +4129,9 @@ func (e *Engine) processInteractiveMessage(p Platform, msg *Message, session *Se
 // lockGen is the generation returned by the TryLock that acquired this turn's
 // busy lock; it must be passed to every session.Unlock of this turn (custom 2026-09-12).
 func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session *Session, agent Agent, sessions *SessionManager, interactiveKey string, workspaceDir string, ccSessionKey string, lockGen uint64) {
-	if msg.onRelayResult != nil {
-		defer msg.onRelayResult("", fmt.Errorf("%s", e.i18n.T(MsgRelayLiveInterrupted)))
+	turn := msg.relayTurn
+	if turn != nil {
+		defer func() { _ = turn.finish("", fmt.Errorf("%s", e.i18n.T(MsgRelayLiveInterrupted)), false) }()
 	}
 	// session.Unlock() is NOT deferred here — it is called explicitly in
 	// the drain loop below while holding state.mu to close the race window
@@ -4130,7 +4144,7 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 		}
 	}()
 
-	if e.ctx.Err() != nil {
+	if e.ctx.Err() != nil || (turn != nil && !turn.active()) {
 		return
 	}
 
@@ -4175,7 +4189,7 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 	state.attentionStopRequested = false
 	state.attentionStopSilent = false
 	state.currentTurnUserMessageTimeMs = msg.UserMessageTimeMs
-	state.onRelayResult = msg.onRelayResult
+	state.activeRelayTurn = turn
 	state.mu.Unlock()
 	stopRecallMonitor := e.startMessageRecallMonitor(interactiveKey)
 	defer stopRecallMonitor()
@@ -4256,6 +4270,9 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 	// Run Send concurrently with processInteractiveEvents. Some agents block inside
 	// Send until the prompt turn finishes (e.g. ACP session/prompt); they may emit
 	// EventPermissionRequest while blocked — the event loop must run in parallel.
+	if err := turn.dispatch(); err != nil {
+		return
+	}
 	sendDone := make(chan error, 1)
 	go func() {
 		if as == nil {
@@ -4265,7 +4282,7 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 		sendDone <- as.Send(promptContent, msg.MessageID, msg.Images, msg.Files)
 	}()
 
-	e.processInteractiveEvents(state, session, sessions, interactiveKey, msg.MessageID, turnStart, stopTyping, sendDone, msg.ReplyCtx, lockGen)
+	e.processInteractiveEvents(state, session, sessions, interactiveKey, msg.MessageID, turnStart, stopTyping, sendDone, msg.ReplyCtx, lockGen, turn)
 	if elapsed := time.Since(sendStart); elapsed >= slowAgentSend {
 		slog.Warn("slow agent send", "elapsed", elapsed, "session", msg.SessionKey, "content_len", len(msg.Content))
 	}
@@ -4275,7 +4292,7 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 	// processInteractiveEvents observing an empty queue and returning here
 	// (session is still locked, so handleMessage's TryLock fails and routes
 	// the message to queueMessageForBusySession). Drain any such orphans.
-	if e.drainPendingMessages(state, session, sessions, interactiveKey, lockGen) {
+	if !state.isStopped() && e.drainPendingMessages(state, session, sessions, interactiveKey, lockGen) {
 		unlocked = true
 	}
 }
@@ -5457,7 +5474,17 @@ var agentErrorHandlers = []agentErrorHandler{
 	{"Session not found", MsgSessionNotFound},
 }
 
-func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Session, sessions *SessionManager, sessionKey string, msgID string, turnStart time.Time, stopTypingFn func(), sendDone <-chan error, replyCtx any, retry *autoRetryRun, lockGen uint64, bufferedEvents []Event) (retryErr error) {
+func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Session, sessions *SessionManager, sessionKey string, msgID string, turnStart time.Time, stopTypingFn func(), sendDone <-chan error, replyCtx any, retry *autoRetryRun, lockGen uint64, bufferedEvents []Event, turns ...*relayTurn) (retryErr error) {
+	var turn *relayTurn
+	if len(turns) > 0 {
+		turn = turns[0]
+	}
+	relayDeliveryStarted, relayDelivered := false, false
+	defer func(original *relayTurn) {
+		if original != nil && relayDeliveryStarted {
+			original.targetDelivery(relayDelivered)
+		}
+	}(turn)
 	if msgID != "" {
 		state.mu.Lock()
 		state.currentMessageID = msgID
@@ -6450,6 +6477,13 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				}
 			}
 
+			if turn != nil {
+				if err := turn.finish(baseResponse, nil, isSilent); err != nil {
+					return err
+				}
+				relayDeliveryStarted = true
+			}
+
 			if !isSilent {
 				e.hooks.Emit(HookEvent{
 					Event:      HookEventMessageSent,
@@ -6677,7 +6711,16 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			// Finish before a queued sender replaces the turn's routing, and
 			// before auto-compress can return through a separate event loop.
 			attention.finish(true, isSilent)
-			state.completeRelay(baseResponse, nil)
+			relayDelivered = true
+			if turn != nil {
+				turn.targetDelivery(true)
+			}
+			state.mu.Lock()
+			if state.activeRelayTurn == turn {
+				state.activeRelayTurn = nil
+			}
+			state.mu.Unlock()
+			turn = nil
 
 			// TTS: async voice reply if enabled (skipped for silent replies)
 			if !isSilent && e.tts != nil && e.tts.Enabled && e.tts.TTS != nil {
@@ -6951,6 +6994,9 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 	}
 
 channelClosed:
+	if turn != nil {
+		_ = turn.finish(strings.Join(textParts, ""), fmt.Errorf("%s", e.i18n.T(MsgRelayLiveInterrupted)), isSilentReply(strings.Join(textParts, "")))
+	}
 	// Channel closed - process exited unexpectedly
 	attention.failure = MsgAttentionProcessExited
 	if state.isStopped() {
@@ -11216,6 +11262,10 @@ func (e *Engine) stopInteractiveSessionSilently(sessionKey string) bool {
 }
 
 func (e *Engine) stopInteractiveSessionWithOptions(sessionKey string, notifyQueued bool) bool {
+	return e.stopInteractiveSessionTask(sessionKey, notifyQueued, nil)
+}
+
+func (e *Engine) stopInteractiveSessionTask(sessionKey string, notifyQueued bool, expected *relayTurn) bool {
 	e.interactiveMu.Lock()
 	state, ok := e.interactiveStates[sessionKey]
 	if !ok || state == nil {
@@ -11223,10 +11273,29 @@ func (e *Engine) stopInteractiveSessionWithOptions(sessionKey string, notifyQueu
 		return false
 	}
 
+	// A stale task stop must not touch a later session's unsolicited reader.
+	if expected != nil {
+		state.mu.Lock()
+		current := state.activeRelayTurn
+		state.mu.Unlock()
+		if current != expected || !expected.active() {
+			e.interactiveMu.Unlock()
+			return false
+		}
+	}
 	// Stop unsolicited reader before touching state to avoid races.
 	e.stopUnsolicitedReader(state)
 
 	state.mu.Lock()
+	activeTurn := state.activeRelayTurn
+	if expected != nil && (activeTurn != expected || !expected.active()) {
+		state.mu.Unlock()
+		e.interactiveMu.Unlock()
+		return false
+	}
+	if activeTurn != nil {
+		activeTurn.requestStop()
+	}
 	pending := state.pending
 	state.pending = nil
 	agentSession := state.agentSession
@@ -11239,7 +11308,7 @@ func (e *Engine) stopInteractiveSessionWithOptions(sessionKey string, notifyQueu
 	// If the agent session supports graceful turn cancellation (e.g. ACP),
 	// send a cancel notification and keep the session alive for the next
 	// user message, rather than killing the process and destroying state.
-	if canceller, ok := agentSession.(AgentSessionCanceller); ok && agentSession != nil {
+	if canceller, ok := agentSession.(AgentSessionCanceller); ok && agentSession != nil && activeTurn == nil {
 		// Keep the state in the map so the next message reuses this session.
 		// Don't markStopped — the session is still usable.
 		// Don't delete from interactiveStates — keep it alive.
