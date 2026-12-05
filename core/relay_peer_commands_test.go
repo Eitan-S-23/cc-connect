@@ -320,6 +320,30 @@ func TestRelayPairDefaultsAndInstanceAdministratorIsolation(t *testing.T) {
 	}
 }
 
+func TestRelayPairProjectChoicesUseExternalAliases(t *testing.T) {
+	f := newLiveFixture(t)
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.rm.setProjectAlias("public-b", "b"); err != nil {
+		t.Fatal(err)
+	}
+	owner := relaypeer.Owner{Project: "b", Platform: "test", User: "admin", Session: "test:b-chat:admin"}
+	choices := f.rm.peerProjectList(owner)
+	if strings.Join(choices, ",") != "a,public-b" {
+		t.Fatal("pairing advertised internal names instead of network aliases", choices)
+	}
+	p := &peerSetupPlatform{stubCardPlatform: stubCardPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}}}
+	msg := &Message{Platform: owner.Platform, SessionKey: owner.Session, UserID: owner.User, ReplyCtx: liveTestContext{key: owner.Session, private: true}}
+	f.b.openPeerForm(p, msg, "request", &relaypeer.Invite{Node: "remote-node", Alias: "remote", Projects: []string{"target"}}, "")
+	form := providerFormFromCard(t, p.lastCard(t))
+	for _, field := range form.Fields {
+		if field.Name == "source_project" && field.DefaultValue != "public-b" {
+			t.Fatal("request default cannot match its eventual task source", field.DefaultValue)
+		}
+	}
+}
+
 func TestRelayPairDraftRecoveryAndRepeatedSubmit(t *testing.T) {
 	f := newLiveFixture(t)
 	if err := f.rm.ensurePeers(); err != nil {

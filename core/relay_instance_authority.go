@@ -56,11 +56,17 @@ func (rm *RelayManager) setManagedInstanceAdmin(owner relaypeer.Owner, enabled b
 func (rm *RelayManager) peerProjectList(owner relaypeer.Owner) []string {
 	all := rm.instanceAuthority(owner)
 	rm.mu.RLock()
-	defer rm.mu.RUnlock()
-	var names []string
+	var projects []string
 	for name, e := range rm.engines {
 		if all || (e.platformForName(owner.Platform) != nil && e.isAdmin(owner.User) && !e.relayCommandDisabled("bind", owner.User) && !e.relayCommandDisabled("relay", owner.User)) {
-			names = append(names, name)
+			projects = append(projects, name)
+		}
+	}
+	rm.mu.RUnlock()
+	var names []string
+	for _, project := range projects {
+		if alias, err := rm.externalProject(project); err == nil {
+			names = append(names, alias)
 		}
 	}
 	sort.Strings(names)

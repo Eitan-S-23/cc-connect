@@ -342,7 +342,7 @@ func (e *Engine) openPeerForm(p Platform, msg *Message, kind string, invite *rel
 		defaults["alias"] = rm.peers.Alias()
 	}
 	if kind == "request" {
-		defaults["source_project"] = e.name
+		defaults["source_project"], _ = rm.externalProject(e.name)
 		defaults["scope_mode"], defaults["direction"], defaults["future"] = "projects", "forward", "no"
 		defaults["operations"] = "submit,query,stop,input,artifact"
 		if invite != nil {
