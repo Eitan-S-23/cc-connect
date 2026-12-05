@@ -107,3 +107,56 @@ func TestRichCompletionTimeReachesFinalCardOnly(t *testing.T) {
 		})
 	}
 }
+
+func TestRichCompletionPreservesUsageMetrics(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		cached, write int
+		window        int
+	}{
+		{name: "cache_read_and_write", cached: 2000, write: 500, window: 200000},
+		{name: "cache_read_only", cached: 2000, window: 200000},
+		{name: "uncached_turn", window: 200000},
+		{name: "unknown_context_window", cached: 2000, write: 500},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &stubCompactProgressPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}, style: "card", supportPayload: true}
+			e := NewEngine("test", &stubAgent{}, []Platform{p}, filepath.Join(t.TempDir(), "sessions.json"), LangEnglish)
+			t.Cleanup(func() { _ = e.Stop() })
+			e.SetDisplayConfig(DisplayCfg{CardMode: "rich"})
+			e.SetReplyFooterEnabled(true)
+			e.SetShowContextIndicator(true)
+			e.SetShowWorkdirIndicator(true)
+			sk := "test:owner"
+			session := e.sessions.GetOrCreateActive(sk)
+			as := newControllableSession("usage-test")
+			as.model = "reported-model"
+			as.workDir = filepath.Join(t.TempDir(), "workspace")
+			as.contextUsage = &ContextUsage{
+				InputTokens: 10000, OutputTokens: 168, UsedTokens: 10000,
+				CachedInputTokens: tc.cached, CacheCreationInputTokens: tc.write,
+				ContextWindow: tc.window,
+			}
+			state := &interactiveState{agentSession: as, platform: p, replyCtx: "ctx"}
+			e.interactiveStates[sk] = state
+			as.events <- Event{Type: EventText, Content: "answer"}
+			as.events <- Event{Type: EventResult, Content: "answer", InputTokens: 28000, Done: true}
+			e.processInteractiveEvents(state, session, e.sessions, sk, "m-usage", time.Now().Add(-time.Minute), nil, nil, state.replyCtx, 0)
+			cards := append(p.getSent(), p.getPreviewEdits()...)
+			var final string
+			for _, card := range cards {
+				if strings.Contains(card, "rich status=done") {
+					final = card
+				}
+			}
+			for _, want := range []string{"reported-model", "out 168", "in 10.0k", "cw " + formatStatusTokenCount(tc.write), "cr " + formatStatusTokenCount(tc.cached), "workspace", "Elapsed", "Completed at:"} {
+				if !strings.Contains(final, want) {
+					t.Errorf("final card lost %q: %q", want, final)
+				}
+			}
+			if strings.Contains(final, "ctx 5%") != (tc.window > 0) {
+				t.Errorf("context percentage missing or fabricated: %q", final)
+			}
+		})
+	}
+}

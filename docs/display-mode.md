@@ -18,6 +18,12 @@ Updates, overflow cards and retries reuse that timestamp. Failed/stopped turns
 do not advertise successful completion. `reply_footer = false` hides the footer,
 including elapsed time and completion time. Legacy presentation is unchanged.
 
+Completion time is added below the existing metrics. When the agent reports
+usage, rich cards retain `out` (output tokens), `in` (input tokens), `cw` (cache
+write), `cr` (cache read), and `ctx` (context occupied). Zero cache counts remain
+visible. If the context window is unknown, token counts still appear but no
+context percentage is invented.
+
 The default completion timezone is `Asia/Shanghai` (UTC+08:00), independent of
 the server timezone. Set `completion_timezone = "UTC"`, `"Local"` or an IANA
 timezone under global/project `display` to change it. Invalid names fail config

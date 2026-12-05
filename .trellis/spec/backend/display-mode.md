@@ -21,8 +21,16 @@ gain a completion timestamp. Disabled footer suppresses it. Default timezone
 is UTC+08:00; global/project completion_timezone supports IANA/UTC/Local and is
 validated. Failed/stopped results must not look successfully completed.
 
+Completion time is additive. Reported input/output, cache-read/cache-write and
+context-window usage must remain in the final rich footer. Zero cache counts
+remain visible; they must not select the legacy fallback and discard reported
+metrics. Only sessions without a usage snapshot use the legacy fallback. An
+unknown context window does not suppress token counts or invent a percentage.
+
 ## Validation
 
 Test project isolation, restart/reset, storage failure, disabled/unauthenticated
 callbacks, cross-midnight offset, repeated rendering and legacy/rich event
 delivery. CUJ opens the card, switches, reloads state and switches back.
+Final-card regressions cover cache hits, cache misses, a zero cache-write count
+and an unknown context window together with elapsed and completion time.

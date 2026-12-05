@@ -6642,7 +6642,9 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 					parts = splitter.SplitMarkdownByTables(fullResponse, 5)
 				}
 				richStatusFooter := e.composeCompletedRichStatusFooter(turnStart, completedAt, replyAgent, state.agentSession, workspaceDir)
-				if legacyStatusFooter != "" {
+				// The legacy fallback has no per-turn token breakdown. Keep the
+				// rich metrics whenever the session reported usage, even on cache misses.
+				if legacyStatusFooter != "" && replyFooterSessionContextUsage(state.agentSession) == nil {
 					richStatusFooter = formatElapsed(completedAt.Sub(turnStart), false, e.i18n.currentLang()) + "\n" + legacyStatusFooter + "\n" + e.completionTimeFooter(completedAt)
 				}
 				finalBody := resolveRichCardMarkdown(parts[0], true)
@@ -8352,22 +8354,11 @@ func buildClaudeStatusLineFooter(model, effort string, usage *ContextUsage) stri
 		parts = append(parts, effort)
 	}
 	if usage != nil {
-		var counts []string
-		if usage.OutputTokens > 0 {
-			counts = append(counts, fmt.Sprintf("out %s", formatStatusTokenCount(usage.OutputTokens)))
-		}
-		if usage.InputTokens > 0 {
-			counts = append(counts, fmt.Sprintf("in %s", formatStatusTokenCount(usage.InputTokens)))
-		}
-		if usage.CacheCreationInputTokens > 0 {
-			counts = append(counts, fmt.Sprintf("cw %s", formatStatusTokenCount(usage.CacheCreationInputTokens)))
-		}
-		if usage.CachedInputTokens > 0 {
-			counts = append(counts, fmt.Sprintf("cr %s", formatStatusTokenCount(usage.CachedInputTokens)))
-		}
-		if len(counts) > 0 {
-			parts = append(parts, strings.Join(counts, " "))
-		}
+		parts = append(parts, fmt.Sprintf("out %s", formatStatusTokenCount(usage.OutputTokens)))
+		parts = append(parts, fmt.Sprintf("in %s cw %s cr %s",
+			formatStatusTokenCount(usage.InputTokens),
+			formatStatusTokenCount(usage.CacheCreationInputTokens),
+			formatStatusTokenCount(usage.CachedInputTokens)))
 		if usage.ContextWindow > 0 {
 			used := usage.UsedTokens
 			if used <= 0 && usage.TotalTokens > 0 {
