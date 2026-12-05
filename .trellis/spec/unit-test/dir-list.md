@@ -11,6 +11,8 @@
   ID/history/directory history and a live pending retry.
 - For success: absolute target, session reset, history persistence, canceled old
   retry and selected directory page 1. Paging asserts no corresponding mutation.
+- Parent applies the same successful mutation contract, including stale-card
+  absolute parent selection; root/no-access/unsupported cases preserve state.
 
 ## Adapter Regression
 

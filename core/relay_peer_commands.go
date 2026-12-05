@@ -3,7 +3,6 @@ package core
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -18,11 +17,29 @@ import (
 )
 
 type peerForm struct {
-	ID, Kind string
-	Owner    relaypeer.Owner
-	Expires  time.Time
-	Fields   []string
-	Invite   *relaypeer.Invite
+	ID, Kind        string
+	FormID          string
+	ProjectChoices  []string
+	InstanceAllowed bool
+	Edited          bool
+	Updated         time.Time
+	Owner           relaypeer.Owner
+	Expires         time.Time
+	Fields          []string
+	Invite          *relaypeer.Invite
+	State           string
+	Reason          string
+	Attempts        int
+	Failures        int
+	Next            time.Time
+	Finished        time.Time
+	Notified        bool
+	NoticeAttempts  int
+	NoticeNext      time.Time
+	CancelPending   bool
+	CancelAttempts  int
+	Scopes          []relaypeer.Scope
+	Values          map[string]string
 }
 
 // Attachments and quoted attachments must be intercepted before debug logs,
@@ -72,22 +89,71 @@ func (e *Engine) cmdRelayPeer(p Platform, msg *Message, args []string) {
 	}
 	var err error
 	switch args[0] {
-	case "listen", "connect", "grant", "share", "alias", "address", "approval":
+	case "resume":
+		if len(args) != 2 {
+			err = errors.New(e.i18n.T(MsgRelayPeerFormExpired))
+			break
+		}
+		rm.peersMu.Lock()
+		draft, ok := rm.peerForms[args[1]]
+		rm.peersMu.Unlock()
+		if !ok || draft.Owner != e.peerOwner(msg) || time.Now().After(draft.Expires) {
+			err = errors.New(e.i18n.T(MsgRelayPeerFormExpired))
+			break
+		}
+		if draft.Kind == "auto_endpoint" {
+			_, err = e.preparePeerInvitation(p, msg)
+			if err == nil {
+				return
+			}
+		} else {
+			e.openPeerForm(p, msg, draft.Kind, draft.Invite, "")
+			return
+		}
+	case "listen", "connect", "share", "alias", "address", "approval":
 		e.openPeerForm(p, msg, args[0], nil, "")
 		return
+	case "grant":
+		e.replyWithCard(p, msg.ReplyCtx, e.peerPermissionsCard())
+		return
+	case "grant-add":
+		e.openPeerForm(p, msg, "grant", nil, "")
+		return
+	case "revoke":
+		if len(args) != 3 {
+			err = errors.New(e.i18n.T(MsgRelayPeerInvalidField))
+			break
+		}
+		err = e.revokePeerScope(e.peerOwner(msg), args[1], args[2])
+		if err == nil {
+			e.replyWithCard(p, msg.ReplyCtx, e.peerPermissionsCard())
+			return
+		}
 	case "submit", "cancel":
 		err = e.submitPeerForm(p, msg, args[0])
 		if err == nil {
 			return
 		}
 	case "invite":
-		if rm.peers.Listener().URL == "" {
-			e.openPeerForm(p, msg, "listen_invite", nil, e.i18n.T(MsgRelayPeerSetupInvite))
-			return
+		e.openPeerForm(p, msg, "invite_name", nil, e.i18n.T("relay_pair_setup_auto"))
+		return
+	case "decide":
+		if len(args) != 3 {
+			err = errors.New(e.i18n.T(MsgRelayPeerRequestID))
+			break
 		}
-		err = e.sendPeerInvite(p, msg)
+		err = e.decidePair(msg, args[1], args[2])
+		if err != nil {
+			if i, ok := rm.peers.PairRequest(args[1]); ok && i.Owner == e.peerOwner(msg) && pairTerminal(i.State) {
+				card := e.pairApprovalCard(i)
+				card.Elements = append(card.Elements, CardNote{Text: e.relayPairError(err)})
+				e.replyWithCard(p, msg.ReplyCtx, card)
+				return
+			}
+		}
 		if err == nil {
-			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgRelayPeerInviteSent))
+			i, _ := rm.peers.PairRequest(args[1])
+			e.replyWithCard(p, msg.ReplyCtx, e.pairApprovalCard(i))
 			return
 		}
 	case "approve", "reject":
@@ -110,20 +176,50 @@ func (e *Engine) cmdRelayPeer(p Platform, msg *Message, args []string) {
 		pending, ok := rm.pairRequests[args[1]]
 		rm.peersMu.Unlock()
 		if !ok || pending.Owner != e.peerOwner(msg) || pending.Invite == nil {
-			err = errors.New(e.i18n.T(MsgRelayPeerFormExpired))
+			err = errors.New(e.i18n.T(MsgRelayPairNotFound))
 			break
 		}
-		var status string
-		status, err = rm.peers.CompletePair(e.ctx, *pending.Invite, pending.Kind)
+		e.replyWithCard(p, msg.ReplyCtx, e.pairRequestCard(pending))
+		return
+	case "cancel-request":
+		if len(args) != 2 {
+			err = errors.New(e.i18n.T(MsgRelayPeerRequestID))
+			break
+		}
+		err = rm.cancelPairRequest(args[1], e.peerOwner(msg))
+	case "projects":
+		if len(args) != 2 {
+			err = errors.New(e.i18n.T(MsgRelayPeerUnknown))
+			break
+		}
+		peer, ok := rm.peers.Peer(args[1])
+		if !ok {
+			err = errors.New(e.i18n.T(MsgRelayPeerUnknown))
+			break
+		}
+		source, sourceErr := rm.externalProject(e.name)
+		if sourceErr != nil {
+			err = sourceErr
+			break
+		}
+		var names []string
+		err = rm.peers.Call(e.ctx, peer.Node, "projects", relayWireRequest{Source: source}, &names)
 		if err == nil {
-			e.reply(p, msg.ReplyCtx, relayStateText(e.i18n, status))
+			card := NewCard().Title(e.i18n.T(MsgRelayPeerTitle), "blue")
+			for _, name := range names {
+				card.ButtonsEqual(DefaultBtn(name+"@"+peer.Alias, "cmd:/bind "+name+"@"+peer.Alias))
+			}
+			if len(names) == 0 {
+				card.Note(e.i18n.T("relay_no_bindable_projects"))
+			}
+			e.replyWithCard(p, msg.ReplyCtx, card.Build())
 			return
 		}
 	default:
 		err = errors.New(e.i18n.T(MsgRelayPeerSecureCLI))
 	}
 	if err != nil {
-		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgError, err))
+		e.reply(p, msg.ReplyCtx, e.relayPairError(err))
 		return
 	}
 	e.replyWithCard(p, msg.ReplyCtx, e.peerMenu())
@@ -157,6 +253,7 @@ func (e *Engine) peerMenu() *Card {
 			status = MsgRelayPeerOnline
 		}
 		cb.Markdown(p.Alias + " · " + e.i18n.T(status))
+		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_bindable_projects"), "cmd:/relay peer projects "+p.Alias))
 	}
 	cb.ButtonsEqual(DefaultBtn(e.i18n.T(MsgRelayPeerListen), "cmd:/relay peer listen"))
 	cb.ButtonsEqual(DefaultBtn(e.i18n.T(MsgRelayPeerConnect), "cmd:/relay peer connect"))
@@ -166,10 +263,22 @@ func (e *Engine) peerMenu() *Card {
 	cb.ButtonsEqual(DefaultBtn(e.i18n.T(MsgRelayPeerAlias), "cmd:/relay peer alias"))
 	cb.ButtonsEqual(DefaultBtn(e.i18n.T(MsgRelayPeerAddress), "cmd:/relay peer address"))
 	for _, i := range rm.peers.Pending() {
-		b, _ := json.Marshal(i.Request)
-		cb.Markdown(fmt.Sprintf("%s\n%s\n%s\n%s", i.ID, i.Applicant, i.Code, b))
-		cb.Buttons(DefaultBtn(e.i18n.T(MsgRelayPeerConfirm), "cmd:/relay peer approval"))
+		cb.Markdown(e.pairSummary(i))
+		cb.ButtonsEqual(PrimaryBtn(e.i18n.T("relay_pair_approve"), "cmd:/relay peer decide "+i.ID+" approve"))
+		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_pair_reject"), "cmd:/relay peer decide "+i.ID+" reject"))
 	}
+	rm.peersMu.Lock()
+	for _, form := range rm.peerForms {
+		if form.Owner.Project == e.name && time.Now().Before(form.Expires) {
+			cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_resume_draft"), "cmd:/relay peer resume "+form.ID))
+		}
+	}
+	for _, request := range rm.pairRequests {
+		if request.Owner.Project == e.name {
+			cb.ButtonsEqual(DefaultBtn(request.Kind+": "+e.i18n.T("relay_pair_"+MsgKey(request.State)), "cmd:/relay peer finish "+request.ID))
+		}
+	}
+	rm.peersMu.Unlock()
 	return cb.Build()
 }
 
@@ -180,18 +289,22 @@ func (e *Engine) openPeerForm(p Platform, msg *Message, kind string, invite *rel
 		return
 	}
 	fields := map[string][]string{
-		"listen":        {"alias", "mode", "port", "url", "certificate", "key"},
-		"listen_invite": {"alias", "mode", "port", "url", "certificate", "key"},
-		"connect":       {"invitation"},
-		"request":       {"alias", "source_project", "target_project", "operations"},
-		"grant":         {"peer", "source_project", "target_project", "operations"},
-		"share":         {"peer", "source_project", "target_project", "share", "path"},
-		"alias":         {"alias", "project"},
-		"address":       {"peer", "url"},
-		"approval":      {"request_id", "alias", "decision"},
+		"invite_name":        {"alias"},
+		"listen":             {"mode"},
+		"listen_cloudstudio": {"alias", "port"},
+		"listen_proxy":       {"alias", "port", "url"},
+		"listen_certificate": {"alias", "port", "url", "certificate", "key"},
+		"listen_invite":      {"alias", "mode", "port", "url", "certificate", "key"},
+		"connect":            {"invitation"},
+		"request":            {"alias", "scope_mode", "direction", "future", "source_project", "target_project", "operations"},
+		"grant":              {"peer", "action", "source_project", "target_project", "operations"},
+		"share":              {"peer", "source_project", "target_project", "share", "path"},
+		"alias":              {"alias", "project"},
+		"address":            {"peer", "url"},
+		"approval":           {"request_id", "alias", "decision"},
 	}[kind]
 	rm := e.relayManager
-	form := peerForm{ID: relaytask.NewID(), Kind: kind, Owner: e.peerOwner(msg), Expires: time.Now().Add(10 * time.Minute), Fields: fields, Invite: invite}
+	form := peerForm{ID: relaytask.NewID(), Kind: kind, Owner: e.peerOwner(msg), Expires: time.Now().Add(30 * time.Minute), Fields: fields, Invite: invite}
 	rm.peersMu.Lock()
 	if rm.peerForms == nil {
 		rm.peerForms = map[string]peerForm{}
@@ -206,25 +319,116 @@ func (e *Engine) openPeerForm(p Platform, msg *Message, kind string, invite *rel
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgRelayPeerFormExpired))
 		return
 	}
-	rm.peerForms[form.ID] = form
+	if err := rm.savePeerFormLocked(form); err != nil {
+		rm.peersMu.Unlock()
+		e.reply(p, msg.ReplyCtx, e.relayPairError(err))
+		return
+	}
 	rm.peersMu.Unlock()
 	native := CardForm{ID: form.ID, Submit: PrimaryBtn(e.i18n.T(MsgRelayPeerConfirm), "cmd:/relay peer submit"), Cancel: DefaultBtn(e.i18n.T(MsgRelayPeerCancel), "cmd:/relay peer cancel")}
 	defaults := map[string]string{}
-	if kind == "listen" || kind == "listen_invite" {
+	if strings.HasPrefix(kind, "listen") {
 		defaults["alias"] = rm.peers.Alias()
 		defaults["port"] = "9000"
+		defaults["mode"] = "proxy"
 		if _, err := relaypeer.CloudStudioURL(os.Getenv, 9000); err == nil {
 			defaults["mode"] = "cloudstudio"
 		}
+		if kind != "listen" {
+			delete(defaults, "mode")
+		}
 	}
+	if kind == "invite_name" {
+		defaults["alias"] = rm.peers.Alias()
+	}
+	if kind == "request" {
+		defaults["source_project"] = e.name
+		defaults["scope_mode"], defaults["direction"], defaults["future"] = "projects", "forward", "no"
+		defaults["operations"] = "submit,query,stop,input,artifact"
+		if invite != nil {
+			defaults["alias"] = invite.Alias
+			if defaults["alias"] == "" {
+				defaults["alias"] = "peer-" + invite.Node[:8]
+			}
+			if len(invite.Projects) == 1 {
+				defaults["target_project"] = invite.Projects[0]
+			}
+			for _, name := range invite.Projects {
+				if name == e.name {
+					defaults["target_project"] = name
+				}
+			}
+			if rm.instanceAuthority(e.peerOwner(msg)) && invite.Instances {
+				defaults["scope_mode"], defaults["direction"] = "instance", "both"
+			}
+		}
+	}
+	if kind == "grant" {
+		defaults["action"], defaults["operations"] = "add", "submit,query,stop,input,artifact"
+	}
+	// Reopening the same step restores the most recent non-secret values.
+	rm.peersMu.Lock()
+	var latest peerForm
+	for _, draft := range rm.peerForms {
+		if draft.Edited && draft.ID != form.ID && draft.Owner == form.Owner && draft.Kind == kind && time.Now().Before(draft.Expires) && draft.Updated.After(latest.Updated) && (invite == nil || draft.Invite != nil && draft.Invite.ID == invite.ID) {
+			latest = draft
+		}
+	}
+	for key, value := range latest.Values {
+		defaults[key] = value
+	}
+	form.Values = defaults
+	if err := rm.savePeerFormLocked(form); err != nil {
+		slog.Warn("relay: cannot save draft defaults", "error", err)
+	}
+	rm.peersMu.Unlock()
 	for _, f := range fields {
+		if (kind == "listen" || kind == "listen_invite") && defaults["mode"] == "cloudstudio" && (f == "certificate" || f == "key") {
+			continue
+		}
 		max := 256
 		secret := f == "invitation"
 		if secret {
 			max = relaypeer.InviteLimit
 		}
-		required := f != "url" && f != "certificate" && f != "key"
-		native.Fields = append(native.Fields, CardFormField{Name: f, Label: e.i18n.T(MsgKey("relay_field_" + f)), DefaultValue: defaults[f], Required: required, Secret: secret, MaxLength: max})
+		required := f != "url" && f != "certificate" && f != "key" && f != "source_project" && f != "target_project"
+		field := CardFormField{Name: f, Label: e.i18n.T(MsgKey("relay_field_" + f)), DefaultValue: defaults[f], Required: required, Secret: secret, MaxLength: max}
+		if f == "mode" {
+			field.Options = []CardSelectOption{{Text: e.i18n.T("relay_mode_proxy"), Value: "proxy"}, {Text: e.i18n.T("relay_mode_cloudstudio"), Value: "cloudstudio"}, {Text: e.i18n.T("relay_mode_certificate"), Value: "certificate"}}
+		}
+		if kind == "listen_certificate" && (f == "certificate" || f == "key" || f == "url") || kind == "listen_proxy" && f == "url" {
+			field.Required = true
+		}
+		if f == "operations" {
+			field.Options = relayOperationOptions(e.i18n)
+			field.Multi = true
+		}
+		if f == "scope_mode" {
+			field.Options = []CardSelectOption{{Text: e.i18n.T("relay_pair_projects"), Value: "projects"}}
+			if invite != nil && invite.Instances && rm.instanceAuthority(e.peerOwner(msg)) {
+				field.Options = append(field.Options, CardSelectOption{Text: e.i18n.T("relay_pair_instance"), Value: "instance"})
+			}
+		}
+		if f == "direction" {
+			field.Options = []CardSelectOption{{Text: e.i18n.T("relay_direction_forward"), Value: "forward"}, {Text: e.i18n.T("relay_direction_both"), Value: "both"}}
+		}
+		if f == "future" {
+			field.Options = []CardSelectOption{{Text: e.i18n.T("relay_future_no"), Value: "no"}, {Text: e.i18n.T("relay_future_yes"), Value: "yes"}}
+		}
+		if f == "action" {
+			field.Options = []CardSelectOption{{Text: e.i18n.T("relay_grant_add"), Value: "add"}, {Text: e.i18n.T("relay_grant_remove"), Value: "remove"}}
+		}
+		if kind == "request" && f == "source_project" {
+			for _, name := range rm.peerProjectList(e.peerOwner(msg)) {
+				field.Options = append(field.Options, CardSelectOption{Text: name, Value: name})
+			}
+		}
+		if kind == "request" && f == "target_project" && invite != nil {
+			for _, name := range invite.Projects {
+				field.Options = append(field.Options, CardSelectOption{Text: name, Value: name})
+			}
+		}
+		native.Fields = append(native.Fields, field)
 	}
 	cb := NewCard().Title(e.i18n.T(MsgRelayPeerTitle), "blue")
 	if heading != "" {
@@ -239,6 +443,10 @@ func (e *Engine) submitPeerForm(p Platform, msg *Message, action string) error {
 	if msg.Form == nil {
 		return errors.New(e.i18n.T(MsgRelayPeerFormExpired))
 	}
+	if saved, ok := rm.pairByForm(msg.Form.ID, e.peerOwner(msg)); ok {
+		e.replyWithCard(p, msg.ReplyCtx, e.pairRequestCard(saved))
+		return nil
+	}
 	rm.peersMu.Lock()
 	form, ok := rm.peerForms[msg.Form.ID]
 	rm.peersMu.Unlock()
@@ -247,13 +455,19 @@ func (e *Engine) submitPeerForm(p Platform, msg *Message, action string) error {
 	}
 	if action == "cancel" {
 		rm.peersMu.Lock()
-		delete(rm.peerForms, form.ID)
+		rm.removePeerFormLocked(form.ID)
 		rm.peersMu.Unlock()
 		e.replyWithCard(p, msg.ReplyCtx, e.peerMenu())
 		return nil
 	}
-	values := msg.Form.Values
-	for name, v := range values {
+	values := map[string]string{}
+	for key, value := range form.Values {
+		values[key] = value
+	}
+	for key, value := range msg.Form.Values {
+		values[key] = value
+	}
+	for name, v := range msg.Form.Values {
 		found := false
 		for _, allowed := range form.Fields {
 			if name == allowed {
@@ -264,14 +478,53 @@ func (e *Engine) submitPeerForm(p Platform, msg *Message, action string) error {
 			return errors.New(e.i18n.T(MsgRelayPeerInvalidField))
 		}
 	}
+	if form.Kind != "connect" {
+		// Keep the user's non-secret draft across validation and transient failures.
+		rm.peersMu.Lock()
+		form.Values = values
+		form.Edited, form.Updated = true, time.Now()
+		err := rm.savePeerFormLocked(form)
+		rm.peersMu.Unlock()
+		if err != nil {
+			return err
+		}
+	}
 	var err error
 	switch form.Kind {
+	case "invite_name":
+		if err := rm.peers.SetAlias(values["alias"]); err != nil {
+			return err
+		}
+		ready, err := e.preparePeerInvitation(p, msg)
+		if err != nil {
+			return err
+		}
+		if !ready {
+			return nil
+		}
+		if err := e.sendPeerInvite(p, msg); err != nil {
+			return err
+		}
+	case "auto_endpoint":
+		if err := e.submitAutomaticEndpoint(msg, form, values); err != nil {
+			return err
+		}
+		e.reply(p, msg.ReplyCtx, e.i18n.T("relay_endpoint_preparing"))
 	case "connect":
 		var invite relaypeer.Invite
 		invite, err = rm.peers.Probe(e.ctx, values["invitation"])
+		if err != nil && invite.ID != "" {
+			rm.peersMu.Lock()
+			pending, ok := rm.pairRequests[invite.ID]
+			rm.peersMu.Unlock()
+			if ok && pending.Owner == e.peerOwner(msg) {
+				e.replyWithCard(p, msg.ReplyCtx, e.pairRequestCard(pending))
+				return nil
+			}
+		}
 		if err == nil {
 			rm.peersMu.Lock()
-			delete(rm.peerForms, form.ID)
+			rm.removePeerFormLocked(form.ID)
 			rm.peersMu.Unlock()
 			e.openPeerForm(p, msg, "request", &invite, e.i18n.T(MsgRelayPeerVerified)+"\n"+invite.Node)
 			return nil
@@ -281,41 +534,63 @@ func (e *Engine) submitPeerForm(p Platform, msg *Message, action string) error {
 			return errors.New(e.i18n.T(MsgRelayPeerFormExpired))
 		}
 		source := values["source_project"]
-		if err = rm.authorizeLocalProject(msg.Platform, msg.UserID, rm.localProject(source)); err != nil {
+		scopes := []relaypeer.Scope{{Source: source, Target: values["target_project"], Operations: strings.Split(values["operations"], ",")}}
+		if values["scope_mode"] == "instance" {
+			if !form.Invite.Instances {
+				return errors.New(e.i18n.T("relay_error_instance_authority"))
+			}
+			scopes[0].Source, scopes[0].Target, scopes[0].Instance = "*", "*", true
+			scopes[0].Future = values["future"] == "yes"
+			scopes[0].Sources, scopes[0].Targets = rm.peerProjectList(e.peerOwner(msg)), form.Invite.Projects
+		}
+		scopes[0].Bidirectional = values["direction"] == "both"
+		if err := rm.authorizePeerScopes(e.peerOwner(msg), scopes, true); err != nil {
 			return err
 		}
-		scopes := []relaypeer.Scope{{Source: source, Target: values["target_project"], Operations: strings.Split(values["operations"], ",")}}
 		if !relaypeer.ValidAlias(values["alias"]) {
 			return errors.New(e.i18n.T(MsgRelayPeerInvalidAlias))
 		}
 		var code string
 		code, err = rm.peers.Claim(e.ctx, *form.Invite, scopes)
 		if err == nil {
+			form.Scopes, form.Values = scopes, values
+			form.Expires = rm.peers.PairDeadline(form.Invite.ID)
 			rm.peersMu.Lock()
 			err = rm.rememberPairRequestLocked(form, values["alias"])
 			if err == nil {
-				delete(rm.peerForms, form.ID)
+				rm.removePeerFormLocked(form.ID)
 			}
 			rm.peersMu.Unlock()
 			if err != nil {
 				return err
 			}
-			card := NewCard().Title(e.i18n.T(MsgRelayPeerTitle), "blue").Markdown(code).Note(e.i18n.T(MsgRelayPeerPending)).
-				Buttons(DefaultBtn(e.i18n.T(MsgRelayPeerConfirm), "cmd:/relay peer finish "+form.Invite.ID)).Build()
+			rm.peersMu.Lock()
+			saved := rm.pairRequests[form.Invite.ID]
+			rm.peersMu.Unlock()
+			card := e.pairRequestCard(saved)
+			card.Elements = append([]CardElement{CardMarkdown{Content: code}}, card.Elements...)
 			e.replyWithCard(p, msg.ReplyCtx, card)
 			return nil
 		}
 	case "approval":
-		if values["decision"] != "approve" && values["decision"] != "reject" {
+		decision := normalizePairDecision(values["decision"])
+		if decision == "" {
 			return errors.New(e.i18n.T(MsgRelayPeerDecision))
 		}
-		err = rm.peers.Approve(values["request_id"], values["alias"], values["decision"] == "approve", func(owner relaypeer.Owner, scopes []relaypeer.Scope) error {
+		err = rm.peers.Approve(values["request_id"], values["alias"], decision == "approve", func(owner relaypeer.Owner, scopes []relaypeer.Scope) error {
 			if owner != e.peerOwner(msg) {
 				return errors.New(e.i18n.T(MsgRelayPeerOwner))
 			}
 			return rm.authorizePeerTargets(msg.Platform, msg.UserID, scopes)
 		})
-	case "listen", "listen_invite":
+	case "listen":
+		mode := values["mode"]
+		if mode != "cloudstudio" && mode != "proxy" && mode != "certificate" {
+			return errors.New(e.i18n.T(MsgRelayPeerMode))
+		}
+		e.openPeerForm(p, msg, "listen_"+mode, nil, "")
+		return nil
+	case "listen_cloudstudio", "listen_proxy", "listen_certificate", "listen_invite":
 		err = rm.peers.SetAlias(values["alias"])
 		if err != nil {
 			return err
@@ -326,6 +601,9 @@ func (e *Engine) submitPeerForm(p Platform, msg *Message, action string) error {
 		}
 		url := values["url"]
 		mode := values["mode"]
+		if form.Kind != "listen_invite" {
+			mode = strings.TrimPrefix(form.Kind, "listen_")
+		}
 		if mode == "cloudstudio" && url == "" {
 			url, err = relaypeer.CloudStudioURL(os.Getenv, port)
 			if err != nil {
@@ -346,9 +624,14 @@ func (e *Engine) submitPeerForm(p Platform, msg *Message, action string) error {
 		}
 		scopes := []relaypeer.Scope{{Source: values["source_project"], Target: values["target_project"], Operations: strings.Split(values["operations"], ",")}}
 		if values["operations"] == "revoke" {
-			scopes = nil
+			values["action"] = "remove"
+			scopes[0].Operations = []string{"submit", "query", "stop", "input", "artifact", "read"}
 		}
-		err = rm.peers.SetGrants(peer.Node, scopes, func(scopes []relaypeer.Scope) error { return rm.authorizePeerTargets(msg.Platform, msg.UserID, scopes) })
+		if values["action"] == "remove" {
+			err = rm.peers.EditGrants(peer.Node, scopes, true, func(scopes []relaypeer.Scope) error { return rm.authorizePeerScopes(e.peerOwner(msg), scopes, false) })
+		} else {
+			err = rm.peers.EditGrants(peer.Node, scopes, false, func(scopes []relaypeer.Scope) error { return rm.authorizePeerScopes(e.peerOwner(msg), scopes, false) })
+		}
 	case "share":
 		peer, ok := rm.peers.Peer(values["peer"])
 		if !ok {
@@ -379,15 +662,17 @@ func (e *Engine) submitPeerForm(p Platform, msg *Message, action string) error {
 		return err
 	}
 	rm.peersMu.Lock()
-	delete(rm.peerForms, form.ID)
+	rm.removePeerFormLocked(form.ID)
 	rm.peersMu.Unlock()
 	card := e.peerMenu()
-	if form.Kind == "listen_invite" {
+	if form.Kind == "listen_invite" || form.Kind == "invite_name" {
 		// The listener is already committed. A file delivery failure must leave a
 		// usable menu so the user can retry invitation generation, not setup.
 		text := e.i18n.T(MsgRelayPeerInviteSent)
-		if err := e.sendPeerInvite(p, msg); err != nil {
-			text = e.i18n.Tf(MsgError, err)
+		if form.Kind == "listen_invite" {
+			if err := e.sendPeerInvite(p, msg); err != nil {
+				text = e.i18n.Tf(MsgError, err)
+			}
 		}
 		card.Elements = append([]CardElement{CardMarkdown{Content: text}}, card.Elements...)
 	}
@@ -399,8 +684,20 @@ func (rm *RelayManager) authorizeLocalProject(platform, user, project string) er
 	rm.mu.RLock()
 	e := rm.engines[project]
 	rm.mu.RUnlock()
-	if e == nil || e.platformForName(platform) == nil || user == "" || !e.isAdmin(user) || e.relayCommandDisabled("bind", user) || e.relayCommandDisabled("relay", user) {
-		return errors.New("relay: administrator and bind permission required for every project on this platform")
+	if e == nil {
+		return &relayProjectError{Project: project, Kind: "missing"}
+	}
+	if e.platformForName(platform) == nil {
+		return &relayProjectError{Project: project, Kind: "platform"}
+	}
+	if user == "" || !e.isAdmin(user) {
+		return &relayProjectError{Project: project, Kind: "administrator"}
+	}
+	if e.relayCommandDisabled("bind", user) {
+		return &relayProjectError{Project: project, Kind: "bind"}
+	}
+	if e.relayCommandDisabled("relay", user) {
+		return &relayProjectError{Project: project, Kind: "relay"}
 	}
 	return nil
 }
@@ -413,25 +710,35 @@ func (rm *RelayManager) authorizePeerTargets(platform, user string, scopes []rel
 	return nil
 }
 func (rm *RelayManager) notifyPair(invite relaypeer.Invitation) {
+	rm.deliverDurablePairNotice(invite)
+}
+
+func (rm *RelayManager) deliverPairNotice(invite relaypeer.Invitation) bool {
 	rm.mu.RLock()
 	e := rm.engines[invite.Owner.Project]
 	rm.mu.RUnlock()
 	if e == nil {
-		return
+		return false
 	}
 	p := e.platformForName(invite.Owner.Platform)
 	rc, ok := p.(ReplyContextReconstructor)
 	if !ok {
-		return
+		return false
 	}
 	rctx, err := rc.ReconstructReplyCtx(invite.Owner.Session)
 	if err != nil {
-		return
+		return false
 	}
 	ctx, cancel := context.WithTimeout(e.ctx, 10*time.Second)
 	defer cancel()
-	b, _ := json.Marshal(invite.Request)
-	if err = p.Send(ctx, rctx, e.i18n.T(MsgRelayPeerPending)+"\n"+invite.Applicant+"\n"+invite.Code+"\n"+string(b)+"\n/relay peer approve "+invite.ID+" <alias>"); err != nil {
+	card := e.pairApprovalCard(invite)
+	if sender, ok := p.(CardSender); ok {
+		err = sender.SendCard(ctx, rctx, card)
+	} else {
+		err = p.Send(ctx, rctx, card.RenderText())
+	}
+	if err != nil {
 		slog.Warn("relay: pairing notification failed; request remains in instance menu", "request", invite.ID, "error", err)
 	}
+	return err == nil
 }

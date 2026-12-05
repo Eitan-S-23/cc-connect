@@ -87,8 +87,12 @@ func TestCUJ_D1_DirListBrowseHomeAndSelect(t *testing.T) {
 	}
 	send("history-still-works", "/dir")
 	card = p.lastReply(t)
-	if card.Header.Title != e.i18n.T(MsgDirCardTitle) || !strings.Contains(card.RenderText(), target) || countCardActionValues(card, "act:/dir reset") != 1 {
-		t.Fatal("the original directory-history UI changed")
+	if card.Header.Title != e.i18n.T(MsgDirCardTitle) || !strings.Contains(card.RenderText(), e.i18n.Tf(MsgDirCurrent, dir)) || countCardActionValues(card, "act:/dir reset") != 1 {
+		t.Fatalf("directory history after returning to parent: %s; target=%s", card.RenderText(), target)
+	}
+	card = p.cardNav("act:/dir prev", sk, "owner")
+	if !strings.Contains(card.RenderText(), target) {
+		t.Fatal("directory history no longer returns to the child after switching to its parent")
 	}
 }
 
@@ -128,6 +132,31 @@ func TestCUJ_M1_ManualModelRemainsInListAfterSwitchAndRestart(t *testing.T) {
 	}
 }
 
+func TestCUJ_D2_DisplaySwitchAndRestore(t *testing.T) {
+	e, _, p := dirListTestEngine(t, t.TempDir(), LangEnglish)
+	e.SetProjectStateStore(NewProjectStateStore(filepath.Join(t.TempDir(), "state.json")))
+	send := func(id string) {
+		e.ReceiveMessage(p, &Message{SessionKey: "test:owner", UserID: "owner", Platform: "test", MessageID: id, Content: "/display"})
+	}
+	send("open")
+	if !strings.Contains(p.lastReply(t).RenderText(), "**legacy**") {
+		t.Fatal("opening display must show current mode")
+	}
+	card := p.cardNav("act:/display rich", "test:owner", "owner")
+	if !strings.Contains(card.RenderText(), "**rich**") || !strings.Contains(card.RenderText(), "Saved") {
+		t.Fatal("switching must update the same card with saved mode")
+	}
+	e.SetProjectStateStore(NewProjectStateStore(e.projectState.storePath))
+	send("reopen")
+	if !strings.Contains(p.lastReply(t).RenderText(), "**rich**") {
+		t.Fatal("saved choice lost on reload")
+	}
+	card = p.cardNav("act:/display legacy", "test:owner", "owner")
+	if !strings.Contains(card.RenderText(), "**legacy**") {
+		t.Fatal("switching back did not update current mode")
+	}
+}
+
 func TestCUJ_U1_ForkUpgradeChecksConfirmsAndRestarts(t *testing.T) {
 	t.Run("release URL and mirror", runURLUpgradeJourney)
 	oldVersion := CurrentVersion
@@ -137,7 +166,7 @@ func TestCUJ_U1_ForkUpgradeChecksConfirmsAndRestarts(t *testing.T) {
 	e := NewEngine("update-test", &stubAgent{}, []Platform{p}, filepath.Join(t.TempDir(), "sessions.json"), LangEnglish)
 	t.Cleanup(func() { _ = e.Stop() })
 	e.SetAdminFrom("owner")
-	if _, ok := e.releaseUpdates().(builtinReleaseUpdateService); !ok {
+	if _, ok := e.releaseUpdates().(ReleaseUpdateClient); !ok {
 		t.Fatal("engine is not wired to shared updater")
 	}
 	u := &recordingUpdateService{release: ReleaseInfo{TagName: "fork-v1.5.1-beta.1+autoretry.1"}, err: errors.New("checksum mismatch")}

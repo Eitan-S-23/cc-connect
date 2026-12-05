@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -15,6 +16,50 @@ type Candidate struct {
 	Address      string `json:"address"`
 	Source       string `json:"source"`
 	Reachability string `json:"reachability"`
+}
+
+// AutoDiscover uses local public interfaces or recognized cloud metadata only.
+// It never treats an outbound echo-IP response as proof of inbound routing.
+func AutoDiscover(ctx context.Context) (Candidate, error) {
+	if configured := strings.TrimSpace(os.Getenv("CC_RELAY_PUBLIC_URL")); configured != "" {
+		return Discover(ctx, configured, false)
+	}
+	addresses, err := net.InterfaceAddrs()
+	if err == nil {
+		for _, address := range addresses {
+			ip, _, parseErr := net.ParseCIDR(address.String())
+			if parseErr == nil && ip.To4() != nil && publicIP(ip) {
+				return Candidate{Address: "https://" + ip.String() + ":9443", Source: "public-interface", Reachability: "unverified"}, nil
+			}
+		}
+	}
+	vendor, _ := os.ReadFile("/sys/class/dmi/id/sys_vendor")
+	product, _ := os.ReadFile("/sys/class/dmi/id/product_name")
+	identity := strings.ToLower(string(vendor) + " " + string(product))
+	if strings.Contains(identity, "tencent") {
+		return Discover(ctx, "", true)
+	}
+	if !strings.Contains(identity, "huawei") && !strings.Contains(identity, "openstack") {
+		return Candidate{}, errors.New("relay: public address discovery unavailable; enter the inbound HTTPS address")
+	}
+	transport := &http.Transport{Proxy: nil}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Timeout: 2 * time.Second, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("metadata redirect refused") }}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://169.254.169.254/latest/meta-data/public-ipv4", nil)
+	if err != nil {
+		return Candidate{}, err
+	}
+	response, err := client.Do(req)
+	if err != nil {
+		return Candidate{}, errors.New("relay: cloud public address metadata unavailable")
+	}
+	defer func() { _ = response.Body.Close() }()
+	b, err := io.ReadAll(io.LimitReader(response.Body, 128))
+	ip := net.ParseIP(strings.TrimSpace(string(b)))
+	if err != nil || response.StatusCode != 200 || ip == nil || !publicIP(ip) {
+		return Candidate{}, errors.New("relay: cloud metadata has no usable public address")
+	}
+	return Candidate{Address: "https://" + net.JoinHostPort(ip.String(), "9443"), Source: "cloud-metadata", Reachability: "unverified"}, nil
 }
 
 func publicIP(ip net.IP) bool {

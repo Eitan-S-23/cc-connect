@@ -208,3 +208,69 @@ func TestRelayFormUsesRealActorAndTrustedPrivateContext(t *testing.T) {
 		}
 	}
 }
+
+func TestUpgradeSecretAndPairDecisionCallbacksUpdateExactCard(t *testing.T) {
+	for _, action := range []string{"cmd:/upgrade auth submit", "cmd:/relay peer decide request-id approve"} {
+		platform, err := New(map[string]any{"app_id": "cli_fixture", "app_secret": "fixture", "enable_feishu_card": true, "allow_from": "owner"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := platform.(*interactivePlatform)
+		p.privateChats = map[string]bool{"chat": true}
+		seen := make(chan *core.Message, 1)
+		p.handler = func(received core.Platform, msg *core.Message) {
+			seen <- msg
+			_ = received.(core.CardSender).ReplyCard(context.Background(), msg.ReplyCtx, core.NewCard().Markdown("completed").Build())
+		}
+		response, err := p.onCardAction(&callback.CardActionTriggerEvent{Event: &callback.CardActionTriggerRequest{
+			Operator: &callback.Operator{OpenID: "owner"},
+			Action:   &callback.CallBackAction{Value: map[string]any{"action": action, "form_id": "form", "session_key": "feishu:chat:forged"}, FormValue: map[string]any{"token": "fixture-secret", "unexpected": "ignored"}},
+			Context:  &callback.Context{OpenChatID: "chat", OpenMessageID: "exact-card"},
+		}})
+		if err != nil || response == nil || response.Card == nil {
+			t.Fatal("callback did not replace original card", err)
+		}
+		msg := <-seen
+		if msg.UserID != "owner" || msg.SessionKey != "feishu:chat:owner" || !p.IsPrivateChat(msg.ReplyCtx) {
+			t.Fatal("actual actor lost")
+		}
+		if strings.Contains(msg.Content, "fixture-secret") {
+			t.Fatal("credential entered message text")
+		}
+		if strings.Contains(action, "upgrade") {
+			if msg.Form == nil || len(msg.Form.Values) != 1 || msg.Form.Values["token"] != "fixture-secret" {
+				t.Fatal("secret form routing incomplete")
+			}
+		} else if msg.Form != nil {
+			t.Fatal("decision incorrectly treated as a form submission")
+		}
+		encoded, _ := json.Marshal(response)
+		if strings.Contains(string(encoded), "fixture-secret") {
+			t.Fatal("secret echoed in response")
+		}
+	}
+}
+
+func TestRelayPermissionSelectionsBecomeStructuredValues(t *testing.T) {
+	platform, err := New(map[string]any{"app_id": "cli_fixture", "app_secret": "fixture", "enable_feishu_card": true, "allow_from": "owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := platform.(*interactivePlatform)
+	seen := make(chan *core.Message, 1)
+	p.handler = func(received core.Platform, msg *core.Message) {
+		seen <- msg
+		_ = received.Reply(context.Background(), msg.ReplyCtx, "handled")
+	}
+	_, err = p.onCardAction(&callback.CardActionTriggerEvent{Event: &callback.CardActionTriggerRequest{
+		Operator: &callback.Operator{OpenID: "owner"},
+		Action:   &callback.CallBackAction{Value: map[string]any{"action": "cmd:/relay peer submit", "form_id": "form"}, FormValue: map[string]any{"operations": []any{"submit", "query", "input"}}},
+		Context:  &callback.Context{OpenChatID: "chat", OpenMessageID: "form-card"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg := <-seen; msg.Form == nil || msg.Form.Values["operations"] != "submit,query,input" {
+		t.Fatal("multi-select values lost")
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -33,14 +34,18 @@ type Invitation struct {
 	Code            string  `json:"code,omitempty"`
 	State           string  `json:"state"`
 	ApprovalExpires int64   `json:"approval_expires,omitempty"`
+	FinishedAt      int64   `json:"finished_at,omitempty"`
+	Reason          string  `json:"reason,omitempty"`
+	ApplicantAlias  string  `json:"applicant_alias,omitempty"`
 }
 
 type Peer struct {
-	Node   string  `json:"node"`
-	Alias  string  `json:"alias"`
-	URL    string  `json:"url"`
-	Dial   bool    `json:"dial"`
-	Grants []Scope `json:"grants"`
+	Node         string  `json:"node"`
+	Alias        string  `json:"alias"`
+	URL          string  `json:"url"`
+	Dial         bool    `json:"dial"`
+	Grants       []Scope `json:"grants"`
+	RemoteGrants []Scope `json:"remote_grants,omitempty"`
 	// Incoming grants govern access to this node only.
 }
 
@@ -53,10 +58,12 @@ type ListenerConfig struct {
 	KeyFile      string            `json:"key_file,omitempty"`
 }
 type persistent struct {
-	Alias    string                `json:"alias"`
-	Listener ListenerConfig        `json:"listener"`
-	Peers    map[string]Peer       `json:"peers"`
-	Invites  map[string]Invitation `json:"invites"`
+	Alias           string                `json:"alias"`
+	Listener        ListenerConfig        `json:"listener"`
+	Peers           map[string]Peer       `json:"peers"`
+	Invites         map[string]Invitation `json:"invites"`
+	Outbound        map[string][]Scope    `json:"outbound,omitempty"`
+	OutboundExpires map[string]int64      `json:"outbound_expires,omitempty"`
 }
 
 type Handler func(context.Context, *Connection, string, json.RawMessage) (any, error)
@@ -73,22 +80,29 @@ type Service struct {
 	server          *http.Server
 	listener        net.Listener
 	handshakes      chan struct{}
+	pairWatches     chan struct{}
 	rpcSlots        chan struct{}
 	fileSlots       chan struct{}
 	lastHandshake   time.Time
 	handshakeTokens int
+	changed         chan struct{}
 	// Optional injected TLS roots are for administrators and isolated tests.
-	TLSConfig     *tls.Config
-	OnPair        func(Invitation)
-	OnCertificate func(relaycert.Status)
-	certificates  *relaycert.Manager
-	wg            sync.WaitGroup
+	TLSConfig         *tls.Config
+	OnPair            func(Invitation)
+	OnConnected       func(string)
+	OnCertificate     func(relaycert.Status)
+	ProjectList       func(Owner) []string
+	InstanceAuthority func(Owner) bool
+	certificates      *relaycert.Manager
+	wg                sync.WaitGroup
 }
 
 func New(store *relaytask.Store, handler Handler) (*Service, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Service{store: store, ctx: ctx, cancel: cancel, handler: handler, conns: map[string]*Connection{}, handshakes: make(chan struct{}, 8), rpcSlots: make(chan struct{}, 16), fileSlots: make(chan struct{}, 4), handshakeTokens: 16}
 	s.state = persistent{Alias: "node", Peers: map[string]Peer{}, Invites: map[string]Invitation{}}
+	s.changed = make(chan struct{})
+	s.pairWatches = make(chan struct{}, 64)
 	if err := store.Meta("peer_state", &s.state); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		cancel()
 		return nil, err
@@ -98,6 +112,9 @@ func New(store *relaytask.Store, handler Handler) (*Service, error) {
 	}
 	if s.state.Invites == nil {
 		s.state.Invites = map[string]Invitation{}
+	}
+	if s.state.Outbound == nil {
+		s.state.Outbound = map[string][]Scope{}
 	}
 	return s, nil
 }
@@ -125,6 +142,8 @@ func (s *Service) saveLocked(next persistent) error {
 		return err
 	}
 	s.state = next
+	close(s.changed)
+	s.changed = make(chan struct{})
 	return nil
 }
 func (s *Service) Peers() []Peer {
@@ -181,14 +200,27 @@ func (s *Service) Invite(owner Owner) (string, error) {
 	}
 	next := s.cloneLocked()
 	for id, i := range next.Invites {
-		if time.Now().Unix() > i.Expires && i.State != "pending" || i.State == "pending" && time.Now().Unix() > i.ApprovalExpires {
+		deadline := i.Expires
+		if i.ApprovalExpires > deadline {
+			deadline = i.ApprovalExpires
+		}
+		if i.FinishedAt > deadline {
+			deadline = i.FinishedAt
+		}
+		if time.Now().Unix() > deadline+int64((7*24*time.Hour)/time.Second) {
 			delete(next.Invites, id)
 		}
 	}
-	if len(next.Invites) >= 64 {
+	active := 0
+	for _, i := range next.Invites {
+		if (i.State == "open" && i.Expires > time.Now().Unix()) || (i.State == "pending" && i.ApprovalExpires > time.Now().Unix()) {
+			active++
+		}
+	}
+	if active >= 64 || len(next.Invites) >= 512 {
 		return "", errors.New("relay: too many pending invitations")
 	}
-	i := Invitation{Invite: Invite{URL: next.Listener.URL, Node: s.Node(), ID: randomID(), Secret: randomID(), Expires: time.Now().Add(10 * time.Minute).Unix()}, Owner: owner, State: "open"}
+	i := Invitation{Invite: Invite{URL: next.Listener.URL, Node: s.Node(), ID: randomID(), Secret: randomID(), Expires: time.Now().Add(10 * time.Minute).Unix(), Alias: next.Alias, Watch: true}, Owner: owner, State: "open"}
 	encoded, err := i.Encode()
 	if err != nil {
 		return "", err
@@ -210,11 +242,24 @@ func (s *Service) Approve(id, alias string, allow bool, authorize func(Owner, []
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	i, ok := s.state.Invites[id]
-	if !ok || i.State != "pending" || time.Now().Unix() >= i.ApprovalExpires {
-		return errors.New("relay: approval expired")
+	if !ok {
+		return stateError("request_not_found")
 	}
 	if err := authorize(i.Owner, i.Request); err != nil {
 		return err
+	}
+	want := "rejected"
+	if allow {
+		want = "approved"
+	}
+	if i.State == want {
+		return nil
+	}
+	if i.State != "pending" {
+		return stateError(i.State)
+	}
+	if time.Now().Unix() >= i.ApprovalExpires {
+		return stateError("approval_expired")
 	}
 	next := s.cloneLocked()
 	if allow {
@@ -235,6 +280,7 @@ func (s *Service) Approve(id, alias string, allow bool, authorize func(Owner, []
 		i.State = "rejected"
 	}
 	i.Secret = ""
+	i.FinishedAt = time.Now().Unix()
 	next.Invites[id] = i
 	return s.saveLocked(next)
 }
@@ -274,9 +320,12 @@ func (s *Service) Guard(c *Connection, source, target, op string, fn func() erro
 	}
 	allowed := false
 	for _, g := range p.Grants {
-		if g.Source == source && g.Target == target {
+		if scopeMatches(g, source, target) {
 			for _, v := range g.Operations {
 				if v == op {
+					if g.Deny {
+						return errors.New("relay: project operation explicitly denied")
+					}
 					allowed = true
 				}
 			}
@@ -286,6 +335,13 @@ func (s *Service) Guard(c *Connection, source, target, op string, fn func() erro
 		return errors.New("relay: project operation not authorized")
 	}
 	return fn()
+}
+
+func scopeMatches(g Scope, source, target string) bool {
+	if !g.Instance {
+		return g.Source == source && g.Target == target
+	}
+	return g.Future || slices.Contains(g.Sources, source) && slices.Contains(g.Targets, target)
 }
 func (s *Service) Current(c *Connection) bool {
 	s.mu.Lock()
@@ -404,6 +460,10 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if !websocket.IsWebSocketUpgrade(r) {
+		http.Error(w, "WebSocket Upgrade required", http.StatusBadRequest)
+		return
+	}
 	s.mu.Lock()
 	if s.ctx.Err() != nil {
 		s.mu.Unlock()
@@ -423,12 +483,15 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 	if !allowed {
+		w.Header().Set("Retry-After", "2")
 		http.Error(w, "rate limited", http.StatusTooManyRequests)
 		return
 	}
+	var releaseOnce sync.Once
+	releaseHandshake := func() { releaseOnce.Do(func() { <-s.handshakes }) }
 	select {
 	case s.handshakes <- struct{}{}:
-		defer func() { <-s.handshakes }()
+		defer releaseHandshake()
 	default:
 		http.Error(w, "busy", http.StatusServiceUnavailable)
 		return
@@ -441,7 +504,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(16 << 10)
 	_ = ws.SetReadDeadline(time.Now().Add(10 * time.Second))
 	_ = ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
-	node, mode, err := s.serverHandshake(ws)
+	node, mode, err := s.serverHandshake(ws, releaseHandshake)
 	if err != nil || mode != "connect" {
 		_ = ws.Close()
 		return

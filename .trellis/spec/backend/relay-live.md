@@ -60,6 +60,31 @@ External CLI processes are outside the instance's activity accounting.
 | Switch off during execution | Existing target output continues |
 | B changes inbox | A must bind again |
 
+## Cross-Instance Pairing Contracts
+
+- Pair identity is the authenticated node key. Alias/project capabilities from
+  probe results are signed; unverified invitation metadata cannot label a peer.
+- `ManagePeer` is a protected local management entry point. IM callbacks never
+  receive its instance-administrator bootstrap capability. Instance authority
+  requires an exact project/platform/user tuple and that project's current admin.
+- Project permissions are additive by source/target scope; explicit deny wins.
+  Snapshot instance grants retain approved project sets; future-project inheritance
+  is explicit. Reciprocal grants are installed only from the confirmed scope set.
+- Forms, requests and notification receipts use commit-before-publish journal
+  writes. A failed write must retain the previous runtime state and recoverable input.
+- Invitation, form and approval deadlines are distinct. Terminal request records
+  are retained for old-card lookup, not deleted as soon as approval succeeds.
+- Pending requests use per-target single flight and bounded attempts/failures/time.
+  Cancellation stops local attempts immediately, synchronizes at most four times,
+  and cannot revoke a peer already approved before the cancellation.
+- Both outgoing outcomes and incoming approval cards have per-state delivery
+  receipts and at most five attempts. A stale pending notice cannot replace a
+  terminal receipt. Delivery and peer/task/model completion remain separate facts.
+- Entry discovery reads the daemon environment. Cloud Studio proxy forms never
+  request certificate/key files. Missing metadata must not silently select CA mode.
+- `/display` is independent of relay; its runtime override is per project. The
+  updater's authentication store is per daemon and must never flow into model text.
+
 ## Validation
 
 Run feature tests, CUJs, full race suite, build/vet and cross compilation only

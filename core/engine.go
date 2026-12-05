@@ -340,14 +340,15 @@ var RestartCh = make(chan RestartRequest, 1)
 // DisplayCfg controls how intermediate messages are surfaced.
 // A value of -1 means "use default", 0 means "no truncation".
 type DisplayCfg struct {
-	Mode             string // "full" (default), "compact", or "quiet" — thinking/tool visibility
-	CardMode         string // "legacy" (default) or "rich" (Card 2.0 Feishu)
-	ThinkingMessages bool
-	ThinkingMaxLen   int // max runes for thinking preview; 0 = no truncation
-	ToolMaxLen       int // max runes for tool use preview; 0 = no truncation
-	ToolMessages     bool
-	HistoryMaxLen    *int // max runes for /history entries; nil = default, 0 = no truncation
-	HideAgentFooter  bool // strip model/token footer lines emitted as agent text
+	Mode               string // "full" (default), "compact", or "quiet" — thinking/tool visibility
+	CardMode           string // "legacy" (default) or "rich" (Card 2.0 Feishu)
+	CompletionLocation *time.Location
+	ThinkingMessages   bool
+	ThinkingMaxLen     int // max runes for thinking preview; 0 = no truncation
+	ToolMaxLen         int // max runes for tool use preview; 0 = no truncation
+	ToolMessages       bool
+	HistoryMaxLen      *int // max runes for /history entries; nil = default, 0 = no truncation
+	HideAgentFooter    bool // strip model/token footer lines emitted as agent text
 }
 
 // InstantReplyCfg controls the immediate confirmation reply sent when a message
@@ -403,6 +404,9 @@ type Engine struct {
 	transientModelCatalog *ProjectStateStore
 	modelRefreshMu        sync.Mutex
 	updateService         releaseUpdateService
+	upgradeFormMu         sync.Mutex
+	upgradeForms          map[string]upgradeAuthForm
+	updateTokenValidator  func(context.Context, string) error
 	autoRetryMu           sync.Mutex
 	agentPreferencesMu    sync.Mutex
 	autoRetryRuns         map[string]*autoRetryRun
@@ -1371,6 +1375,8 @@ func isPrivilegedCommandInvocation(cmdID string, args []string) bool {
 		return sub == "export" || sub == "import" || sub == "new"
 	case "notify", "autoretry", "relay":
 		return sub == "on" || sub == "off"
+	case "display":
+		return true
 	case "commands":
 		return matchSubCommand(sub, []string{
 			"list", "add", "addexec", "del", "delete", "rm", "remove",
@@ -3050,7 +3056,7 @@ func (e *Engine) handleMessage(p Platform, msg *Message) {
 	// Native form submissions are configuration, never conversation content.
 	// Dispatch through the regular command policy before workspace or prompt handling.
 	if msg.Form != nil {
-		if msg.Content == "/provider new submit" || msg.Content == "/provider new cancel" || msg.Content == "/relay peer submit" || msg.Content == "/relay peer cancel" {
+		if msg.Content == "/provider new submit" || msg.Content == "/provider new cancel" || msg.Content == "/relay peer submit" || msg.Content == "/relay peer cancel" || msg.Content == "/upgrade auth submit" || msg.Content == "/upgrade auth cancel" {
 			e.handleCommand(p, msg, msg.Content)
 		}
 		return
@@ -5505,6 +5511,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 	var lastRichCardUpdate time.Time
 	var lastRichCardLen int
 	var cardMessageID any
+	turnCardMode := e.effectiveCardMode()
 	var partialText string
 	triggerAutoCompress := false
 	pendingSend := sendDone
@@ -5753,7 +5760,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 		richCardSupporter, hasRichCard := p.(RichCardSupporter)
 		// Card 2.0 rich-card path is opt-in via [display] mode = "rich".
 		// Default "legacy" keeps upstream behavior for all platforms.
-		if e.display.CardMode != "rich" {
+		if turnCardMode != "rich" {
 			hasRichCard = false
 		}
 		richMarkdownResolver, hasRichMarkdownResolver := p.(RichCardMarkdownResolver)
@@ -6371,6 +6378,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				)
 				continue
 			}
+			completedAt := time.Now()
 			if session.hasRecoveryContext() && !event.Synthetic {
 				if err := settleRecoveryTurn(e.ctx, state.agentSession, pendingSend); err != nil {
 					pendingSend = nil
@@ -6612,7 +6620,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 						silentBody = strings.TrimRight(stripped, " \t\r\n")
 					}
 					if silentBody != "" || len(toolSteps) > 0 {
-						card := buildResolvedRichCard(CardStatusDone, "", toolSteps, silentBody, false, e.composeRichStatusFooter(false, turnStart, e.agent, state.agentSession, state.workspaceDir))
+						card := buildResolvedRichCard(CardStatusDone, "", toolSteps, silentBody, false, e.composeCompletedRichStatusFooter(turnStart, completedAt, replyAgent, state.agentSession, workspaceDir))
 						if updater, ok := p.(MessageUpdater); ok {
 							if err := updater.UpdateMessage(e.ctx, cardMessageID, card); err != nil {
 								slog.Debug("rich card: failed to finalize card on silent reply", "platform", p.Name(), "error", err)
@@ -6633,9 +6641,9 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				if splitter, ok := p.(MarkdownTableSplitter); ok {
 					parts = splitter.SplitMarkdownByTables(fullResponse, 5)
 				}
-				richStatusFooter := e.composeRichStatusFooter(false, turnStart, e.agent, state.agentSession, state.workspaceDir)
+				richStatusFooter := e.composeCompletedRichStatusFooter(turnStart, completedAt, replyAgent, state.agentSession, workspaceDir)
 				if legacyStatusFooter != "" {
-					richStatusFooter = formatElapsed(time.Since(turnStart), false, e.i18n.currentLang()) + "\n" + legacyStatusFooter
+					richStatusFooter = formatElapsed(completedAt.Sub(turnStart), false, e.i18n.currentLang()) + "\n" + legacyStatusFooter + "\n" + e.completionTimeFooter(completedAt)
 				}
 				finalBody := resolveRichCardMarkdown(parts[0], true)
 				finalCard := richCardSupporter.BuildRichCard(CardStatusDone, "", toolSteps, finalBody, false, richStatusFooter)
@@ -6861,6 +6869,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				// turn's cardID, overwriting that card's body with the new turn's
 				// content. Same risk for partialText/toolSteps leaking across turns.
 				cardMessageID = nil
+				turnCardMode = e.effectiveCardMode()
 				toolSteps = nil
 				partialText = ""
 				lastRichCardUpdate = time.Time{}
@@ -7282,6 +7291,7 @@ var builtinCommands = []struct {
 	{[]string{"commands", "command", "cmd"}, "commands"},
 	{[]string{"skills", "skill"}, "skills"},
 	{[]string{"config"}, "config"},
+	{[]string{"display"}, "display"},
 	{[]string{"doctor"}, "doctor"},
 	{[]string{"upgrade", "update"}, "upgrade"},
 	{[]string{"restart"}, "restart"},
@@ -7533,6 +7543,8 @@ func (e *Engine) handleCommand(p Platform, msg *Message, raw string) bool {
 		e.cmdSkills(p, msg)
 	case "config":
 		e.cmdConfig(p, msg, args)
+	case "display":
+		e.cmdDisplay(p, msg, args)
 	case "doctor":
 		e.cmdDoctor(p, msg)
 	case "upgrade":
@@ -8267,6 +8279,17 @@ func (e *Engine) buildReplyFooter(agent Agent, session AgentSession, workspaceDi
 // token counts aren't yet settled and a live-updating elapsed line creates
 // visual noise during streaming. Header status badge already signals "Working").
 func (e *Engine) composeRichStatusFooter(streaming bool, turnStart time.Time, agent Agent, session AgentSession, workspaceDir string) string {
+	return e.composeRichStatusFooterAt(streaming, turnStart, time.Now(), agent, session, workspaceDir)
+}
+
+func (e *Engine) composeCompletedRichStatusFooter(turnStart, completedAt time.Time, agent Agent, session AgentSession, workspaceDir string) string {
+	if !e.replyFooterEnabled {
+		return ""
+	}
+	return e.composeRichStatusFooterAt(false, turnStart, completedAt, agent, session, workspaceDir) + "\n" + e.completionTimeFooter(completedAt)
+}
+
+func (e *Engine) composeRichStatusFooterAt(streaming bool, turnStart, endedAt time.Time, agent Agent, session AgentSession, workspaceDir string) string {
 	if !e.replyFooterEnabled {
 		return ""
 	}
@@ -8276,7 +8299,7 @@ func (e *Engine) composeRichStatusFooter(streaming bool, turnStart time.Time, ag
 	var lines []string
 
 	// Line 1: elapsed timer (now always the "done" form since streaming branch returned above)
-	lines = append(lines, formatElapsed(time.Since(turnStart), streaming, e.i18n.currentLang()))
+	lines = append(lines, formatElapsed(endedAt.Sub(turnStart), streaming, e.i18n.currentLang()))
 
 	// Line 2: model + effort + token usage detail + ctx %
 	if e.showContextIndicator {
@@ -10438,6 +10461,7 @@ func helpCardGroups() []helpCardGroup {
 				{command: "/doctor", action: "nav:/doctor"},
 				{command: "/usage", action: "cmd:/usage"},
 				{command: "/config", action: "nav:/config"},
+				{command: "/display", action: "nav:/display"},
 				{command: "/bind", action: "cmd:/bind"},
 				{command: "/workspace", action: "cmd:/workspace"},
 				{command: "/dir", action: "nav:/dir"},
@@ -13128,7 +13152,7 @@ func (e *Engine) handleCardNav(action string, sessionKey string) *Card {
 		args = strings.TrimSpace(body[i+1:])
 	}
 
-	if cmd == "/autoretry" || cmd == "/notify" {
+	if cmd == "/autoretry" || cmd == "/notify" || cmd == "/display" {
 		return nil // These cards require the verified callback operator.
 	}
 	if cmd == "/dir" && isDirListCardArgs(strings.Fields(args)) {
@@ -14928,7 +14952,7 @@ func (e *Engine) renderUpgradeCard() *Card {
 	select {
 	case res := <-ch:
 		if res.err != nil {
-			content = e.i18n.Tf(MsgError, res.err)
+			content = e.upgradeOperationError(res.err)
 		} else if res.release == nil {
 			content = fmt.Sprintf(e.i18n.T(MsgUpgradeUpToDate), cur)
 		} else {
@@ -14946,6 +14970,7 @@ func (e *Engine) renderUpgradeCard() *Card {
 		Title(title, "grey").
 		Markdown(content).
 		Note(e.i18n.T(MsgUpgradeUsage)).
+		Buttons(DefaultBtn(e.i18n.T(MsgUpgradeAuthChoose), "cmd:/upgrade auth")).
 		Buttons(e.cardBackButton()).
 		Build()
 }
@@ -16346,6 +16371,14 @@ func (e *Engine) cmdDoctor(p Platform, msg *Message) {
 }
 
 func (e *Engine) cmdUpgrade(p Platform, msg *Message, args []string) {
+	if len(args) > 0 && args[0] == "auth" {
+		e.cmdUpgradeAuth(p, msg, args[1:])
+		return
+	}
+	if len(args) == 0 && supportsCards(p) {
+		e.replyWithCard(p, msg.ReplyCtx, e.upgradeAuthCard())
+		return
+	}
 	subCmd := ""
 	if len(args) > 0 {
 		subCmd = matchSubCommand(args[0], []string{"confirm", "check"})
@@ -16380,7 +16413,7 @@ func (e *Engine) cmdUpgrade(p Platform, msg *Message, args []string) {
 
 	release, err := e.releaseUpdates().Check(cur, true)
 	if err != nil {
-		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgError, err))
+		e.reply(p, msg.ReplyCtx, e.upgradeOperationError(err))
 		return
 	}
 	if release == nil {
@@ -16411,7 +16444,7 @@ func (e *Engine) cmdUpgradeConfirm(p Platform, msg *Message) {
 
 	release, err := e.releaseUpdates().Check(cur, true)
 	if err != nil {
-		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgError, err))
+		e.reply(p, msg.ReplyCtx, e.upgradeOperationError(err))
 		return
 	}
 	if release == nil {
@@ -16422,7 +16455,7 @@ func (e *Engine) cmdUpgradeConfirm(p Platform, msg *Message) {
 	e.reply(p, msg.ReplyCtx, fmt.Sprintf(e.i18n.T(MsgUpgradeDownloading), release.TagName))
 
 	if err := e.releaseUpdates().Install(release.TagName); err != nil {
-		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgError, err))
+		e.reply(p, msg.ReplyCtx, e.upgradeOperationError(err))
 		return
 	}
 

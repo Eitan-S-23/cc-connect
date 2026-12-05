@@ -104,13 +104,15 @@ func (e *Engine) renderDirListCard(view dirListPage, feedback string) *Card {
 		}
 	}
 	parent := filepath.Dir(view.dir)
+	parentButton := DefaultBtn(e.i18n.T(MsgDirListParent), fmt.Sprintf("act:/dir ls-parent %s %d", encodeDirListPath(view.dir), view.page))
+	parentButton.Disabled = parent == view.dir
 	button := func(label MsgKey, dir string, page int, disabled bool) CardButton {
 		btn := DefaultBtn(e.i18n.T(label), dirListNavAction(dir, page))
 		btn.Disabled = disabled
 		return btn
 	}
 	return cb.Note(e.i18n.Tf(MsgDirListPageHint, view.page, view.pages, len(view.folders))).ButtonsEqual(
-		button(MsgDirListParent, parent, 1, parent == view.dir),
+		parentButton,
 		button(MsgDirListHome, view.dir, 1, view.page == 1),
 		button(MsgDirListPrev, view.dir, max(1, view.page-1), view.page == 1),
 		button(MsgDirListNext, view.dir, min(view.pages, view.page+1), view.page == view.pages),
@@ -178,7 +180,7 @@ func (e *Engine) cmdDirList(p Platform, msg *Message, switcher WorkDirSwitcher, 
 }
 
 func isDirListCardArgs(args []string) bool {
-	return len(args) > 0 && (args[0] == "ls" || args[0] == "ls-select")
+	return len(args) > 0 && (args[0] == "ls" || args[0] == "ls-select" || args[0] == "ls-parent")
 }
 
 func (e *Engine) handleDirListCardAction(prefix string, args []string, sessionKey, userID string) *Card {
@@ -189,8 +191,9 @@ func (e *Engine) handleDirListCardAction(prefix string, args []string, sessionKe
 		return e.dirListErrorCard(e.i18n.T(MsgDirListUsage))
 	}
 	selecting := len(args) == 4 && args[0] == "ls-select" && prefix == "act"
+	parent := len(args) == 3 && args[0] == "ls-parent" && prefix == "act"
 	navigating := len(args) == 3 && args[0] == "ls" && prefix == "nav"
-	if !selecting && !navigating {
+	if !selecting && !navigating && !parent {
 		return e.dirListErrorCard(e.i18n.T(MsgDirListUsage))
 	}
 	dir, err := decodeDirListPath(args[1])
@@ -205,12 +208,19 @@ func (e *Engine) handleDirListCardAction(prefix string, args []string, sessionKe
 	if err != nil {
 		return e.dirListErrorCard(e.i18n.Tf(MsgDirListReadFailed, err))
 	}
-	if !selecting {
+	if navigating {
 		return e.renderDirListCard(view, "")
 	}
-	target, err := decodeDirListPath(args[2])
-	if err != nil || filepath.Dir(target) != view.dir {
-		return e.renderDirListCard(view, e.i18n.T(MsgDirListUsage))
+	target := filepath.Dir(view.dir)
+	if parent {
+		if target == view.dir {
+			return e.renderDirListCard(view, "")
+		}
+	} else {
+		target, err = decodeDirListPath(args[2])
+		if err != nil || filepath.Dir(target) != view.dir {
+			return e.renderDirListCard(view, e.i18n.T(MsgDirListUsage))
+		}
 	}
 	nextView, err := readDirListPage(target, 1)
 	if err != nil {

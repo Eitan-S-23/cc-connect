@@ -33,37 +33,44 @@ type RelayBinding struct {
 
 // RelayManager coordinates bot-to-bot message relay across engines.
 type RelayManager struct {
-	mu               sync.RWMutex
-	engines          map[string]*Engine       // project name → engine (runtime only)
-	bindings         map[string]*RelayBinding // chatID → binding
-	storePath        string                   // empty = no persistence
-	timeout          time.Duration
-	visibility       string
-	live             relayLiveState
-	livePath         string
-	liveError        error
-	liveDefault      bool
-	peerForms        map[string]peerForm
-	pairRequests     map[string]peerForm
-	peersMu          sync.Mutex
-	peers            *relaypeer.Service
-	files            *relayfiles.Store
-	remote           remoteState
-	submitLocks      map[string]*sync.Mutex
-	remotePollCursor int
-	deliveryCursor   int
-	fileCursor       int
-	admitMu          sync.Mutex
-	tasksMu          sync.Mutex
-	tasks            *relaytask.Store
-	tasksErr         error
-	turns            map[string]*relayTurn
-	taskWake         chan struct{}
-	taskStop         chan struct{}
-	taskStopped      chan struct{}
-	taskCtx          context.Context
-	taskCancel       context.CancelFunc
-	tasksClosed      bool
+	instanceAdmins        []RelayInstanceAdmin
+	managedInstanceAdmins []RelayInstanceAdmin
+	endpointMu            sync.Mutex
+	pairNoticeMu          sync.Mutex
+	mu                    sync.RWMutex
+	engines               map[string]*Engine       // project name → engine (runtime only)
+	bindings              map[string]*RelayBinding // chatID → binding
+	storePath             string                   // empty = no persistence
+	timeout               time.Duration
+	visibility            string
+	live                  relayLiveState
+	livePath              string
+	liveError             error
+	liveDefault           bool
+	peerForms             map[string]peerForm
+	pairRequests          map[string]peerForm
+	pairFlights           map[string]context.CancelFunc
+	pairTargetNext        map[string]time.Time
+	pairWorkers           sync.WaitGroup
+	peersMu               sync.Mutex
+	peers                 *relaypeer.Service
+	files                 *relayfiles.Store
+	remote                remoteState
+	submitLocks           map[string]*sync.Mutex
+	remotePollCursor      int
+	deliveryCursor        int
+	fileCursor            int
+	admitMu               sync.Mutex
+	tasksMu               sync.Mutex
+	tasks                 *relaytask.Store
+	tasksErr              error
+	turns                 map[string]*relayTurn
+	taskWake              chan struct{}
+	taskStop              chan struct{}
+	taskStopped           chan struct{}
+	taskCtx               context.Context
+	taskCancel            context.CancelFunc
+	tasksClosed           bool
 }
 
 func NewRelayManager(dataDir string) *RelayManager {

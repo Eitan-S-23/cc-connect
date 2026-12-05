@@ -136,6 +136,8 @@ level = "info" # debug, info, warn, error
 # show_context_indicator = true  # Show "[ctx: ~N%]" suffix on assistant replies (default: true)
 #                                # 在助手回复末尾显示「[ctx: ~N%]」上下文占用提示（默认 true 显示）
 # reply_footer = true            # Show Codex-like footer on assistant replies (default: true)
+# card_mode = "legacy"           # legacy or rich; /display sets a persistent per-bot override
+# completion_timezone = "Asia/Shanghai" # Rich completion timestamp; IANA timezone, UTC or Local
 #                                # 在助手回复底部显示类似 Codex 的状态行（默认 true 显示）
 # hide_agent_footer = false      # Strip standalone model/token footer lines emitted by agents (default: false)
 #                                # 过滤 agent 自己混入正文的模型/token 统计 footer 行（默认 false 不过滤）
@@ -360,6 +362,10 @@ level = "info" # debug, info, warn, error
 # live = false             # Global for this instance; /relay on|off persists an override. /bind here in B, then /bind B in A's private chat.
 # timeout_secs = 120        # Max relay wait in seconds; 0 = disabled (default: 120) / relay 最大等待秒数；0 = 禁用（默认 120）
 # visibility = "full"       # "full" (default), "summary", or "none" / 群内可见消息：完整、摘要或不显示
+# [[relay.instance_admins]]
+# project = "my-project"     # Exact administrator identity for whole-instance grants
+# platform = "feishu"        # Different bot applications have different user IDs
+# user = "REAL_ADMIN_ID"     # Must also be an administrator of this project; no wildcard
 
 # =============================================================================
 # Auto-Compress / 自动压缩

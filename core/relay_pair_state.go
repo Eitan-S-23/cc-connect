@@ -1,0 +1,314 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math/rand/v2"
+	"sort"
+	"time"
+
+	"github.com/chenhg5/cc-connect/internal/relaypeer"
+)
+
+func pairTerminal(state string) bool {
+	switch state {
+	case "approved", "connected", "rejected", "cancelled", "expired", "failed":
+		return true
+	default:
+		return false
+	}
+}
+
+func (rm *RelayManager) savePairLocked(p peerForm) error {
+	next := make(map[string]peerForm, len(rm.pairRequests)+1)
+	for id, value := range rm.pairRequests {
+		next[id] = value
+	}
+	next[p.ID] = p
+	if err := rm.tasks.SetMeta("pair_requests", next); err != nil {
+		return err
+	}
+	rm.pairRequests = next
+	return nil
+}
+
+func (rm *RelayManager) schedulePairRequests() {
+	rm.peersMu.Lock()
+	peers := rm.peers
+	rm.peersMu.Unlock()
+	if peers == nil {
+		return
+	}
+	online := map[string]bool{}
+	for _, peer := range peers.Peers() {
+		online[peer.Node] = peers.Online(peer.Node)
+	}
+	rm.peersMu.Lock()
+	if rm.taskCtx.Err() != nil {
+		rm.peersMu.Unlock()
+		return
+	}
+	if rm.pairFlights == nil {
+		rm.pairFlights = map[string]context.CancelFunc{}
+		rm.pairTargetNext = map[string]time.Time{}
+	}
+	now := time.Now()
+	var requests []peerForm
+	for _, p := range rm.pairRequests {
+		requests = append(requests, p)
+	}
+	sort.Slice(requests, func(i, j int) bool { return requests[i].Next.Before(requests[j].Next) })
+	var notices []peerForm
+	for _, p := range requests {
+		if p.State == "approved" && p.Invite != nil && online[p.Invite.Node] {
+			p.State, p.Notified = "connected", false
+			p.NoticeAttempts, p.NoticeNext = 0, time.Time{}
+			if err := rm.savePairLocked(p); err != nil {
+				continue
+			}
+		}
+		if pairTerminal(p.State) && !p.Notified && p.NoticeAttempts < 5 && !now.Before(p.NoticeNext) {
+			notices = append(notices, p)
+		}
+		if p.Invite == nil || now.Before(p.Next) {
+			continue
+		}
+		if p.State == "needs_attention" {
+			continue
+		}
+		if !pairTerminal(p.State) && (now.After(p.Expires) || p.Attempts >= 180 || p.Failures >= 8) {
+			p.State, p.Reason, p.Finished, p.CancelPending = "expired", "budget_exhausted", now, true
+			if err := rm.savePairLocked(p); err != nil {
+				slog.Warn("relay: cannot persist pairing timeout", "request", p.ID)
+				continue
+			}
+			notices = append(notices, p)
+		}
+		if pairTerminal(p.State) && (!p.CancelPending || p.CancelAttempts >= 4) {
+			continue
+		}
+		if len(rm.pairFlights) >= 4 || rm.pairFlights[p.Invite.Node] != nil || now.Before(rm.pairTargetNext[p.Invite.Node]) {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(rm.taskCtx, 25*time.Second)
+		rm.pairFlights[p.Invite.Node] = cancel
+		rm.pairTargetNext[p.Invite.Node] = now.Add(3 * time.Second)
+		rm.pairWorkers.Add(1)
+		go rm.runPairRequest(ctx, cancel, p)
+	}
+	rm.peersMu.Unlock()
+	for _, p := range notices {
+		rm.notifyPairOutcome(p)
+	}
+}
+
+func (rm *RelayManager) runPairRequest(ctx context.Context, cancel context.CancelFunc, p peerForm) {
+	defer rm.pairWorkers.Done()
+	var status string
+	var err error
+	if p.CancelPending {
+		status, err = rm.peers.CancelPair(ctx, *p.Invite)
+		if err == nil && status == "approved" {
+			status, err = rm.peers.CompletePair(ctx, *p.Invite, p.Kind)
+		}
+	} else {
+		status, err = rm.peers.WaitPair(ctx, *p.Invite, p.Kind)
+	}
+	cancel()
+	rm.peersMu.Lock()
+	delete(rm.pairFlights, p.Invite.Node)
+	current, ok := rm.pairRequests[p.ID]
+	if !ok {
+		rm.peersMu.Unlock()
+		return
+	}
+	if current.CancelPending && !p.CancelPending {
+		current.Next = time.Now()
+		_ = rm.savePairLocked(current)
+		rm.peersMu.Unlock()
+		return
+	}
+	current.Attempts++
+	if p.CancelPending {
+		current.CancelAttempts++
+	}
+	delay := 3*time.Second + time.Duration(rand.IntN(2000))*time.Millisecond
+	if err != nil {
+		current.Failures++
+		current.Reason = "network"
+		delay = time.Duration(1<<min(current.Failures, 6)) * time.Second
+		var detail *relaypeer.Error
+		if errors.As(err, &detail) {
+			current.Reason = detail.Kind
+			if detail.RetryAfter > delay {
+				delay = detail.RetryAfter
+			}
+			if !detail.Temporary && !p.CancelPending {
+				current.State, current.Finished = "failed", time.Now()
+			}
+		}
+	} else {
+		current.Failures, current.Reason = 0, ""
+		if p.CancelPending {
+			current.CancelPending = false
+			if status == "approved" {
+				current.State, current.Reason = "approved", "cancel_too_late"
+				current.Notified, current.NoticeAttempts, current.NoticeNext = false, 0, time.Time{}
+			}
+		} else {
+			if current.State != status {
+				current.Notified, current.NoticeAttempts, current.NoticeNext = false, 0, time.Time{}
+			}
+			current.State = status
+			if pairTerminal(status) {
+				current.Finished, current.Notified = time.Now(), false
+			}
+		}
+	}
+	if current.CancelAttempts >= 4 {
+		current.CancelPending = false
+	}
+	current.Next = time.Now().Add(delay)
+	rm.pairTargetNext[p.Invite.Node] = current.Next
+	if saveErr := rm.savePairLocked(current); saveErr != nil {
+		slog.Warn("relay: cannot persist pairing progress", "request", p.ID)
+	}
+	rm.peersMu.Unlock()
+	slog.Debug("relay: pairing progress", "request", p.ID, "state", current.State, "attempts", current.Attempts, "reason", current.Reason)
+	if pairTerminal(current.State) {
+		rm.notifyPairOutcome(current)
+	}
+}
+
+func (rm *RelayManager) cancelPairRequest(id string, owner relaypeer.Owner) error {
+	rm.peersMu.Lock()
+	defer rm.peersMu.Unlock()
+	p, ok := rm.pairRequests[id]
+	if !ok || p.Owner != owner {
+		return errors.New("relay: request unavailable for this actor")
+	}
+	if pairTerminal(p.State) {
+		return nil
+	}
+	p.State, p.Finished, p.CancelPending, p.Notified, p.Next = "cancelled", time.Now(), true, false, time.Now()
+	if err := rm.savePairLocked(p); err != nil {
+		return err
+	}
+	if p.Invite != nil && rm.pairFlights[p.Invite.Node] != nil {
+		rm.pairFlights[p.Invite.Node]()
+	}
+	return nil
+}
+
+func (e *Engine) pairRequestCard(p peerForm) *Card {
+	state := p.State
+	if state == "" {
+		state = "pending"
+	}
+	if state == "approved" && p.Invite != nil && e.relayManager.peers.Online(p.Invite.Node) {
+		state = "connected"
+	}
+	cb := NewCard().Title(e.i18n.T(MsgRelayPeerTitle), "blue").Markdown(p.Kind + "\n" + e.i18n.T(MsgKey("relay_pair_"+state)))
+	if p.Reason != "" {
+		cb.Note(e.i18n.T(MsgKey("relay_error_" + p.Reason)))
+	}
+	if !pairTerminal(p.State) {
+		cb.Note(p.Expires.Local().Format(time.RFC3339))
+		cb.ButtonsEqual(DefaultBtn(e.i18n.T(MsgRelayPeerCancel), "cmd:/relay peer cancel-request "+p.ID))
+	}
+	cb.ButtonsEqual(DefaultBtn(e.i18n.T(MsgRelayPairRefresh), "cmd:/relay peer finish "+p.ID))
+	return cb.Build()
+}
+
+func (rm *RelayManager) notifyPairOutcome(p peerForm) {
+	rm.peersMu.Lock()
+	current, exists := rm.pairRequests[p.ID]
+	if !exists || current.Notified || current.NoticeAttempts >= 5 || time.Now().Before(current.NoticeNext) || current.State != p.State {
+		rm.peersMu.Unlock()
+		return
+	}
+	current.NoticeAttempts++
+	current.NoticeNext = time.Now().Add(time.Duration(1<<current.NoticeAttempts) * 5 * time.Second)
+	err := rm.savePairLocked(current)
+	rm.peersMu.Unlock()
+	if err != nil {
+		return
+	}
+	rm.mu.RLock()
+	e := rm.engines[p.Owner.Project]
+	rm.mu.RUnlock()
+	if e == nil || !e.isAdmin(p.Owner.User) {
+		return
+	}
+	platform := e.platformForName(p.Owner.Platform)
+	route, ok := platform.(ReplyContextReconstructor)
+	if !ok {
+		return
+	}
+	reply, err := route.ReconstructReplyCtx(p.Owner.Session)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(e.ctx, 10*time.Second)
+	defer cancel()
+	if sender, ok := platform.(CardSender); ok {
+		err = sender.SendCard(ctx, reply, e.pairRequestCard(p))
+	} else {
+		err = platform.Send(ctx, reply, e.pairRequestCard(p).RenderText())
+	}
+	if err != nil {
+		slog.Warn("relay: pairing outcome notification failed", "request", p.ID)
+		return
+	}
+	rm.peersMu.Lock()
+	defer rm.peersMu.Unlock()
+	current, ok = rm.pairRequests[p.ID]
+	if ok && current.State == p.State {
+		current.Notified = true
+		if err := rm.savePairLocked(current); err != nil {
+			slog.Warn("relay: pairing notice receipt failed", "request", p.ID)
+		}
+	}
+}
+
+func (rm *RelayManager) notifyPeerConnected(node string) {
+	rm.peersMu.Lock()
+	var requests []peerForm
+	for _, p := range rm.pairRequests {
+		if p.Invite != nil && p.Invite.Node == node && p.State == "approved" {
+			p.State, p.Notified = "connected", false
+			p.NoticeAttempts, p.NoticeNext = 0, time.Time{}
+			if rm.savePairLocked(p) == nil {
+				requests = append(requests, p)
+			}
+		}
+	}
+	rm.peersMu.Unlock()
+	for _, p := range requests {
+		rm.notifyPairOutcome(p)
+	}
+	for _, i := range rm.peers.PeerRequests(node) {
+		i.State = "connected"
+		rm.deliverDurablePairNotice(i)
+	}
+}
+
+func (e *Engine) relayPairError(err error) string {
+	var project *relayProjectError
+	if errors.As(err, &project) {
+		return e.i18n.Tf(MsgKey("relay_project_"+project.Kind), project.Project)
+	}
+	var detail *relaypeer.Error
+	if errors.As(err, &detail) {
+		return e.i18n.T(MsgKey("relay_error_" + detail.Kind))
+	}
+	return e.i18n.Tf(MsgError, err)
+}
+
+type relayProjectError struct{ Project, Kind string }
+
+func (e *relayProjectError) Error() string {
+	return fmt.Sprintf("relay: project %s: %s permission required", e.Project, e.Kind)
+}

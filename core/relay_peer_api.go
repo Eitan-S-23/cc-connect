@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 	"time"
 
@@ -39,6 +38,8 @@ func (rm *RelayManager) ManagePeer(ctx context.Context, req PeerManagementReques
 		return nil, err
 	}
 	switch req.Operation {
+	case "instance-admin-add", "instance-admin-remove":
+		return nil, rm.setManagedInstanceAdmin(req.Owner, req.Operation == "instance-admin-add")
 	case "discover":
 		return relaycert.Discover(ctx, req.URL, req.Cloud == "tencent-cvm")
 	case "status":
@@ -70,16 +71,14 @@ func (rm *RelayManager) ManagePeer(ctx context.Context, req PeerManagementReques
 		if err != nil {
 			return nil, err
 		}
-		for _, scope := range req.Scopes {
-			if err := rm.authorizeLocalProject(req.Owner.Platform, req.Owner.User, rm.localProject(scope.Source)); err != nil {
-				return nil, err
-			}
+		if err := rm.authorizePeerScopes(req.Owner, req.Scopes, true); err != nil {
+			return nil, err
 		}
 		code, err := rm.peers.Claim(ctx, i, req.Scopes)
 		if err != nil {
 			return nil, err
 		}
-		f := peerForm{Owner: req.Owner, Invite: &i}
+		f := peerForm{Owner: req.Owner, Invite: &i, Scopes: req.Scopes, Expires: rm.peers.PairDeadline(i.ID)}
 		rm.peersMu.Lock()
 		err = rm.rememberPairRequestLocked(f, req.Alias)
 		rm.peersMu.Unlock()
@@ -89,12 +88,16 @@ func (rm *RelayManager) ManagePeer(ctx context.Context, req PeerManagementReques
 			if owner != req.Owner {
 				return errors.New("relay: original invitation owner required")
 			}
-			return rm.authorizePeerTargets(req.Owner.Platform, req.Owner.User, scopes)
+			return rm.authorizePeerScopes(req.Owner, scopes, false)
 		})
 	case "grant":
-		return nil, rm.peers.SetGrants(req.Node, req.Scopes, func(scopes []relaypeer.Scope) error {
-			return rm.authorizePeerTargets(req.Owner.Platform, req.Owner.User, scopes)
+		return nil, rm.peers.EditGrants(req.Node, req.Scopes, false, func(scopes []relaypeer.Scope) error {
+			return rm.authorizePeerScopes(req.Owner, scopes, false)
 		})
+	case "revoke":
+		return nil, rm.peers.EditGrants(req.Node, req.Scopes, true, func(scopes []relaypeer.Scope) error { return rm.authorizePeerScopes(req.Owner, scopes, false) })
+	case "revoke-all":
+		return nil, rm.peers.SetGrants(req.Node, nil, func(scopes []relaypeer.Scope) error { return rm.authorizePeerScopes(req.Owner, scopes, false) })
 	case "share":
 		if err := rm.authorizeLocalProject(req.Owner.Platform, req.Owner.User, rm.localProject(req.Share.Project)); err != nil {
 			return nil, err
@@ -119,10 +122,24 @@ func (rm *RelayManager) ManagePeer(ctx context.Context, req PeerManagementReques
 func (rm *RelayManager) rememberPairRequestLocked(form peerForm, alias string) error {
 	i := *form.Invite
 	i.Secret = ""
+	form.FormID = form.ID
 	form.ID, form.Kind, form.Invite = i.ID, alias, &i
-	form.Expires = time.Now().Add(30 * time.Minute)
+	if form.Expires.IsZero() {
+		form.Expires = time.Now().Add(30 * time.Minute)
+	}
+	form.State = "pending"
+	form.Next = time.Now()
 	next := make(map[string]peerForm, len(rm.pairRequests)+1)
 	for id, p := range rm.pairRequests {
+		if p.Invite != nil && p.Invite.Node == i.Node && id != i.ID && !pairTerminal(p.State) {
+			p.State, p.Finished, p.CancelPending, p.Notified, p.Next = "cancelled", time.Now(), true, false, time.Now()
+			if rm.pairFlights[p.Invite.Node] != nil {
+				rm.pairFlights[p.Invite.Node]()
+			}
+		}
+		if !p.Finished.IsZero() && time.Since(p.Finished) > 7*24*time.Hour && (!p.CancelPending || p.CancelAttempts >= 4) {
+			continue
+		}
 		next[id] = p
 	}
 	next[i.ID] = form
@@ -131,22 +148,6 @@ func (rm *RelayManager) rememberPairRequestLocked(form peerForm, alias string) e
 	}
 	rm.pairRequests = next
 	return nil
-}
-
-func (rm *RelayManager) forgetPairRequest(id string) {
-	rm.peersMu.Lock()
-	defer rm.peersMu.Unlock()
-	next := make(map[string]peerForm, len(rm.pairRequests))
-	for key, p := range rm.pairRequests {
-		if key != id {
-			next[key] = p
-		}
-	}
-	if err := rm.tasks.SetMeta("pair_requests", next); err != nil {
-		slog.Warn("relay: cannot save pairing completion", "request", id, "error", err)
-		return
-	}
-	rm.pairRequests = next
 }
 
 func (s *APIServer) handleRelayPeer(w http.ResponseWriter, r *http.Request) {
@@ -235,34 +236,9 @@ func (s *APIServer) handleRelayFiles(w http.ResponseWriter, r *http.Request) {
 }
 
 func (rm *RelayManager) pollPairRequests() {
-	rm.peersMu.Lock()
-	peers := rm.peers
-	var pending []peerForm
-	for _, p := range rm.pairRequests {
-		pending = append(pending, p)
-	}
-	rm.peersMu.Unlock()
-	if peers == nil {
-		return
-	}
-	for _, p := range pending {
-		select {
-		case <-rm.taskStop:
-			return
-		default:
-		}
-		if time.Now().After(p.Expires) || p.Invite == nil {
-			rm.forgetPairRequest(p.ID)
-			continue
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		status, err := peers.CompletePair(ctx, *p.Invite, p.Kind)
-		cancel()
-		if err != nil || status == "pending" {
-			continue
-		}
-		rm.forgetPairRequest(p.Invite.ID)
-	}
+	rm.schedulePairRequests()
+	rm.retryPairNotices()
+	rm.deliverPendingInvitation()
 }
 
 func (rm *RelayManager) StartRemote() error {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/chenhg5/cc-connect/config"
 	"github.com/chenhg5/cc-connect/core"
 )
 
@@ -19,6 +21,24 @@ var cachedLatestVersion struct {
 	timestamp time.Time
 	checking  bool
 	mu        sync.RWMutex
+}
+
+var cliUpdateDataDir string
+
+func cliReleaseUpdater() (core.ReleaseUpdateClient, error) {
+	if cliUpdateDataDir != "" {
+		return core.ReleaseUpdateClient{DataDir: cliUpdateDataDir}, nil
+	}
+	if dir := strings.TrimSpace(os.Getenv("CC_DATA_DIR")); dir != "" {
+		return core.ReleaseUpdateClient{DataDir: dir}, nil
+	}
+	if cfg, err := config.Load(resolveConfigPath("")); err == nil {
+		return core.ReleaseUpdateClient{DataDir: cfg.DataDir}, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		// A broken configuration must not silently select another credential store.
+		return core.ReleaseUpdateClient{}, errors.New("cannot load update configuration; fix the config or specify CC_DATA_DIR")
+	}
+	return core.ReleaseUpdateClient{DataDir: filepath.Dir(filepath.Dir(resolveSocketPath("")))}, nil
 }
 
 const versionCheckTTL = time.Hour
@@ -53,10 +73,17 @@ func checkUpdateAsync() {
 	if version == "" || strings.HasPrefix(version, "dev") {
 		return
 	}
-	fetchUpdateAsync(version, core.CheckForUpdate)
+	if u, err := cliReleaseUpdater(); err == nil {
+		fetchUpdateAsync(version, u.Check)
+	}
 }
 
-func getUpdateHintIfAvailable() string { return cachedUpdateHint(version, core.CheckForUpdate) }
+func getUpdateHintIfAvailable() string {
+	if u, err := cliReleaseUpdater(); err == nil {
+		return cachedUpdateHint(version, u.Check)
+	}
+	return ""
+}
 
 func cachedUpdateHint(current string, check updateCheckFunc) string {
 	if current == "" || strings.HasPrefix(current, "dev") {
@@ -77,7 +104,11 @@ func cachedUpdateHint(current string, check updateCheckFunc) string {
 }
 
 func runUpdate(args []string) {
-	if err := runUpdateCommand(args, version, os.Stdout, core.CheckForUpdate, core.SelfUpdate); err != nil {
+	u, err := cliReleaseUpdater()
+	if err == nil {
+		err = runUpdateCommand(args, version, os.Stdout, u.Check, u.Install)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "Update failed:", err)
 		os.Exit(1)
 	}
@@ -127,7 +158,11 @@ func runUpdateCommand(args []string, current string, out io.Writer, check update
 }
 
 func checkUpdate(args []string) {
-	if err := runUpdateCommand(append([]string{"--check"}, args...), version, os.Stderr, core.CheckForUpdate, core.SelfUpdate); err != nil {
+	u, err := cliReleaseUpdater()
+	if err == nil {
+		err = runUpdateCommand(append([]string{"--check"}, args...), version, os.Stderr, u.Check, u.Install)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "Update check failed:", err)
 	}
 }

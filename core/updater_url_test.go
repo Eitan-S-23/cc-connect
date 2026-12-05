@@ -36,7 +36,7 @@ func newURLUpdateFixture(t *testing.T, goos, arch string, configure func(*urlUpd
 	f.binary = updateTestExecutable(goos, arch)
 	f.archive = updateTestArchive(t, binaryName, f.binary, goos == "windows")
 	f.manifest = []byte(fmt.Sprintf("%x  %s\n", sha256.Sum256(f.archive), name))
-	f.release.Assets = []ReleaseAsset{{name, int64(len(f.archive))}, {"checksums.txt", int64(len(f.manifest))}}
+	f.release.Assets = []ReleaseAsset{{Name: name, Size: int64(len(f.archive))}, {Name: "checksums.txt", Size: int64(len(f.manifest))}}
 	if configure != nil {
 		configure(f)
 	}

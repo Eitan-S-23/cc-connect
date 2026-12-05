@@ -200,6 +200,70 @@ func TestRelayRemoteTwoInstancesLateResultFilesAndReverseTask(t *testing.T) {
 	})
 }
 
+func TestRelayRemoteInstanceGrantTaskMatrix(t *testing.T) {
+	left, right := newLiveFixture(t), newLiveFixture(t)
+	sessions := map[*Engine]*liveTestSession{left.b: left.as, right.b: right.as}
+	for _, f := range []*liveFixture{left, right} {
+		s := &liveTestSession{events: make(chan Event, 20), prompts: make(chan string, 10), permissions: make(chan PermissionResult, 4)}
+		f.a.agent = &liveTestAgent{session: s}
+		sessions[f.a] = s
+		f.a.SetBaseWorkDir(t.TempDir())
+		f.rm.SetTimeout(20 * time.Millisecond)
+		f.rm.SetInstanceAdmins([]RelayInstanceAdmin{{Project: "b", Platform: "test", User: "admin"}})
+		f.command(f.a, f.pa, "a-chat", "/bind here")
+		t.Cleanup(func() {
+			f.a.cancel()
+			liveWait(t, func() bool {
+				f.a.relayActivity.mu.Lock()
+				defer f.a.relayActivity.mu.Unlock()
+				return f.a.relayActivity.active == 0 && !f.a.relayActivity.reserved
+			})
+		})
+	}
+	connectFixtures(t, left, right)
+	scope := relaypeer.Scope{Source: "*", Target: "*", Instance: true, Bidirectional: true,
+		Sources: []string{"a", "b"}, Targets: []string{"a", "b"}, Operations: []string{"submit", "query"}}
+	for _, pair := range [][2]*liveFixture{{left, right}, {right, left}} {
+		_, err := pair[0].rm.ManagePeer(context.Background(), PeerManagementRequest{Operation: "grant", Node: pair[1].rm.peers.Node(),
+			Owner: relaypeer.Owner{Project: "b", Platform: "test", User: "admin", Session: "test:b-chat:admin"}, Scopes: []relaypeer.Scope{scope}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for direction, pair := range [][2]*liveFixture{{left, right}, {right, left}} {
+		source, target := pair[0], pair[1]
+		peer := "right"
+		if direction == 1 {
+			peer = "left"
+		}
+		for _, src := range []*Engine{source.a, source.b} {
+			for _, dst := range []*Engine{target.a, target.b} {
+				key := "test:" + src.name + "-chat:admin"
+				address := dst.name + "@" + peer
+				platform := src.platforms[0].(*liveTestPlatform)
+				source.command(src, platform, src.name+"-chat", "/bind "+address)
+				marker := src.name + "-to-" + address
+				result, err := source.rm.Send(context.Background(), RelayRequest{From: src.name, To: address, SessionKey: key, Message: marker})
+				if err != nil || result == nil {
+					t.Fatal(marker, err)
+				}
+				if prompt := liveAwaitPrompt(t, sessions[dst]); !strings.Contains(prompt, marker) {
+					t.Fatal("task reached the wrong project", marker)
+				}
+				sessions[dst].events <- Event{Type: EventResult, Content: "result:" + marker, Done: true}
+				liveWait(t, func() bool {
+					task, err := source.rm.QueryTask(src.name, key, result.TaskID)
+					return err == nil && task.State == "completed" && task.SourceReceived && task.Text == "result:"+marker
+				})
+				liveWait(t, func() bool { return !dst.sessions.GetOrCreateActive("test:" + dst.name + "-chat:admin").Busy() })
+			}
+		}
+	}
+	if len(left.rm.peers.Peers()) != 1 || len(right.rm.peers.Peers()) != 1 {
+		t.Fatal("multi-project execution created duplicate peers")
+	}
+}
+
 func TestRelayRemoteInboxChangeAndLiveOffRejectExecution(t *testing.T) {
 	left, right := newLiveFixture(t), newLiveFixture(t)
 	connectFixtures(t, left, right)

@@ -292,6 +292,14 @@ func (rm *RelayManager) PendingTasks(from, session string) ([]relaytask.Task, er
 
 func (rm *RelayManager) taskDeliveryLoop() {
 	defer close(rm.taskStopped)
+	defer func() {
+		rm.peersMu.Lock()
+		for _, cancel := range rm.pairFlights {
+			cancel()
+		}
+		rm.peersMu.Unlock()
+		rm.pairWorkers.Wait()
+	}()
 	var workers sync.WaitGroup
 	// Remote recovery, file delivery and pairing have independent budgets; a slow
 	// remote or file transfer cannot suppress an already durable chat notice.

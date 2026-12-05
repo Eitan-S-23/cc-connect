@@ -31,11 +31,15 @@ var aliasPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$`)
 func ValidAlias(s string) bool { return aliasPattern.MatchString(s) }
 
 type Invite struct {
-	URL     string `json:"u"`
-	Node    string `json:"n"`
-	ID      string `json:"i"`
-	Secret  string `json:"s"`
-	Expires int64  `json:"e"`
+	URL       string   `json:"u"`
+	Node      string   `json:"n"`
+	ID        string   `json:"i"`
+	Secret    string   `json:"s"`
+	Expires   int64    `json:"e"`
+	Alias     string   `json:"a,omitempty"`
+	Watch     bool     `json:"w,omitempty"`
+	Projects  []string `json:"-"`
+	Instances bool     `json:"-"`
 }
 
 func (i Invite) Encode() (string, error) {
@@ -50,6 +54,7 @@ func (i Invite) Encode() (string, error) {
 	return encoded, nil
 }
 func DecodeInvite(text string) (Invite, error) {
+	text = strings.TrimSpace(text)
 	var i Invite
 	if len(text) > InviteLimit || !strings.HasPrefix(text, "ccx1.") {
 		return i, errors.New("relay: invalid invitation")
@@ -68,8 +73,11 @@ func DecodeInvite(text string) (Invite, error) {
 	if err != nil || len(pub) != ed25519.PublicKeySize {
 		return i, errors.New("relay: invalid node identity")
 	}
-	if len(i.ID) != 48 || len(i.Secret) != 48 || time.Now().Unix() >= i.Expires {
-		return i, errors.New("relay: invitation expired or malformed")
+	if len(i.ID) != 48 || len(i.Secret) != 48 {
+		return i, stateError("invitation_malformed")
+	}
+	if time.Now().Unix() >= i.Expires {
+		return i, stateError("invitation_expired")
 	}
 	return i, nil
 }
@@ -138,9 +146,15 @@ func PublicURL(host string, port int) (string, error) {
 }
 
 type Scope struct {
-	Source     string   `json:"source"`
-	Target     string   `json:"target"`
-	Operations []string `json:"operations"`
+	Source        string   `json:"source"`
+	Target        string   `json:"target"`
+	Operations    []string `json:"operations"`
+	Instance      bool     `json:"instance,omitempty"`
+	Future        bool     `json:"future,omitempty"`
+	Sources       []string `json:"sources,omitempty"`
+	Targets       []string `json:"targets,omitempty"`
+	Bidirectional bool     `json:"bidirectional,omitempty"`
+	Deny          bool     `json:"deny,omitempty"`
 }
 
 func ValidateScopes(scopes []Scope) error {
@@ -149,7 +163,22 @@ func ValidateScopes(scopes []Scope) error {
 	}
 	seen := map[string]bool{}
 	for _, s := range scopes {
-		if !ValidAlias(s.Source) || !ValidAlias(s.Target) || len(s.Operations) == 0 || len(s.Operations) > 6 {
+		validProjects := ValidAlias(s.Source) && ValidAlias(s.Target)
+		if s.Instance {
+			validProjects = s.Source == "*" && s.Target == "*" && (s.Future || len(s.Sources) > 0 && len(s.Targets) > 0)
+		}
+		if !s.Instance && (s.Future || len(s.Sources) > 0 || len(s.Targets) > 0) {
+			validProjects = false
+		}
+		if len(s.Sources) > 256 || len(s.Targets) > 256 {
+			validProjects = false
+		}
+		for _, p := range append(append([]string{}, s.Sources...), s.Targets...) {
+			if !ValidAlias(p) {
+				validProjects = false
+			}
+		}
+		if !validProjects || len(s.Operations) == 0 || len(s.Operations) > 6 {
 			return errors.New("relay: invalid project/operation request")
 		}
 		for _, op := range s.Operations {

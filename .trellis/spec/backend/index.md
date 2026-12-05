@@ -5,6 +5,9 @@ describe contracts, not permission to build, install, restart or write elsewhere
 
 ## Pre-Development Checklist
 
+- [Reply display](display-mode.md): project-scoped mode selection and fixed rich
+  completion timestamps.
+
 - [Live delegation](relay-live.md): global switch, private inbox routing,
   atomic idle admission and normal conversation output.
 

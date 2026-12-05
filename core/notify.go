@@ -97,6 +97,16 @@ func (e *Engine) handleAuthenticatedCardNav(action, sessionKey, userID string) *
 		return nil
 	}
 	parts := strings.Fields(body)
+	if len(parts) > 0 && parts[0] == "/display" {
+		switch prefix {
+		case "act":
+			return e.displayCommandCard(parts[1:], userID, true)
+		case "nav":
+			return e.displayCommandCard(nil, userID, true)
+		default:
+			return nil
+		}
+	}
 	if len(parts) > 0 && parts[0] == "/relay" {
 		switch prefix {
 		case "act":

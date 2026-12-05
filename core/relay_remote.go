@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -106,9 +107,31 @@ func (rm *RelayManager) ensurePeers() error {
 		_ = peers.Close()
 		return err
 	}
+	if err = rm.tasks.Meta("pair_forms", &rm.peerForms); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		_ = peers.Close()
+		return err
+	}
+	for id, form := range rm.peerForms {
+		if form.Invite != nil {
+			form.Invite.Projects, form.Invite.Instances = form.ProjectChoices, form.InstanceAllowed
+			rm.peerForms[id] = form
+		}
+	}
 	rm.files, rm.peers = files, peers
+	var managed []RelayInstanceAdmin
+	if err = rm.tasks.Meta("instance_administrators", &managed); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		_ = peers.Close()
+		rm.peers = nil
+		return err
+	}
+	rm.mu.Lock()
+	rm.managedInstanceAdmins = managed
+	rm.mu.Unlock()
 	rm.submitLocks = map[string]*sync.Mutex{}
 	peers.OnPair = rm.notifyPair
+	peers.OnConnected = rm.notifyPeerConnected
+	peers.ProjectList = rm.peerProjectList
+	peers.InstanceAuthority = rm.instanceAuthority
 	peers.OnCertificate = rm.notifyCertificate
 	return nil
 }
@@ -336,6 +359,26 @@ func (rm *RelayManager) handlePeer(ctx context.Context, c *relaypeer.Connection,
 	var req relayWireRequest
 	if err := json.Unmarshal(data, &req); err != nil {
 		return nil, errors.New("relay: invalid request")
+	}
+	if op == "projects" {
+		rm.mu.RLock()
+		var candidates []string
+		for name, inbox := range rm.live.Inboxes {
+			e := rm.engines[name]
+			if e != nil && e.isAdmin(inbox.UserID) && !e.relayCommandDisabled("bind", inbox.UserID) {
+				candidates = append(candidates, name)
+			}
+		}
+		rm.mu.RUnlock()
+		var allowed []string
+		for _, name := range candidates {
+			external, err := rm.externalProject(name)
+			if err == nil && rm.peers.Guard(c, req.Source, external, "submit", func() error { return nil }) == nil {
+				allowed = append(allowed, external)
+			}
+		}
+		sort.Strings(allowed)
+		return allowed, nil
 	}
 	name := rm.localProject(req.Target)
 	rm.mu.RLock()

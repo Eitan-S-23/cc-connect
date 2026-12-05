@@ -104,8 +104,8 @@ func runPeerInviteSetup(t *testing.T, deliveryFailure bool) {
 	for _, field := range form.Fields {
 		defaults[field.Name] = field.DefaultValue
 	}
-	if defaults["mode"] != "cloudstudio" || defaults["port"] != "9000" || defaults["alias"] == "" || defaults["url"] != "" {
-		t.Fatal("Cloud Studio setup should prefill editable settings and derive the URL from the submitted port")
+	if len(form.Fields) != 1 || defaults["alias"] == "" {
+		t.Fatal("first-use Cloud Studio should ask only for the instance alias")
 	}
 	// Choose an available port, just as a user may change the suggested port.
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -114,21 +114,17 @@ func runPeerInviteSetup(t *testing.T, deliveryFailure bool) {
 	}
 	_, port, _ := net.SplitHostPort(listener.Addr().String())
 	_ = listener.Close()
+	t.Setenv("CC_RELAY_PORT", port)
 	if deliveryFailure {
 		p.fileErr = errors.New("fixture attachment delivery unavailable")
 	}
-	send(strings.TrimPrefix(form.Submit.Value, "cmd:"), &CardFormSubmission{ID: form.ID, Values: map[string]string{"alias": "studio", "mode": "cloudstudio", "port": port, "url": ""}})
+	send(strings.TrimPrefix(form.Submit.Value, "cmd:"), &CardFormSubmission{ID: form.ID, Values: map[string]string{"alias": "studio"}})
 	if deliveryFailure {
-		menu = p.lastCard(t)
-		if !strings.Contains(menu.RenderText(), p.fileErr.Error()) || len(p.files) != 0 {
+		if !strings.Contains(strings.Join(p.getSent(), "\n"), p.fileErr.Error()) || len(p.files) != 0 {
 			t.Fatal("failed file delivery must be visible")
 		}
-		retry, ok := findCardAction(menu, "cmd:/relay peer invite")
-		if !ok {
-			t.Fatal("configured listener must leave a usable invitation retry action")
-		}
 		p.fileErr = nil
-		send(strings.TrimPrefix(retry.Value, "cmd:"), nil)
+		send(strings.TrimPrefix(form.Submit.Value, "cmd:"), &CardFormSubmission{ID: form.ID, Values: map[string]string{"alias": "studio"}})
 	}
 	if len(p.files) != 1 || p.files[0].FileName != "cc-connect-invitation.txt" {
 		t.Fatalf("setup confirmation must deliver the requested invitation; replies: %v", p.getSent())
@@ -146,8 +142,16 @@ func runPeerInviteSetup(t *testing.T, deliveryFailure bool) {
 		}
 	}
 	send("/relay peer invite", nil)
+	if len(p.files) != 1 {
+		t.Fatal("existing endpoint bypassed alias confirmation")
+	}
+	form = providerFormFromCard(t, p.lastCard(t))
+	if len(form.Fields) != 1 || form.Fields[0].DefaultValue != "studio" {
+		t.Fatal("saved alias not prefilled")
+	}
+	send(strings.TrimPrefix(form.Submit.Value, "cmd:"), &CardFormSubmission{ID: form.ID, Values: map[string]string{"alias": "studio"}})
 	if len(p.files) != 2 {
-		t.Fatal("configured instance should generate another invitation directly")
+		t.Fatal("configured instance should generate after confirming its name")
 	}
 }
 
@@ -265,16 +269,259 @@ func TestRelayPairFormPersistenceAndFailureRecovery(t *testing.T) {
 			if pending.ID != invite.ID || pending.Invite == nil || pending.Invite.Secret != "" {
 				t.Fatal("incorrect durable request identity or retained secret")
 			}
-			// Expiry must remove by invitation ID, not by the previous native form ID.
+			// Keep the outcome by invitation ID so old cards can explain expiry.
 			pending.Expires = time.Now().Add(-time.Second)
 			left.rm.peersMu.Lock()
 			left.rm.pairRequests[invite.ID] = pending
 			left.rm.peersMu.Unlock()
 			left.rm.pollPairRequests()
 			saved = nil
-			if err = left.rm.tasks.Meta("pair_requests", &saved); err != nil || len(saved) != 0 {
+			if err = left.rm.tasks.Meta("pair_requests", &saved); err != nil || saved[invite.ID].State != "expired" {
 				t.Fatal(saved, err)
 			}
 		})
+	}
+}
+
+func TestRelayPairDefaultsAndInstanceAdministratorIsolation(t *testing.T) {
+	f := newLiveFixture(t)
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	p := &peerSetupPlatform{stubCardPlatform: stubCardPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}}}
+	f.b.platforms = []Platform{p}
+	msg := &Message{Platform: "test", SessionKey: "test:b-chat:admin", UserID: "admin", ReplyCtx: liveTestContext{key: "test:b-chat:admin", private: true}}
+	invite := &relaypeer.Invite{Node: "abcdefghijklmnop", Alias: "remote", Projects: []string{"b", "second"}, Instances: true}
+	f.b.openPeerForm(p, msg, "request", invite, "")
+	form := providerFormFromCard(t, p.lastCard(t))
+	values := map[string]string{}
+	for _, field := range form.Fields {
+		values[field.Name] = field.DefaultValue
+	}
+	if values["scope_mode"] != "projects" || values["operations"] != "submit,query,stop,input,artifact" || values["target_project"] != "b" || values["alias"] != "remote" {
+		t.Fatal("request defaults missing or excessive", values)
+	}
+	f.rm.SetInstanceAdmins([]RelayInstanceAdmin{{Project: "b", Platform: "test", User: "admin"}})
+	f.b.openPeerForm(p, msg, "request", invite, "")
+	form = providerFormFromCard(t, p.lastCard(t))
+	for _, field := range form.Fields {
+		values[field.Name] = field.DefaultValue
+	}
+	if values["scope_mode"] != "instance" || values["direction"] != "both" || values["future"] != "no" {
+		t.Fatal("instance defaults incorrect")
+	}
+	owner := f.b.peerOwner(msg)
+	if !f.rm.instanceAuthority(owner) {
+		t.Fatal("explicit instance administrator rejected")
+	}
+	owner.Project = "a"
+	if f.rm.instanceAuthority(owner) {
+		t.Fatal("same user ID on a different project inherited authority")
+	}
+}
+
+func TestRelayPairDraftRecoveryAndRepeatedSubmit(t *testing.T) {
+	f := newLiveFixture(t)
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	owner := relaypeer.Owner{Project: "b", Platform: "test", Session: "test:b-chat:admin", User: "admin"}
+	form := peerForm{ID: "saved-form", Kind: "request", Owner: owner, Expires: time.Now().Add(time.Minute), Invite: &relaypeer.Invite{ID: "invite-id", Projects: []string{"b", "second"}, Instances: true}, Values: map[string]string{"operations": "submit,query"}}
+	f.rm.peersMu.Lock()
+	err := f.rm.savePeerFormLocked(form)
+	f.rm.peersMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved map[string]peerForm
+	if err = f.rm.tasks.Meta("pair_forms", &saved); err != nil {
+		t.Fatal(err)
+	}
+	if len(saved[form.ID].ProjectChoices) != 2 || !saved[form.ID].InstanceAllowed || saved[form.ID].Values["operations"] != "submit,query" {
+		t.Fatal("draft lost verified choices or edits")
+	}
+	pending := form
+	pending.FormID = form.ID
+	pending.ID = form.Invite.ID
+	pending.State = "connected"
+	pending.Kind = "remote"
+	f.rm.peersMu.Lock()
+	err = f.rm.savePairLocked(pending)
+	f.rm.peersMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := &Message{Platform: owner.Platform, SessionKey: owner.Session, UserID: owner.User, ReplyCtx: liveTestContext{key: owner.Session, private: true}, Form: &CardFormSubmission{ID: form.ID}}
+	if err = f.b.submitPeerForm(f.pb, msg, "submit"); err != nil {
+		t.Fatal("repeat final submit lost request", err)
+	}
+	if !strings.Contains(strings.Join(f.pb.getSent(), "\n"), f.b.i18n.T("relay_pair_connected")) {
+		t.Fatal("old form did not display current final outcome")
+	}
+}
+
+func TestRelayPeerEndpointFormsOnlyShowRelevantFields(t *testing.T) {
+	f := newLiveFixture(t)
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	p := &peerSetupPlatform{stubCardPlatform: stubCardPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}}}
+	msg := &Message{Platform: "test", SessionKey: "test:b-chat:admin", UserID: "admin", ReplyCtx: liveTestContext{key: "test:b-chat:admin", private: true}}
+	for _, mode := range []string{"listen_cloudstudio", "listen_proxy", "listen_certificate"} {
+		f.b.openPeerForm(p, msg, mode, nil, "")
+		form := providerFormFromCard(t, p.lastCard(t))
+		fields := map[string]bool{}
+		for _, field := range form.Fields {
+			fields[field.Name] = true
+		}
+		if fields["certificate"] != (mode == "listen_certificate") || fields["key"] != (mode == "listen_certificate") || fields["url"] != (mode != "listen_cloudstudio") {
+			t.Fatal("irrelevant endpoint fields", mode, fields)
+		}
+	}
+}
+
+func TestRelayPairNoticeRetriesAreBounded(t *testing.T) {
+	f := newLiveFixture(t)
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	pending := peerForm{ID: "notice", State: "failed", Owner: relaypeer.Owner{Project: "b", Platform: "missing", Session: "test:b-chat:admin", User: "admin"}}
+	f.rm.peersMu.Lock()
+	err := f.rm.savePairLocked(pending)
+	f.rm.peersMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 20 {
+		f.rm.notifyPairOutcome(pending)
+	}
+	f.rm.peersMu.Lock()
+	attempts := f.rm.pairRequests[pending.ID].NoticeAttempts
+	f.rm.peersMu.Unlock()
+	if attempts != 1 {
+		t.Fatalf("rapid retries bypassed notice budget: %d", attempts)
+	}
+}
+
+func TestRelayPeerInvalidCloudStudioEnvironmentKeepsProxyMode(t *testing.T) {
+	t.Setenv("X_IDE_SPACE_KEY", "workspace")
+	t.Setenv("IDE_APP_ACCESS_URL_DOMAIN", "invalid/domain")
+	f := newLiveFixture(t)
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	p := &peerSetupPlatform{stubCardPlatform: stubCardPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}}}
+	msg := &Message{Platform: "test", SessionKey: "test:b-chat:admin", UserID: "admin", ReplyCtx: liveTestContext{key: "test:b-chat:admin", private: true}}
+	ready, err := f.b.preparePeerInvitation(p, msg)
+	if err != nil || ready {
+		t.Fatal("invalid metadata should request the missing proxy address", err)
+	}
+	card := p.lastCard(t)
+	if !strings.Contains(card.RenderText(), f.b.i18n.T("relay_endpoint_cloudstudio_incomplete")) {
+		t.Fatal("missing daemon environment diagnosis")
+	}
+	form := providerFormFromCard(t, card)
+	for _, field := range form.Fields {
+		if field.Name == "certificate" || field.Name == "key" || field.Name == "email" {
+			t.Fatal("Cloud Studio was sent to certificate setup")
+		}
+	}
+}
+
+func TestRelayPairConnectedHasItsOwnNoticeBudget(t *testing.T) {
+	f := newLiveFixture(t)
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	pending := peerForm{ID: "notice", State: "approved", Invite: &relaypeer.Invite{Node: "remote"},
+		NoticeAttempts: 5, NoticeNext: time.Now().Add(time.Hour),
+		Owner: relaypeer.Owner{Project: "b", Platform: "missing", Session: "test:b-chat:admin", User: "admin"}}
+	f.rm.peersMu.Lock()
+	err := f.rm.savePairLocked(pending)
+	f.rm.peersMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.rm.notifyPeerConnected("remote")
+	f.rm.peersMu.Lock()
+	current := f.rm.pairRequests[pending.ID]
+	f.rm.peersMu.Unlock()
+	if current.State != "connected" || current.NoticeAttempts != 1 || current.Notified {
+		t.Fatal("approval notification failures suppressed the connection notice")
+	}
+}
+
+func TestRelayPairIncomingNoticeRetriesAndKeepsTerminalReceipt(t *testing.T) {
+	f := newLiveFixture(t)
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	i := relaypeer.Invitation{Invite: relaypeer.Invite{ID: "incoming"}, State: "pending", Applicant: "remote-node", ApplicantAlias: "remote",
+		Owner: relaypeer.Owner{Project: "b", Platform: "test", Session: "test:b-chat:admin", User: "admin"}}
+	f.pb.mu.Lock()
+	f.pb.fail = true
+	f.pb.mu.Unlock()
+	f.rm.notifyPair(i)
+	f.rm.notifyPair(i)
+	var receipts map[string]pairNoticeReceipt
+	if err := f.rm.tasks.Meta("pair_notice_receipts", &receipts); err != nil {
+		t.Fatal(err)
+	}
+	receipt := receipts[i.ID]
+	if receipt.Attempts != 1 || receipt.Sent {
+		t.Fatal("failed notification lost its retry budget")
+	}
+	receipt.Next = time.Time{}
+	receipts[i.ID] = receipt
+	if err := f.rm.tasks.SetMeta("pair_notice_receipts", receipts); err != nil {
+		t.Fatal(err)
+	}
+	f.pb.mu.Lock()
+	f.pb.fail = false
+	f.pb.mu.Unlock()
+	f.rm.notifyPair(i)
+	if err := f.rm.tasks.Meta("pair_notice_receipts", &receipts); err != nil || !receipts[i.ID].Sent {
+		t.Fatal("successful retry not persisted", err)
+	}
+	i.State = "rejected"
+	f.rm.notifyPair(i)
+	count := len(f.pb.getSent())
+	i.State = "pending"
+	f.rm.notifyPair(i)
+	if len(f.pb.getSent()) != count {
+		t.Fatal("late pending callback revived a terminal notification")
+	}
+}
+
+func TestRelayPairCancellationBudgetAllowsRetentionCleanup(t *testing.T) {
+	f := newLiveFixture(t)
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	pending := peerForm{ID: "cancelled", State: "cancelled", CancelPending: true, CancelAttempts: 3,
+		Finished: time.Now().Add(-8 * 24 * time.Hour), Invite: &relaypeer.Invite{ID: "cancelled", Node: "remote", URL: "https://127.0.0.1:1"}}
+	f.rm.peersMu.Lock()
+	f.rm.pairTargetNext = map[string]time.Time{}
+	err := f.rm.savePairLocked(pending)
+	f.rm.peersMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	f.rm.pairWorkers.Add(1)
+	f.rm.runPairRequest(ctx, cancel, pending)
+	f.rm.peersMu.Lock()
+	defer f.rm.peersMu.Unlock()
+	current := f.rm.pairRequests[pending.ID]
+	if current.CancelPending || current.CancelAttempts != 4 || current.State != "cancelled" {
+		t.Fatal("cancellation remained pending after exhausting its retry budget")
+	}
+	err = f.rm.rememberPairRequestLocked(peerForm{ID: "new-form", Invite: &relaypeer.Invite{ID: "new-request", Node: "remote"}}, "remote")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := f.rm.pairRequests[pending.ID]; exists {
+		t.Fatal("exhausted cancellation retained beyond the retention deadline")
 	}
 }

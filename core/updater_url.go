@@ -41,7 +41,11 @@ func validUpgradeURL(address *url.URL) bool {
 }
 
 func selfUpdateFromURL(current, address string) (string, error) {
-	return installSelfUpdate(func(u *releaseUpdater) ([]byte, string, error) {
+	return installURLWithClient(newReleaseUpdater(), current, address)
+}
+
+func installURLWithClient(updater *releaseUpdater, current, address string) (string, error) {
+	return installSelfUpdateWithClient(updater, func(u *releaseUpdater) ([]byte, string, error) {
 		return u.prepareURLUpdate(current, address, runtime.GOOS, runtime.GOARCH)
 	})
 }

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ var UpdateRepository = "Eitan-S-23/cc-connect"
 const officialUpdateRepository = "chenhg5/cc-connect"
 
 type ReleaseAsset struct {
+	ID   int64  `json:"id"`
 	Name string `json:"name"`
 	Size int64  `json:"size"`
 }
@@ -43,6 +45,7 @@ type releaseUpdater struct {
 	apiBase      string
 	downloadBase string
 	client       *http.Client
+	token        string
 }
 
 var updateRepositoryPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+$`)
@@ -58,20 +61,11 @@ type releaseURLUpdateService interface {
 	InstallURL(current, address string) (string, error)
 }
 
-type builtinReleaseUpdateService struct{}
-
-func (builtinReleaseUpdateService) Check(current string, pre bool) (*ReleaseInfo, error) {
-	return CheckForUpdate(current, pre)
-}
-func (builtinReleaseUpdateService) Install(tag string) error { return SelfUpdate(tag) }
-func (builtinReleaseUpdateService) InstallURL(current, address string) (string, error) {
-	return selfUpdateFromURL(current, address)
-}
 func (e *Engine) releaseUpdates() releaseUpdateService {
 	if e.updateService != nil {
 		return e.updateService
 	}
-	return builtinReleaseUpdateService{}
+	return ReleaseUpdateClient{DataDir: e.dataDir}
 }
 
 func newReleaseUpdater() *releaseUpdater {
@@ -178,9 +172,41 @@ func (u *releaseUpdater) getJSON(path string, target any) error {
 }
 
 func (u *releaseUpdater) download(address string, limit int64, timeout time.Duration) ([]byte, error) {
+	return u.downloadContext(context.Background(), address, limit, timeout, "application/vnd.github+json")
+}
+
+func (u *releaseUpdater) downloadContext(ctx context.Context, address string, limit int64, timeout time.Duration, accept string) ([]byte, error) {
 	client := *u.client
 	client.Timeout = timeout
-	response, err := client.Get(address)
+	previous := client.CheckRedirect
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 || !validUpgradeURL(req.URL) {
+			return errors.New("unsupported update redirect")
+		}
+		// Never forward credentials or a signed referring URL to a CDN/mirror.
+		req.Header.Del("Authorization")
+		req.Header.Del("Referer")
+		if u.trustedAPI(req.URL) && len(via) > 0 && via[0].Header.Get("Authorization") != "" {
+			req.Header.Set("Authorization", "Bearer "+u.token)
+		}
+		if previous != nil {
+			return previous(req, via)
+		}
+		return nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return nil, errors.New("invalid update address")
+	}
+	req.Header.Set("User-Agent", "cc-connect-updater")
+	if u.trustedAPI(req.URL) {
+		req.Header.Set("Accept", accept)
+		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+		if u.token != "" {
+			req.Header.Set("Authorization", "Bearer "+u.token)
+		}
+	}
+	response, err := client.Do(req)
 	if err != nil {
 		// Signed mirror URLs may contain credentials in their query string.
 		var urlErr *url.Error
@@ -191,7 +217,7 @@ func (u *releaseUpdater) download(address string, limit int64, timeout time.Dura
 	}
 	defer closeUpdateReader(response.Body)
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("update download returned HTTP %d", response.StatusCode)
+		return nil, updateResponseError(response)
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil {
@@ -229,7 +255,11 @@ func (r *ReleaseInfo) asset(name string) (ReleaseAsset, error) {
 // SelfUpdate pins the exact tag returned by the check. Verification completes
 // before touching the executable; a newer release cannot change this install.
 func SelfUpdate(tag string) error {
-	_, err := installSelfUpdate(func(u *releaseUpdater) ([]byte, string, error) {
+	return selfUpdateWithClient(newReleaseUpdater(), tag)
+}
+
+func selfUpdateWithClient(updater *releaseUpdater, tag string) error {
+	_, err := installSelfUpdateWithClient(updater, func(u *releaseUpdater) ([]byte, string, error) {
 		binary, err := u.verifiedBinary(tag, runtime.GOOS, runtime.GOARCH)
 		return binary, tag, err
 	})
@@ -238,7 +268,7 @@ func SelfUpdate(tag string) error {
 
 // Both automatic and URL updates use the same process lock, executable checks,
 // transaction and restart guard. Preparing bytes must not modify the executable.
-func installSelfUpdate(prepare func(*releaseUpdater) ([]byte, string, error)) (string, error) {
+func installSelfUpdateWithClient(u *releaseUpdater, prepare func(*releaseUpdater) ([]byte, string, error)) (string, error) {
 	if !updateMu.TryLock() {
 		return "", fmt.Errorf("another update is already running")
 	}
@@ -246,7 +276,6 @@ func installSelfUpdate(prepare func(*releaseUpdater) ([]byte, string, error)) (s
 	if updateInstalled {
 		return "", fmt.Errorf("update already installed; restart before updating again")
 	}
-	u := newReleaseUpdater()
 	if !updateRepositoryPattern.MatchString(u.repository) {
 		return "", fmt.Errorf("invalid update repository")
 	}

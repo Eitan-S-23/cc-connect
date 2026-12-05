@@ -25,6 +25,23 @@ func isProviderNewCardCommand(action string) bool {
 func renderInputForm(form core.CardForm, sessionKey string) map[string]any {
 	var elements []map[string]any
 	for _, field := range form.Fields {
+		if len(field.Options) > 0 {
+			options := make([]map[string]any, 0, len(field.Options))
+			for _, option := range field.Options {
+				options = append(options, map[string]any{"text": plainText(option.Text), "value": option.Value})
+			}
+			selectField := map[string]any{"tag": "select_static", "name": field.Name, "label": plainText(field.Label), "label_position": "top", "placeholder": plainText(field.Label), "width": "fill", "required": field.Required, "options": options}
+			if field.Multi {
+				selectField["tag"] = "multi_select_static"
+				if field.DefaultValue != "" {
+					selectField["selected_values"] = strings.Split(field.DefaultValue, ",")
+				}
+			} else if field.DefaultValue != "" {
+				selectField["initial_option"] = field.DefaultValue
+			}
+			elements = append(elements, selectField)
+			continue
+		}
 		inputType := "text"
 		if field.Secret {
 			inputType = "password"
@@ -72,6 +89,9 @@ func renderInputForm(form core.CardForm, sessionKey string) map[string]any {
 func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, action, sessionKey, userID, chatID, messageID string) (*callback.CardActionTriggerResponse, error) {
 	id, _ := event.Event.Action.Value["form_id"].(string)
 	values := make(map[string]string)
+	if action == "cmd:/upgrade auth submit" {
+		values["token"], _ = event.Event.Action.FormValue["token"].(string)
+	}
 	if action == "cmd:/provider new submit" {
 		for _, name := range []string{"name", "base_url", "api_key", "model"} {
 			values[name], _ = event.Event.Action.FormValue[name].(string)
@@ -81,6 +101,16 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 		for name, v := range event.Event.Action.FormValue {
 			if text, ok := v.(string); ok {
 				values[name] = text
+			} else if selected, ok := v.([]any); ok {
+				var text []string
+				for _, value := range selected {
+					s, ok := value.(string)
+					if !ok {
+						return nil, nil
+					}
+					text = append(text, s)
+				}
+				values[name] = strings.Join(text, ",")
 			} else {
 				return nil, nil
 			}
@@ -88,10 +118,14 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 	}
 	done := make(chan cardFormResult, 1)
 	rc := replyContext{privateChat: p.trustedPrivateChat(chatID), messageID: messageID, chatID: chatID, sessionKey: sessionKey, formResult: done}
+	var submission *core.CardFormSubmission
+	if action == "cmd:/provider new submit" || action == "cmd:/provider new cancel" || action == "cmd:/relay peer submit" || action == "cmd:/relay peer cancel" || action == "cmd:/upgrade auth submit" || action == "cmd:/upgrade auth cancel" {
+		submission = &core.CardFormSubmission{ID: id, Values: values}
+	}
 	go p.dispatchCoreMessage(&core.Message{
 		SessionKey: sessionKey, Platform: p.platformName, UserID: userID,
 		Content: strings.TrimPrefix(action, "cmd:"), ReplyCtx: rc,
-		Form: &core.CardFormSubmission{ID: id, Values: values},
+		Form: submission,
 	})
 	select {
 	case result := <-done:

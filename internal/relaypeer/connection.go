@@ -118,6 +118,9 @@ func (s *Service) attach(ws *websocket.Conn, node string) *Connection {
 		}()
 		c.readLoop()
 	}()
+	if s.OnConnected != nil {
+		s.OnConnected(node)
+	}
 	return c
 }
 func (c *Connection) writeLoop() {

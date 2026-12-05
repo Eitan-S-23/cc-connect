@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
+	_ "time/tzdata"
 
 	"github.com/BurntSushi/toml"
 )
@@ -196,6 +198,7 @@ const (
 type DisplayConfig struct {
 	Mode                 *string `toml:"mode"`                   // "full" (default), "compact", or "quiet"
 	CardMode             *string `toml:"card_mode"`              // "legacy" (default) or "rich" (Card 2.0 Feishu)
+	CompletionTimezone   *string `toml:"completion_timezone"`    // IANA name or Local; default Asia/Shanghai
 	ThinkingMessages     *bool   `toml:"thinking_messages"`      // whether thinking messages are shown; default true
 	ThinkingMaxLen       *int    `toml:"thinking_max_len"`       // max chars for thinking messages; 0 = no truncation; default 300
 	ToolMaxLen           *int    `toml:"tool_max_len"`           // max chars for tool use messages; 0 = no truncation; default 500
@@ -294,9 +297,16 @@ type RoleConfig struct {
 
 // RelayConfig controls bot-to-bot relay behavior.
 type RelayConfig struct {
-	Live        bool   `toml:"live,omitempty"`       // instance-wide idle-only dispatch into the target's registered private chat
-	TimeoutSecs *int   `toml:"timeout_secs"`         // max seconds to wait for relay response; 0 = disabled; default 120
-	Visibility  string `toml:"visibility,omitempty"` // "full" (default), "summary", or "none" for group visibility echoes
+	InstanceAdmins []RelayInstanceAdmin `toml:"instance_admins,omitempty"`
+	Live           bool                 `toml:"live,omitempty"`       // instance-wide idle-only dispatch into the target's registered private chat
+	TimeoutSecs    *int                 `toml:"timeout_secs"`         // max seconds to wait for relay response; 0 = disabled; default 120
+	Visibility     string               `toml:"visibility,omitempty"` // "full" (default), "summary", or "none" for group visibility echoes
+}
+
+type RelayInstanceAdmin struct {
+	Project  string `toml:"project"`
+	Platform string `toml:"platform"`
+	User     string `toml:"user"`
 }
 
 // SpeechConfig configures speech-to-text for voice messages.
@@ -1031,6 +1041,21 @@ func EffectiveCardMode(cfg *Config, proj *ProjectConfig) string {
 	return "legacy"
 }
 
+func EffectiveCompletionLocation(cfg *Config, proj *ProjectConfig) *time.Location {
+	zone := cfg.Display.CompletionTimezone
+	if proj != nil && proj.Display != nil && proj.Display.CompletionTimezone != nil {
+		zone = proj.Display.CompletionTimezone
+	}
+	if zone == nil || *zone == "" || *zone == "Asia/Shanghai" {
+		return time.FixedZone("UTC+08:00", 8*60*60)
+	}
+	location, err := time.LoadLocation(*zone)
+	if err != nil {
+		return time.UTC // Invalid names are rejected by validateDisplayConfig.
+	}
+	return location
+}
+
 // validatePermissive is like validate but skips the "at least one platform"
 // requirement so that commands like `cc-connect web` can operate on agent-only
 // configs before platforms have been set up.
@@ -1127,6 +1152,11 @@ func validateDisplayConfig(prefix string, display *DisplayConfig) error {
 		case "legacy", "rich":
 		default:
 			return fmt.Errorf("config: %s.card_mode must be \"legacy\" or \"rich\"", prefix)
+		}
+	}
+	if zone := display.CompletionTimezone; zone != nil && *zone != "" && *zone != "Asia/Shanghai" {
+		if _, err := time.LoadLocation(*zone); err != nil {
+			return fmt.Errorf("config: %s.completion_timezone: %w", prefix, err)
 		}
 	}
 	if display.HistoryMaxLen != nil && *display.HistoryMaxLen < 0 {

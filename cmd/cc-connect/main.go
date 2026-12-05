@@ -304,6 +304,14 @@ func main() {
 		return
 	}
 
+	if rootOpts.configPath != "" && len(rootOpts.args) > 0 && (rootOpts.args[0] == "update" || rootOpts.args[0] == "check-update") {
+		cfg, err := config.Load(resolveConfigPath(rootOpts.configPath))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Cannot load update configuration")
+			os.Exit(1)
+		}
+		cliUpdateDataDir = cfg.DataDir
+	}
 	if runTopLevelCommand(rootOpts.args) {
 		return
 	}
@@ -314,7 +322,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	checkUpdateAsync()
 	core.VersionInfo = fmt.Sprintf("cc-connect %s\ncommit: %s\nbuilt: %s", version, commit, buildTime)
 	core.CurrentVersion = version
 	core.CurrentCommit = commit
@@ -364,6 +371,8 @@ func main() {
 	}
 
 	config.ConfigPath = configPath
+	cliUpdateDataDir = cfg.DataDir
+	checkUpdateAsync()
 	slog.Info("config loaded", "path", configPath)
 
 	if len(cfg.Projects) == 0 {
@@ -584,14 +593,15 @@ func main() {
 			mode, tm, tool, tmlen, toollen, _, _, hideAgentFooter := config.EffectiveDisplay(cfg, &proj)
 			historyMaxLen := config.EffectiveHistoryMaxLen(cfg, &proj)
 			engine.SetDisplayConfig(core.DisplayCfg{
-				Mode:             mode,
-				CardMode:         config.EffectiveCardMode(cfg, &proj),
-				ThinkingMessages: tm,
-				ThinkingMaxLen:   tmlen,
-				ToolMaxLen:       toollen,
-				ToolMessages:     tool,
-				HistoryMaxLen:    &historyMaxLen,
-				HideAgentFooter:  hideAgentFooter,
+				Mode:               mode,
+				CardMode:           config.EffectiveCardMode(cfg, &proj),
+				CompletionLocation: config.EffectiveCompletionLocation(cfg, &proj),
+				ThinkingMessages:   tm,
+				ThinkingMaxLen:     tmlen,
+				ToolMaxLen:         toollen,
+				ToolMessages:       tool,
+				HistoryMaxLen:      &historyMaxLen,
+				HideAgentFooter:    hideAgentFooter,
 			})
 		}
 
@@ -1308,6 +1318,11 @@ func main() {
 		apiSrv.SetMaxAttachmentSize(resolveMaxAttachmentSize(cfg))
 
 		relayMgr := core.NewRelayManager(cfg.DataDir)
+		var instanceAdmins []core.RelayInstanceAdmin
+		for _, admin := range cfg.Relay.InstanceAdmins {
+			instanceAdmins = append(instanceAdmins, core.RelayInstanceAdmin{Project: admin.Project, Platform: admin.Platform, User: admin.User})
+		}
+		relayMgr.SetInstanceAdmins(instanceAdmins)
 		defer func() {
 			if err := relayMgr.Close(); err != nil {
 				slog.Warn("relay: shutdown failed", "error", err)
@@ -1849,14 +1864,15 @@ func reloadConfig(configPath, projName string, engine *core.Engine) (*core.Confi
 	mode, tm, tool, tmlen, toollen, showCtx, showFooter, hideAgentFooter := config.EffectiveDisplay(cfg, proj)
 	historyMaxLen := config.EffectiveHistoryMaxLen(cfg, proj)
 	engine.SetDisplayConfig(core.DisplayCfg{
-		Mode:             mode,
-		CardMode:         config.EffectiveCardMode(cfg, proj),
-		ThinkingMessages: tm,
-		ThinkingMaxLen:   tmlen,
-		ToolMaxLen:       toollen,
-		ToolMessages:     tool,
-		HistoryMaxLen:    &historyMaxLen,
-		HideAgentFooter:  hideAgentFooter,
+		Mode:               mode,
+		CardMode:           config.EffectiveCardMode(cfg, proj),
+		CompletionLocation: config.EffectiveCompletionLocation(cfg, proj),
+		ThinkingMessages:   tm,
+		ThinkingMaxLen:     tmlen,
+		ToolMaxLen:         toollen,
+		ToolMessages:       tool,
+		HistoryMaxLen:      &historyMaxLen,
+		HideAgentFooter:    hideAgentFooter,
 	})
 	result.DisplayUpdated = true
 

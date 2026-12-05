@@ -85,6 +85,8 @@ type CardFormField struct {
 	Required     bool
 	Secret       bool
 	MaxLength    int
+	Options      []CardSelectOption
+	Multi        bool
 }
 
 func (CardForm) cardElement() {}

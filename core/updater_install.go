@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -73,12 +74,12 @@ func (u *releaseUpdater) verifiedReleaseBinary(release *ReleaseInfo, goos, goarc
 		return nil, fmt.Errorf("release asset exceeds size limit")
 	}
 	base := u.downloadBase + u.repository + "/releases/download/" + url.PathEscape(tag) + "/"
-	checksums, err := u.download(base+"checksums.txt", 1<<20, 20*time.Second)
+	checksums, err := u.downloadAsset(checksumAsset, base+"checksums.txt", 1<<20, 20*time.Second)
 	if err != nil {
 		return nil, err
 	}
 	if archive == nil {
-		archive, err = u.download(base+url.PathEscape(archiveName), maxUpdateArchive, 5*time.Minute)
+		archive, err = u.downloadAsset(archiveAsset, base+url.PathEscape(archiveName), maxUpdateArchive, 5*time.Minute)
 		if err != nil {
 			return nil, err
 		}
@@ -97,6 +98,17 @@ func (u *releaseUpdater) verifiedReleaseBinary(release *ReleaseInfo, goos, goarc
 		return nil, err
 	}
 	return data, nil
+}
+
+func (u *releaseUpdater) downloadAsset(asset ReleaseAsset, publicURL string, limit int64, timeout time.Duration) ([]byte, error) {
+	if u.token == "" {
+		return u.download(publicURL, limit, timeout)
+	}
+	if asset.ID <= 0 {
+		return nil, fmt.Errorf("release asset has no authenticated download identifier")
+	}
+	address := fmt.Sprintf("%s%s/releases/assets/%d", u.apiBase, u.repository, asset.ID)
+	return u.downloadContext(context.Background(), address, limit, timeout, "application/octet-stream")
 }
 
 func verifyUpdateChecksum(manifest []byte, name string, data []byte) error {

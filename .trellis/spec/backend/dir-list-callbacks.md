@@ -18,6 +18,7 @@ func (e *Engine) dirApply(agent Agent, sessions *SessionManager, interactiveKey,
 /dir ls [page]
 nav:/dir ls <encoded-directory> <page>
 act:/dir ls-select <encoded-directory> <encoded-child> <page>
+act:/dir ls-parent <encoded-directory> <page>
 ```
 
 ## 3. Contracts
@@ -42,6 +43,11 @@ act:/dir ls-select <encoded-directory> <encoded-child> <page>
   uses existing `dirApply` reset/persistence semantics, then shows page 1.
 - Paging is read-only even when a card is stale. Home means the first page of
   that card's directory; it never means `/dir reset` or navigation to a parent.
+- Parent is a directory mutation: derive the parent from the card's absolute
+  directory, validate readability/capability, then apply the existing switch
+  boundary. Refresh page 1 of the new actual workdir. At filesystem root it is
+  disabled and has no side effects. Saved legacy `nav:/dir ls` cards remain
+  read-only; newly generated parent buttons use `act:/dir ls-parent`.
 
 ## 4. Validation & Error Matrix
 

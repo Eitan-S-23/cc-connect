@@ -14,6 +14,7 @@ type projectStateData struct {
 	RememberedModels        map[string][]string                    `json:"remembered_models,omitempty"`
 	AutoRetryEnabled        bool                                   `json:"auto_retry_enabled,omitempty"`
 	NotifyEnabled           *bool                                  `json:"notify_enabled,omitempty"`
+	CardMode                string                                 `json:"card_mode,omitempty"`
 	WorkDirOverride         string                                 `json:"work_dir_override,omitempty"`
 	WorkspaceDirOverrides   map[string]string                      `json:"workspace_dir_overrides,omitempty"`
 	WorkspaceModelOverrides map[string]string                      `json:"workspace_model_overrides,omitempty"`
@@ -48,6 +49,27 @@ func (ps *ProjectStateStore) AutoRetryEnabled() bool {
 	ps.mu.RLock()
 	defer ps.mu.RUnlock()
 	return ps.state.AutoRetryEnabled
+}
+
+func (ps *ProjectStateStore) CardMode() string {
+	ps.mu.RLock()
+	defer ps.mu.RUnlock()
+	return ps.state.CardMode
+}
+
+func (ps *ProjectStateStore) SetCardMode(mode string) error {
+	if mode != "legacy" && mode != "rich" && mode != "" {
+		return fmt.Errorf("project_state: invalid card mode")
+	}
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	previous := ps.state.CardMode
+	ps.state.CardMode = mode
+	if err := ps.saveLocked(); err != nil {
+		ps.state.CardMode = previous
+		return err
+	}
+	return nil
 }
 
 func (ps *ProjectStateStore) SetAutoRetryEnabled(enabled bool) error {

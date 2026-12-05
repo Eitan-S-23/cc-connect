@@ -173,7 +173,7 @@ func TestCmdDirList_UsesLiveFoldersAndCompactUniformNavigation(t *testing.T) {
 			t.Fatalf("button %d = %q, want %q", i, buttons[i].Text, want)
 		}
 	}
-	if buttons[0].Value != dirListNavAction(filepath.Dir(dir), 1) || buttons[1].Value != buttons[2].Value || buttons[3].Value != dirListNavAction(dir, 2) {
+	if buttons[0].Value != "act:/dir ls-parent "+encodeDirListPath(dir)+" 1" || buttons[1].Value != buttons[2].Value || buttons[3].Value != dirListNavAction(dir, 2) {
 		t.Fatalf("first-page actions = %#v", buttons)
 	}
 	if agent.workDir != dir || countCardActionValues(card, "act:/dir reset") != 0 || countCardActionValues(card, "nav:/help") != 0 {
@@ -533,7 +533,7 @@ func TestDirListNavigation_BoundariesKeepFourPositionsAndPageAboveButtons(t *tes
 	}
 }
 
-func TestDirListNavigation_ParentUsesCardPathWithoutChangingWorkdir(t *testing.T) {
+func TestDirListNavigation_ParentSwitchesWorkdirUsingCardPath(t *testing.T) {
 	dir := dirListFixture(t, 41)
 	child := filepath.Join(dir, "folder-20")
 	e, agent, p := dirListTestEngine(t, child, LangEnglish)
@@ -544,13 +544,12 @@ func TestDirListNavigation_ParentUsesCardPathWithoutChangingWorkdir(t *testing.T
 	e.ReceiveMessage(p, &Message{SessionKey: "test:owner", UserID: "owner", Platform: "test", Content: "/dir ls"})
 	action := dirListNavButtons(t, p.lastReply(t))[0].Value
 	agent.SetWorkDir(t.TempDir()) // A stale card still navigates its own directory.
-	current := agent.workDir
 	card := p.cardNav(action, "test:owner", "owner")
 	if !strings.Contains(card.RenderText(), "Page 1/3 (41 folders)") || len(dirListItems(card)) != 20 {
 		t.Fatal("parent did not show the parent directory's first page")
 	}
-	if agent.workDir != current || session.GetAgentSessionID() != "old-session" || len(session.GetHistory(0)) != 1 || retry.ctx.Err() != nil {
-		t.Fatal("parent navigation mutated workdir or conversation")
+	if agent.workDir != dir || session.GetAgentSessionID() != "" || len(session.GetHistory(0)) != 0 || retry.ctx.Err() == nil {
+		t.Fatal("parent must switch workdir, reset the old context and cancel its retry")
 	}
 	for _, actor := range []string{"guest", ""} {
 		if got := p.cardNav(action, "test:owner", actor); len(dirListItems(got)) != 0 {

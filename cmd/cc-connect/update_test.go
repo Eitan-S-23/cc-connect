@@ -13,6 +13,26 @@ import (
 	"github.com/chenhg5/cc-connect/core"
 )
 
+func TestCLIReleaseUpdaterRejectsBrokenConfiguration(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("CC_DATA_DIR", "")
+	previous := cliUpdateDataDir
+	cliUpdateDataDir = ""
+	t.Cleanup(func() { cliUpdateDataDir = previous })
+	if err := os.WriteFile("config.toml", []byte("data_dir = [invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cliReleaseUpdater(); err == nil {
+		t.Fatal("broken config silently selected the default credential store")
+	}
+	dir := t.TempDir()
+	t.Setenv("CC_DATA_DIR", dir)
+	client, err := cliReleaseUpdater()
+	if err != nil || client.DataDir != dir {
+		t.Fatal("explicit data directory was not honored", err)
+	}
+}
+
 func TestIsNewer(t *testing.T) {
 	tests := []struct {
 		latest, current string

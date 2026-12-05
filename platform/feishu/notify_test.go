@@ -95,3 +95,38 @@ func TestAutoRetryCardCallbackActorAndAllowList(t *testing.T) {
 		}
 	}
 }
+
+func TestDisplayCardCallbackActorAndAllowList(t *testing.T) {
+	for _, actor := range []string{"ou_allowed", "ou_guest", ""} {
+		p, err := New(map[string]any{"app_id": "cli_test", "app_secret": "test", "enable_feishu_card": true, "allow_from": "ou_allowed"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ip := p.(*interactivePlatform)
+		calls := 0
+		ip.SetAuthenticatedCardNavigationHandler(func(action, key, user string) *core.Card {
+			calls++
+			if action != "act:/display rich" || key != "feishu:chat:owner" || user != "ou_allowed" {
+				t.Fatalf("bad display callback identity %q %q %q", action, key, user)
+			}
+			return core.NewCard().Title("Display", "blue").Markdown("rich").Build()
+		})
+		resp, err := ip.onCardAction(&callback.CardActionTriggerEvent{Event: &callback.CardActionTriggerRequest{
+			Operator: &callback.Operator{OpenID: actor},
+			Action: &callback.CallBackAction{Value: map[string]any{
+				"action": "act:/display rich", "session_key": "feishu:chat:owner",
+			}},
+			Context: &callback.Context{OpenChatID: "chat", OpenMessageID: "original"},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if actor == "ou_allowed" {
+			if calls != 1 || resp == nil || resp.Card == nil {
+				t.Fatal("display callback did not update original card")
+			}
+		} else if calls != 0 || resp != nil {
+			t.Fatal("unverified display actor reached handler")
+		}
+	}
+}

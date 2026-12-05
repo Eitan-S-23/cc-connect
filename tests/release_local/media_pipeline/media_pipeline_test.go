@@ -295,6 +295,17 @@ func TestQueuedMessagePreservesFiles(t *testing.T) {
 	if len(records[1].files) != 1 || records[1].files[0].FileName != "queued.txt" || string(records[1].files[0].Data) != "queued-file" {
 		t.Fatalf("queued file not preserved: %#v", records[1].files)
 	}
+	platform.waitTextContaining(t, "media ok")
+	// Send records precede the result and session persistence. Wait for the
+	// queued turn to finish before TempDir cleanup removes its session store.
+	session := engine.GetSessions().GetOrCreateActive(queued.SessionKey)
+	deadline := time.Now().Add(2 * time.Second)
+	for session.Busy() && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if session.Busy() {
+		t.Fatal("queued turn did not finish")
+	}
 }
 
 func TestSendToSessionWithAttachmentsDeliversTextImagesAndFiles(t *testing.T) {

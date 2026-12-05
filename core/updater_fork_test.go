@@ -234,7 +234,7 @@ func TestForkUpdateDownloadsSixTargetsAndChecksIntegrity(t *testing.T) {
 				archive := updateTestArchive(t, binaryName, data, goos == "windows")
 				manifest := []byte(fmt.Sprintf("%x  %s\n", sha256.Sum256(archive), archiveName))
 				release := forkTestRelease(tag, 21)
-				release.Assets = []ReleaseAsset{{archiveName, int64(len(archive))}, {"checksums.txt", int64(len(manifest))}}
+				release.Assets = []ReleaseAsset{{Name: archiveName, Size: int64(len(archive))}, {Name: "checksums.txt", Size: int64(len(manifest))}}
 				var corrupt atomic.Bool
 				u := forkTestUpdater(t, func(w http.ResponseWriter, r *http.Request) {
 					switch r.URL.Path {
@@ -273,7 +273,7 @@ func TestForkUpdateDownloadsSixTargetsAndChecksIntegrity(t *testing.T) {
 }
 
 func TestUpdateRejectsMalformedAssetsAndArchives(t *testing.T) {
-	r := &ReleaseInfo{Assets: []ReleaseAsset{{"x", 1}, {"x", 1}}}
+	r := &ReleaseInfo{Assets: []ReleaseAsset{{Name: "x", Size: 1}, {Name: "x", Size: 1}}}
 	if _, err := r.asset("x"); err == nil {
 		t.Fatal("duplicate asset accepted")
 	}
@@ -473,7 +473,7 @@ func TestForkUpdateUnusableReleaseStopsBeforeDownload(t *testing.T) {
 			tag := "fork-v1.0.0+test.1"
 			release := forkTestRelease(tag, 21)
 			archive, _ := releaseAssetNames(tag, "windows", "amd64")
-			release.Assets = []ReleaseAsset{{archive, 512}, {"checksums.txt", 99}}
+			release.Assets = []ReleaseAsset{{Name: archive, Size: 512}, {Name: "checksums.txt", Size: 99}}
 			switch mode {
 			case "draft":
 				release.Draft = true
