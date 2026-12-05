@@ -14,6 +14,56 @@ import (
 	"github.com/chenhg5/cc-connect/internal/relaypeer"
 )
 
+func TestRelayLocalManagementBindsExistingSourceSession(t *testing.T) {
+	left, right := newLiveFixture(t), newLiveFixture(t)
+	connectFixtures(t, left, right)
+	key := "test:source-chat:admin"
+	left.b.sessions.GetOrCreateActive(key)
+	owner := relaypeer.Owner{Project: "b", Platform: "test", Session: key, User: "admin"}
+	if _, err := left.rm.ManagePeer(context.Background(), PeerManagementRequest{Operation: "bind", Owner: owner, Project: "b@right"}); err != nil {
+		t.Fatal(err)
+	}
+	response := make(chan *RelayResponse, 1)
+	go func() {
+		r, err := left.rm.Send(context.Background(), RelayRequest{From: "b", To: "b@right", SessionKey: key, Message: "management binding test"})
+		if err != nil {
+			response <- nil
+			return
+		}
+		response <- r
+	}()
+	liveAwaitPrompt(t, right.as)
+	right.as.events <- Event{Type: EventResult, Content: "MANAGEMENT_BIND_OK", Done: true}
+	select {
+	case r := <-response:
+		if r == nil || r.Response != "MANAGEMENT_BIND_OK" {
+			t.Fatalf("binding did not deliver real task: %+v", r)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("task result missing")
+	}
+	for _, bad := range []relaypeer.Owner{
+		{Project: "b", Platform: "test", Session: "test:unknown:admin", User: "admin"},
+		{Project: "b", Platform: "test", Session: key, User: "guest"},
+		{Project: "b", Platform: "test", Session: key},
+		{Project: "b", Platform: "missing", Session: key, User: "admin"},
+	} {
+		if _, err := left.rm.ManagePeer(context.Background(), PeerManagementRequest{Operation: "inbox", Owner: bad}); err == nil {
+			t.Fatal("unverified management route accepted")
+		}
+	}
+	if _, err := left.rm.ManagePeer(context.Background(), PeerManagementRequest{Operation: "inbox", Owner: owner}); err != nil {
+		t.Fatal(err)
+	}
+	if got := left.rm.live.Inboxes["b"]; got.SessionKey != key || got.UserID != "admin" || got.Platform != "test" {
+		t.Fatal("inbox route not preserved")
+	}
+	left.b.disabledCmds = map[string]bool{"bind": true}
+	if _, err := left.rm.ManagePeer(context.Background(), PeerManagementRequest{Operation: "bind", Owner: owner, Project: "b@right"}); err == nil {
+		t.Fatal("disabled bind accepted")
+	}
+}
+
 type peerSetupPlatform struct {
 	stubCardPlatform
 	files   []FileAttachment

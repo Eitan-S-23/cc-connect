@@ -13,6 +13,13 @@
 
 来源模型调用：
 
+本机管理员也可通过受限管理 socket 的 `relay peer --request-file` 配置现有会话。
+`operation: "inbox"` 为 `owner.project` 登记 `owner.session`；
+`operation: "bind"` 把该来源会话绑定到 `project: "目标项目@实例别名"`。
+两者要求真实存在的会话、匹配的平台、明确项目管理员及已启用的 bind/relay 权限；
+跨实例绑定仍验证对端授权和收件代次。该入口由本机 OS 权限保护，不向公网开放，
+也不替代聊天中 `/bind` 的私聊校验。不得猜造会话标识或直接修改任务数据库。
+
 ```sh
 cc-connect relay send --to target "审阅修改，给出结论"
 cc-connect relay pending

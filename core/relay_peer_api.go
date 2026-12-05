@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/chenhg5/cc-connect/internal/relaycert"
@@ -38,6 +39,18 @@ func (rm *RelayManager) ManagePeer(ctx context.Context, req PeerManagementReques
 		return nil, err
 	}
 	switch req.Operation {
+	case "bind", "inbox":
+		if err := rm.authorizeManagementRoute(req.Owner); err != nil {
+			return nil, err
+		}
+		route := relayInbox{Platform: req.Owner.Platform, SessionKey: req.Owner.Session, UserID: req.Owner.User}
+		if req.Operation == "inbox" {
+			return nil, rm.registerInbox(req.Owner.Project, route)
+		}
+		if !rm.LiveEnabled() {
+			return nil, errors.New("relay: live relay must be enabled")
+		}
+		return nil, rm.bindRemote(ctx, req.Owner.Project, route, req.Project)
 	case "instance-admin-add", "instance-admin-remove":
 		return nil, rm.setManagedInstanceAdmin(req.Owner, req.Operation == "instance-admin-add")
 	case "discover":
@@ -115,6 +128,27 @@ func (rm *RelayManager) ManagePeer(ctx context.Context, req PeerManagementReques
 		return nil, rm.setProjectAlias(req.Alias, req.Project)
 	}
 	return nil, errors.New("relay: unknown management operation")
+}
+
+// Local OS access and an authorized project administrator explicitly select
+// an existing route. Chat commands retain their separate private-chat check.
+func (rm *RelayManager) authorizeManagementRoute(owner relaypeer.Owner) error {
+	if owner.Session == "" || !strings.HasPrefix(owner.Session, owner.Platform+":") {
+		return errors.New("relay: existing platform session required")
+	}
+	rm.mu.RLock()
+	e := rm.engines[owner.Project]
+	rm.mu.RUnlock()
+	_, sessions := e.sessionContextForKey(owner.Session)
+	if sessions == nil || sessions.ActiveSessionID(owner.Session) == "" {
+		return errors.New("relay: existing platform session required")
+	}
+	rc, ok := e.platformForName(owner.Platform).(ReplyContextReconstructor)
+	if !ok {
+		return errors.New("relay: platform cannot reconstruct the selected session")
+	}
+	_, err := rc.ReconstructReplyCtx(owner.Session)
+	return err
 }
 
 // Commit before changing in-memory state. Preserve the live form and its

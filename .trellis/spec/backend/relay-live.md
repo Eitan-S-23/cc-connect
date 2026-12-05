@@ -22,6 +22,15 @@ Feishu open IDs differ across applications: verify the actor independently in
 each bot; do not equate open IDs between apps. Card clicks use the clicker's
 identity, never the card owner's. Changing an inbox invalidates incoming links.
 
+The restricted local peer-management socket also supports `bind` and `inbox`.
+These require explicit project-administrator authority, enabled bind/relay
+commands, an existing session for that project and a reconstructable platform
+route. They do not create guessed sessions. Local OS administration explicitly
+selects the route; chat callbacks still require their private-chat metadata.
+Binding retains the authenticated peer's target/inbox-generation checks.
+Tests must deliver a task through the new binding and reject unknown sessions,
+unknown platforms, empty/non-admin actors and disabled commands.
+
 Feishu/Lark lifecycle callbacks must report `dispatchPlatform()`, the exact
 platform object registered with the engine, for both readiness and unavailability.
 Interactive cards wrap the base platform; reporting the base object creates a
