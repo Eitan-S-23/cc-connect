@@ -34,6 +34,7 @@ func init() {
 //   - "auto":              Claude's automatic permission classifier
 //   - "bypassPermissions": auto-approve everything (alias: yolo)
 type Agent struct {
+	relayClone       bool
 	workDir          string
 	cmd              string   // CLI binary name (default: "claude")
 	cliExtraArgs     []string // extra args parsed from cmd (e.g. ["code", "-t", "foo"])
@@ -818,7 +819,14 @@ func extractTextContent(raw json.RawMessage) string {
 	return strings.Join(text, "\n")
 }
 
-func (a *Agent) Stop() error { return nil }
+func (a *Agent) Stop() error {
+	if a.relayClone {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.stopProviderProxyLocked()
+	}
+	return nil
+}
 
 // SetMode changes the permission mode for future sessions.
 func (a *Agent) SetMode(mode string) {

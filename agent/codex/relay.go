@@ -16,6 +16,9 @@ func (a *Agent) RelayExecutionPresets() []string {
 	if a.permissionProfile != "" || a.appServerURL != "" || len(a.cliExtraArgs) != 0 {
 		return nil
 	}
+	if relayProjectConfigPresent(a.workDir) {
+		return []string{core.RelayFullAccess}
+	}
 	return []string{core.RelayReadOnly, core.RelayWorkspace, core.RelayFullAccess}
 }
 
@@ -38,12 +41,16 @@ func (a *Agent) NewRelayExecutionAgent(preset string) (core.Agent, error) {
 		providers[i].CodexHTTPHeaders = maps.Clone(providers[i].CodexHTTPHeaders)
 		providers[i].Models = append([]core.ModelOption(nil), providers[i].Models...)
 	}
-	return &Agent{
+	clone := &Agent{
 		workDir: a.workDir, model: a.model, reasoningEffort: a.reasoningEffort,
 		mode: mode, backend: a.backend, codexHome: a.codexHome,
 		systemPrompt: a.systemPrompt, appendPrompt: a.appendPrompt, cmd: a.cmd,
 		providers: providers, activeIdx: a.activeIdx,
 		configEnv: append([]string(nil), a.configEnv...), sessionEnv: append([]string(nil), a.sessionEnv...),
 		requestUserInputTimeout: a.requestUserInputTimeout,
-	}, nil
+	}
+	if err := clone.prepareRelayHome(a.codexHome); err != nil {
+		return nil, err
+	}
+	return clone, nil
 }

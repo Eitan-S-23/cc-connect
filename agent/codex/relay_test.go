@@ -7,12 +7,13 @@ import (
 )
 
 func TestRelayExecutionCloneNeverChangesDailyModeOrProvider(t *testing.T) {
-	a := &Agent{mode: "yolo", backend: "app_server", model: "fixture", activeIdx: 0, providers: []core.ProviderConfig{{Name: "fixture", Env: map[string]string{"X": "original"}}}}
+	a := &Agent{workDir: t.TempDir(), codexHome: t.TempDir(), mode: "yolo", backend: "app_server", model: "fixture", activeIdx: 0, providers: []core.ProviderConfig{{Name: "fixture", Env: map[string]string{"X": "original"}}}}
 	clone, err := a.NewRelayExecutionAgent(core.RelayReadOnly)
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := clone.(*Agent)
+	t.Cleanup(func() { _ = c.Stop() })
 	approval, sandbox := appServerModeSettings(c.mode)
 	if c == a || approval != "never" || sandbox != "read-only" || a.mode != "yolo" {
 		t.Fatal("relay inherited or modified daily permissions")

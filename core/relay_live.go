@@ -303,11 +303,20 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *rel
 		}
 		workspace, key = forced, forced+":"+inbox.SessionKey
 	}
+	cleanupAgent := false
+	defer func() {
+		if cleanupAgent {
+			if err := agent.Stop(); err != nil {
+				slog.Warn("relay: failed admission cleanup", "error", err)
+			}
+		}
+	}()
 	if turn.request.Preset != "" {
 		agent, err = relayExecutionAgent(agent, turn.request.Preset)
 		if err != nil {
 			return nil, err
 		}
+		cleanupAgent = true
 		sessions = NewSessionManager("", e.relayActivity)
 		key = "relay-execution:" + turn.id
 	}
@@ -340,6 +349,7 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *rel
 	// Admission is durable before returning. The slow platform operation holds
 	// only the project reservation, never a session lock or admission mutex.
 	reservationOwned = false
+	cleanupAgent = false
 	go func() {
 		if turn.request.Preset != "" {
 			defer func() {

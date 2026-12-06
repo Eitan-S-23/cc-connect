@@ -1,0 +1,41 @@
+package claudecode
+
+import (
+	"errors"
+	"maps"
+	"slices"
+
+	"github.com/chenhg5/cc-connect/core"
+)
+
+func (a *Agent) RelayExecutionPresets() []string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if len(a.cliExtraArgs) > 0 || a.cmdArgsFlag != "" {
+		return nil
+	}
+	// Claude permission modes do not provide an OS filesystem boundary.
+	return []string{core.RelayFullAccess}
+}
+
+func (a *Agent) NewRelayExecutionAgent(preset string) (core.Agent, error) {
+	if preset != core.RelayFullAccess {
+		return nil, errors.New("claudecode: restricted relay execution is not supported")
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if len(a.cliExtraArgs) > 0 || a.cmdArgsFlag != "" {
+		return nil, errors.New("claudecode: wrapper arguments cannot guarantee an isolated relay session")
+	}
+	providers := slices.Clone(a.providers)
+	for i := range providers {
+		providers[i].Env = maps.Clone(providers[i].Env)
+		providers[i].CodexHTTPHeaders = maps.Clone(providers[i].CodexHTTPHeaders)
+		providers[i].Models = slices.Clone(providers[i].Models)
+	}
+	spawn := a.spawnOpts
+	spawn.EnvAllowlist = slices.Clone(spawn.EnvAllowlist)
+	return &Agent{relayClone: true, workDir: a.workDir, cmd: a.cmd, configEnv: slices.Clone(a.configEnv), model: a.model, reasoningEffort: a.reasoningEffort, mode: "bypassPermissions",
+		allowedTools: slices.Clone(a.allowedTools), disallowedTools: slices.Clone(a.disallowedTools), maxContextTokens: a.maxContextTokens, providers: providers, activeIdx: a.activeIdx, sessionEnv: slices.Clone(a.sessionEnv),
+		routerURL: a.routerURL, routerAPIKey: a.routerAPIKey, systemPrompt: a.systemPrompt, pluginDirs: slices.Clone(a.pluginDirs), appendSystemPrompt: a.appendSystemPrompt, lang: a.lang, platformPrompt: a.platformPrompt, ccDataDir: a.ccDataDir, spawnOpts: spawn}, nil
+}

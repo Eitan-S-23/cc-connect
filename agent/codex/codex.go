@@ -34,6 +34,8 @@ func init() {
 //   - "full-auto": --sandbox workspace-write + approval_policy=never
 //   - "yolo":      --dangerously-bypass-approvals-and-sandbox
 type Agent struct {
+	relayRoot         *os.Root
+	relayDirectory    string
 	workDir           string
 	model             string
 	reasoningEffort   string
@@ -627,7 +629,20 @@ func (a *Agent) DeleteSession(_ context.Context, sessionID string) error {
 	return os.Remove(path)
 }
 
-func (a *Agent) Stop() error { return nil }
+func (a *Agent) Stop() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.relayRoot == nil {
+		return nil
+	}
+	err := a.relayRoot.RemoveAll(a.relayDirectory)
+	closeErr := a.relayRoot.Close()
+	a.relayRoot = nil
+	if err != nil {
+		return err
+	}
+	return closeErr
+}
 
 // SetMode changes the approval mode for future sessions.
 func (a *Agent) SetMode(mode string) {
