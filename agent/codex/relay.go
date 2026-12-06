@@ -1,0 +1,48 @@
+package codex
+
+import (
+	"errors"
+	"maps"
+	"slices"
+
+	"github.com/chenhg5/cc-connect/core"
+)
+
+func (a *Agent) RelayExecutionPresets() []string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	// Profiles, remote app-servers and extra CLI arguments can override the
+	// sandbox. Do not advertise a boundary we cannot verify.
+	if a.permissionProfile != "" || a.appServerURL != "" || len(a.cliExtraArgs) != 0 {
+		return nil
+	}
+	return []string{core.RelayReadOnly, core.RelayWorkspace, core.RelayFullAccess}
+}
+
+func (a *Agent) NewRelayExecutionAgent(preset string) (core.Agent, error) {
+	if !slices.Contains(a.RelayExecutionPresets(), preset) {
+		return nil, errors.New("codex: unsupported relay execution boundary")
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	mode := "relay-readonly"
+	if preset == core.RelayWorkspace {
+		mode = "full-auto"
+	} else if preset == core.RelayFullAccess {
+		mode = "yolo"
+	}
+	providers := append([]core.ProviderConfig(nil), a.providers...)
+	for i := range providers {
+		providers[i].Env = maps.Clone(providers[i].Env)
+		providers[i].CodexHTTPHeaders = maps.Clone(providers[i].CodexHTTPHeaders)
+		providers[i].Models = append([]core.ModelOption(nil), providers[i].Models...)
+	}
+	return &Agent{
+		workDir: a.workDir, model: a.model, reasoningEffort: a.reasoningEffort,
+		mode: mode, backend: a.backend, codexHome: a.codexHome,
+		systemPrompt: a.systemPrompt, appendPrompt: a.appendPrompt, cmd: a.cmd,
+		providers: providers, activeIdx: a.activeIdx,
+		configEnv: append([]string(nil), a.configEnv...), sessionEnv: append([]string(nil), a.sessionEnv...),
+		requestUserInputTimeout: a.requestUserInputTimeout,
+	}, nil
+}

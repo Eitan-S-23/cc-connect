@@ -68,8 +68,8 @@ func TestRichCompletionTimeFixedAcrossRefreshAndMidnight(t *testing.T) {
 	if !strings.Contains(e.completionTimeFooter(end), "2026-12-05 16:00:05 (UTC+00:00)") {
 		t.Fatal("configured timezone not applied")
 	}
-	if got := e.composeRichStatusFooter(true, start, nil, nil, ""); got != "" {
-		t.Fatal("streaming card advertised completion")
+	if got := e.composeRichStatusFooterAt(true, start, end, nil, nil, ""); !strings.HasPrefix(got, "Last updated:") || strings.Contains(got, "Completed at:") {
+		t.Fatal("streaming timestamp missing or advertised completion")
 	}
 	e.SetReplyFooterEnabled(false)
 	if got := e.composeCompletedRichStatusFooter(start, end, nil, nil, ""); got != "" {

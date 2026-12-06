@@ -935,6 +935,7 @@ const (
 )
 
 var messages = map[MsgKey]map[Language]string{
+	"reply_updated_at":                                {LangEnglish: "Last updated: %s", LangChinese: "最近更新：%s", LangTraditionalChinese: "最近更新：%s", LangJapanese: "最終更新：%s", LangSpanish: "Ultima actualizacion: %s"},
 	"relay_endpoint_cloudstudio_incomplete":           {LangEnglish: "The daemon's Cloud Studio environment is incomplete or invalid. Enter this workspace's public port URL; no certificate files are required.", LangChinese: "当前 daemon 的 Cloud Studio 环境变量缺失或无效。请补充本容器的公开端口地址，无需证书文件。", LangTraditionalChinese: "目前 daemon 的 Cloud Studio 環境變數缺失或無效。請補充本容器的公開連接埠位址，無需憑證檔案。", LangJapanese: "daemonのCloud Studio環境変数が不足または無効です。このワークスペースの公開ポートURLを入力してください。証明書ファイルは不要です。", LangSpanish: "El entorno Cloud Studio del daemon esta incompleto o no es valido. Introduce la URL publica de este espacio; no se necesitan certificados locales."},
 	"relay_resume_draft":                              {LangEnglish: "Resume saved form", LangChinese: "继续已保存的表单", LangTraditionalChinese: "繼續已儲存的表單", LangJapanese: "保存したフォームを再開", LangSpanish: "Reanudar formulario guardado"},
 	"relay_mode_proxy":                                {LangEnglish: "Existing HTTPS proxy", LangChinese: "已有 HTTPS 代理", LangTraditionalChinese: "已有 HTTPS 代理", LangJapanese: "既存のHTTPSプロキシ", LangSpanish: "Proxy HTTPS existente"},

@@ -23,6 +23,7 @@ type relayInbox struct {
 type relayLiveLink struct {
 	Source relayInbox `json:"source"`
 	Target relayInbox `json:"target"`
+	Preset string     `json:"execution_preset,omitempty"`
 }
 
 type relayLiveState struct {
@@ -196,11 +197,22 @@ func (rm *RelayManager) sendLive(ctx context.Context, req RelayRequest) (*RelayR
 	if err := rm.ensureTasks(); err != nil {
 		return nil, err
 	}
-	task, err := rm.tasks.Allocate(relaytask.Request{TargetNode: rm.tasks.Node, TargetProject: req.To, SourceProject: req.From, Generation: rm.tasks.Generation, Message: req.Message}, taskRoute(link.Source), 0)
+	task, err := rm.tasks.Allocate(relaytask.Request{TargetNode: rm.tasks.Node, TargetProject: req.To, SourceProject: req.From, Generation: rm.tasks.Generation, Message: req.Message, Preset: link.Preset}, taskRoute(link.Source), 0)
 	if err != nil {
 		return nil, err
 	}
 	turn := &relayTurn{id: task.ID, request: task.Request, rm: rm, done: make(chan relayOutcome, 1), engine: target}
+	if link.Preset != "" {
+		turn.authorize = func() error {
+			rm.mu.RLock()
+			defer rm.mu.RUnlock()
+			current, ok := rm.live.Links[relaySourceKey(req.From, req.SessionKey)][req.To]
+			if !ok || current != link || !target.isAdmin(link.Target.UserID) || !source.isAdmin(link.Source.UserID) {
+				return fmt.Errorf("relay: execution authorization changed")
+			}
+			return nil
+		}
+	}
 	rm.tasksMu.Lock()
 	rm.turns[task.ID] = turn
 	rm.tasksMu.Unlock()
@@ -290,6 +302,14 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *rel
 		}
 		workspace, key = forced, forced+":"+inbox.SessionKey
 	}
+	if turn.request.Preset != "" {
+		agent, err = relayExecutionAgent(agent, turn.request.Preset)
+		if err != nil {
+			return nil, err
+		}
+		sessions = NewSessionManager("", e.relayActivity)
+		key = "relay-execution:" + turn.id
+	}
 	rm := turn.rm
 	rm.admitMu.Lock()
 	rm.mu.RLock()
@@ -320,6 +340,10 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *rel
 	// only the project reservation, never a session lock or admission mutex.
 	reservationOwned = false
 	go func() {
+		if turn.request.Preset != "" {
+			defer agent.Stop()
+			defer e.stopInteractiveSessionSilently(key)
+		}
 		ownsReservation := true
 		defer func() {
 			if ownsReservation {

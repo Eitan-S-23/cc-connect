@@ -134,7 +134,7 @@ func (e *Engine) handleLiveBind(p Platform, msg *Message, args []string) bool {
 	}
 	if err != nil {
 		slog.Error("relay: cannot save private binding", "error", err)
-		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgNotifySaveFailed))
+		e.reply(p, msg.ReplyCtx, e.relayPairError(err))
 	} else {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(feedback))
 	}

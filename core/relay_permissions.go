@@ -44,13 +44,13 @@ func (e *Engine) peerScopeText(scope relaypeer.Scope) string {
 	return text
 }
 
-func (e *Engine) peerPermissionsCard() *Card {
+func (e *Engine) peerPermissionsCard(owner ...relaypeer.Owner) *Card {
 	cb := NewCard().Title(e.i18n.T(MsgRelayPeerPermissions), "blue")
 	for _, peer := range e.relayManager.peers.Peers() {
 		for _, scope := range peer.Grants {
 			cb.Markdown(peer.Alias + "\n" + e.peerScopeText(scope))
-			if !scope.Deny {
-				cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_grant_remove"), "cmd:/relay peer revoke "+peer.Alias+" "+peerScopeID(scope)))
+			if !scope.Deny && len(owner) > 0 && e.relayManager.authorizePeerScopes(owner[0], []relaypeer.Scope{scope}, false) == nil {
+				cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_grant_remove"), "cmd:/relay peer revoke "+peer.Node+" "+peerScopeID(scope)))
 			}
 		}
 	}

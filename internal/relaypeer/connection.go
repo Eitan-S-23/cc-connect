@@ -89,7 +89,8 @@ func (c *Connection) Call(ctx context.Context, op string, input, out any) error 
 func (s *Service) attach(ws *websocket.Conn, node string) *Connection {
 	c := &Connection{Node: node, service: s, ws: ws, pending: map[string]chan frame{}, control: make(chan frame, 64), data: make(chan frame, 8), done: make(chan struct{})}
 	s.mu.Lock()
-	if s.ctx.Err() != nil {
+	peer, paired := s.state.Peers[node]
+	if s.ctx.Err() != nil || !paired || peer.Paused {
 		s.mu.Unlock()
 		c.close()
 		return c
@@ -258,7 +259,7 @@ func (s *Service) StartDial(node string) {
 			default:
 			}
 			p, ok := s.Peer(node)
-			if !ok || !p.Dial {
+			if !ok || !p.Dial || p.Paused {
 				return
 			}
 			s.mu.Lock()

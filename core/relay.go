@@ -36,6 +36,10 @@ type RelayManager struct {
 	instanceAdmins        []RelayInstanceAdmin
 	managedInstanceAdmins []RelayInstanceAdmin
 	endpointMu            sync.Mutex
+	managementMu          sync.Mutex
+	management            relayManagementState
+	managementLoaded      bool
+	managementErr         error
 	pairNoticeMu          sync.Mutex
 	mu                    sync.RWMutex
 	engines               map[string]*Engine       // project name → engine (runtime only)

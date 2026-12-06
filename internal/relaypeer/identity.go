@@ -17,8 +17,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/chenhg5/cc-connect/internal/relaytask"
+	"golang.org/x/text/unicode/norm"
 )
 
 const Protocol = "cc-connect-relay/1"
@@ -26,9 +29,23 @@ const Path = "/cc-connect/relay/v1"
 const InviteLimit = 950
 const MaxFrame = 128 << 10
 
-var aliasPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$`)
+func NormalizeAlias(s string) string { return norm.NFC.String(strings.TrimSpace(s)) }
 
-func ValidAlias(s string) bool { return aliasPattern.MatchString(s) }
+func ValidAlias(s string) bool {
+	if !utf8.ValidString(s) || !norm.NFC.IsNormalString(s) || utf8.RuneCountInString(s) < 1 || utf8.RuneCountInString(s) > 64 {
+		return false
+	}
+	for i, r := range s {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) || r == '_' {
+			continue
+		}
+		if i > 0 && (unicode.IsMark(r) || r == '.' || r == '-') {
+			continue
+		}
+		return false
+	}
+	return true
+}
 
 type Invite struct {
 	URL       string   `json:"u"`
@@ -146,6 +163,7 @@ func PublicURL(host string, port int) (string, error) {
 }
 
 type Scope struct {
+	Preset        string   `json:"execution_preset,omitempty"`
 	Source        string   `json:"source"`
 	Target        string   `json:"target"`
 	Operations    []string `json:"operations"`
@@ -163,6 +181,9 @@ func ValidateScopes(scopes []Scope) error {
 	}
 	seen := map[string]bool{}
 	for _, s := range scopes {
+		if s.Preset != "" && s.Preset != "readonly" && s.Preset != "workspace" && s.Preset != "full" {
+			return errors.New("relay: invalid execution preset")
+		}
 		validProjects := ValidAlias(s.Source) && ValidAlias(s.Target)
 		if s.Instance {
 			validProjects = s.Source == "*" && s.Target == "*" && (s.Future || len(s.Sources) > 0 && len(s.Targets) > 0)

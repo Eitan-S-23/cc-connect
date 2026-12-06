@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -40,6 +41,8 @@ type Invitation struct {
 }
 
 type Peer struct {
+	Generation   string  `json:"generation,omitempty"`
+	Paused       bool    `json:"paused,omitempty"`
 	Node         string  `json:"node"`
 	Alias        string  `json:"alias"`
 	URL          string  `json:"url"`
@@ -58,12 +61,13 @@ type ListenerConfig struct {
 	KeyFile      string            `json:"key_file,omitempty"`
 }
 type persistent struct {
-	Alias           string                `json:"alias"`
-	Listener        ListenerConfig        `json:"listener"`
-	Peers           map[string]Peer       `json:"peers"`
-	Invites         map[string]Invitation `json:"invites"`
-	Outbound        map[string][]Scope    `json:"outbound,omitempty"`
-	OutboundExpires map[string]int64      `json:"outbound_expires,omitempty"`
+	RetiredInvites  map[string]map[string]bool `json:"retired_invites,omitempty"`
+	Alias           string                     `json:"alias"`
+	Listener        ListenerConfig             `json:"listener"`
+	Peers           map[string]Peer            `json:"peers"`
+	Invites         map[string]Invitation      `json:"invites"`
+	Outbound        map[string][]Scope         `json:"outbound,omitempty"`
+	OutboundExpires map[string]int64           `json:"outbound_expires,omitempty"`
 }
 
 type Handler func(context.Context, *Connection, string, json.RawMessage) (any, error)
@@ -122,6 +126,7 @@ func New(store *relaytask.Store, handler Handler) (*Service, error) {
 func (s *Service) Node() string  { return s.store.Node }
 func (s *Service) Alias() string { s.mu.Lock(); defer s.mu.Unlock(); return s.state.Alias }
 func (s *Service) SetAlias(alias string) error {
+	alias = NormalizeAlias(alias)
 	if !ValidAlias(alias) {
 		return errors.New("relay: invalid instance alias")
 	}
@@ -236,6 +241,7 @@ func (s *Service) Invite(owner Owner) (string, error) {
 // permission using the actual platform actor. It executes under the same lock
 // as incoming Guard calls so revocation and final admission have an order.
 func (s *Service) Approve(id, alias string, allow bool, authorize func(Owner, []Scope) error) error {
+	alias = NormalizeAlias(alias)
 	if !ValidAlias(alias) {
 		return errors.New("relay: invalid peer alias")
 	}
@@ -274,7 +280,7 @@ func (s *Service) Approve(id, alias string, allow bool, authorize func(Owner, []
 		if len(next.Peers) >= 64 {
 			return errors.New("relay: peer quota reached")
 		}
-		next.Peers[i.Applicant] = Peer{Node: i.Applicant, Alias: alias, Grants: i.Request}
+		next.Peers[i.Applicant] = Peer{Node: i.Applicant, Alias: alias, Grants: i.Request, Generation: i.ID}
 		i.State = "approved"
 	} else {
 		i.State = "rejected"
@@ -318,6 +324,9 @@ func (s *Service) Guard(c *Connection, source, target, op string, fn func() erro
 	if !ok {
 		return errors.New("relay: peer revoked")
 	}
+	if p.Paused && op != "query" && op != "stop" {
+		return errors.New("relay: peer paused")
+	}
 	allowed := false
 	for _, g := range p.Grants {
 		if scopeMatches(g, source, target) {
@@ -359,6 +368,18 @@ func (s *Service) Call(ctx context.Context, node, op string, input, out any) err
 }
 
 func (s *Service) StartListener(cfg ListenerConfig) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ctx.Err() != nil {
+		return errors.New("relay: service closed")
+	}
+	// Check before opening certificate storage or binding another port.
+	if s.listener != nil {
+		if reflect.DeepEqual(s.state.Listener, cfg) {
+			return nil
+		}
+		return errors.New("relay: listener already running with different settings; reuse the saved endpoint")
+	}
 	if _, err := Endpoint(cfg.URL); err != nil {
 		return err
 	}
@@ -386,14 +407,6 @@ func (s *Service) StartListener(cfg ListenerConfig) error {
 		return errors.New("relay: proxy TLS and automatic TLS are separate modes")
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.ctx.Err() != nil {
-		return errors.New("relay: service closed")
-	}
-	if s.listener != nil {
-		return errors.New("relay: listener already running")
-	}
 	listener, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return err

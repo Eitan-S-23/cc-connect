@@ -123,6 +123,11 @@ type RichCardTextStreamer interface {
 	StreamRichCardText(ctx context.Context, previewHandle any, fullText string) error
 }
 
+// RichCardStatusStreamer commits content before updating its visible timestamp.
+type RichCardStatusStreamer interface {
+	StreamRichCardTextWithStatus(ctx context.Context, previewHandle any, fullText, status string) error
+}
+
 // PreviewStarter is an optional interface for platforms that can initiate a
 // streaming preview message and return a handle for subsequent updates.
 type PreviewStarter interface {

@@ -5509,6 +5509,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 	firstEventLogged := false
 	var toolSteps []ToolStep
 	var lastRichCardUpdate time.Time
+	var lastRichCardAttempt time.Time
 	var lastRichCardLen int
 	var cardMessageID any
 	turnCardMode := e.effectiveCardMode()
@@ -6122,19 +6123,28 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 								throttleDur = 200 * time.Millisecond
 								throttleChars = 20
 							}
-							if cardMessageID != nil && (time.Since(lastRichCardUpdate) > throttleDur || len(partialText)-lastRichCardLen > throttleChars) {
+							if cardMessageID != nil && time.Since(lastRichCardAttempt) >= 200*time.Millisecond && (time.Since(lastRichCardUpdate) > throttleDur || len(partialText)-lastRichCardLen > throttleChars) {
+								lastRichCardAttempt = time.Now()
 								// Prefer per-element streaming text update (cardkit-v1) when available;
 								// it engages Lark's native typewriter rendering. Falls back to
 								// full-card Patch on ErrNotSupported (handle without cardID) or any error.
 								streamed := false
 								if hasStreamer {
 									streamBody := resolveRichCardMarkdown(partialText, false)
-									if err := streamer.StreamRichCardText(e.ctx, cardMessageID, streamBody); err == nil {
+									var streamErr error
+									if statusStreamer, ok := p.(RichCardStatusStreamer); ok && e.replyFooterEnabled {
+										streamErr = statusStreamer.StreamRichCardTextWithStatus(e.ctx, cardMessageID, streamBody, e.updatedTimeFooter(turnStart, time.Now()))
+									} else {
+										streamErr = streamer.StreamRichCardText(e.ctx, cardMessageID, streamBody)
+									}
+									if streamErr == nil {
 										lastRichCardUpdate = time.Now()
 										lastRichCardLen = len(partialText)
 										streamed = true
-									} else if !errors.Is(err, ErrNotSupported) {
-										slog.Debug("rich card: streaming text update failed, falling back to full Patch", "platform", p.Name(), "error", err)
+									} else if errors.Is(streamErr, ErrPreviewUpdateSkipped) {
+										streamed = true // Suppress fallback; retain the previous successful time and length.
+									} else if !errors.Is(streamErr, ErrNotSupported) {
+										slog.Debug("rich card: streaming text update failed, falling back to full Patch", "platform", p.Name(), "error", streamErr)
 									}
 								}
 								if !streamed {
@@ -6179,6 +6189,11 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			e.showAsyncUserInput(state, p, replyCtx, event)
 
 		case EventPermissionRequest:
+			// extension_select is a Pi extension UI request routed via the
+			if turn != nil && turn.request.Preset != "" && turn.request.Preset != RelayFullAccess {
+				_ = state.agentSession.RespondPermission(event.RequestID, PermissionResult{Behavior: "deny"})
+				continue
+			}
 			// extension_select is a Pi extension UI request routed via the
 			// AskUserQuestion rich-card path. The pi session adapter populates
 			// event.Questions so it renders as a button card (same UX as Claude
@@ -6875,6 +6890,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				toolSteps = nil
 				partialText = ""
 				lastRichCardUpdate = time.Time{}
+				lastRichCardAttempt = time.Time{}
 				lastRichCardLen = 0
 				queuedRenderer := func(content string) string {
 					return e.renderOutgoingContentForWorkspace(queued.platform, content, workspaceDir)
@@ -8296,7 +8312,7 @@ func (e *Engine) composeRichStatusFooterAt(streaming bool, turnStart, endedAt ti
 		return ""
 	}
 	if streaming {
-		return ""
+		return e.updatedTimeFooter(turnStart, endedAt)
 	}
 	var lines []string
 

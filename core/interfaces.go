@@ -47,6 +47,9 @@ type Platform interface {
 // ErrNotSupported indicates a platform doesn't support a particular operation.
 var ErrNotSupported = errors.New("operation not supported by this platform")
 
+// ErrPreviewUpdateSkipped means no content was committed (for example, throttling).
+var ErrPreviewUpdateSkipped = errors.New("preview update skipped")
+
 // ReplyContextReconstructor is an optional interface for platforms that can
 // recreate a reply context from a session key. This is needed for cron jobs
 // to send messages to users without an incoming message.

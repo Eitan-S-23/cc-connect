@@ -15,17 +15,18 @@ import (
 // relayTurn is never reused, including across retries, cancellations and queued
 // human messages. No completion callback is read from mutable session state.
 type relayTurn struct {
-	mu       sync.Mutex
-	id       string
-	request  relaytask.Request
-	rm       *RelayManager
-	done     chan relayOutcome
-	closed   bool
-	stopping bool
-	engine   *Engine
-	key      string
-	session  *Session
-	lockGen  uint64
+	mu        sync.Mutex
+	id        string
+	request   relaytask.Request
+	rm        *RelayManager
+	done      chan relayOutcome
+	closed    bool
+	stopping  bool
+	engine    *Engine
+	key       string
+	session   *Session
+	lockGen   uint64
+	authorize func() error
 }
 
 func (rm *RelayManager) ensureTasks() error {
@@ -102,6 +103,11 @@ func (t *relayTurn) dispatch() error {
 	defer t.mu.Unlock()
 	if t.closed || t.stopping || t.session != nil && !t.session.ownsTurn(t.lockGen) {
 		return context.Canceled
+	}
+	if t.authorize != nil {
+		if err := t.authorize(); err != nil {
+			return err
+		}
 	}
 	return t.rm.tasks.Dispatch(t.id)
 }
@@ -303,7 +309,7 @@ func (rm *RelayManager) taskDeliveryLoop() {
 	var workers sync.WaitGroup
 	// Remote recovery, file delivery and pairing have independent budgets; a slow
 	// remote or file transfer cannot suppress an already durable chat notice.
-	for _, fn := range []func(){rm.pollPairRequests, rm.pollRemote, rm.deliverTaskFiles} {
+	for _, fn := range []func(){rm.pollPairRequests, rm.pollRemote, rm.deliverTaskFiles, rm.enforceRelayExecution, rm.pollBindingEdges} {
 		workers.Add(1)
 		go func(fn func()) {
 			defer workers.Done()
@@ -446,7 +452,7 @@ func (rm *RelayManager) deliverTaskChat(t relaytask.Task, source, files bool) er
 	defer cancel()
 	target := t.TargetProject
 	if t.TargetNode != rm.tasks.Node {
-		target += "@" + t.TargetNode[:min(12, len(t.TargetNode))]
+		target += "@" + rm.peerDisplayName(t.TargetNode)
 	}
 	text := e.i18n.Tf(MsgRelayTaskNotice, t.ID, t.SourceProject+" → "+target, relayStateText(e.i18n, t.State)) + "\n" + t.Text
 	if t.Error != "" {

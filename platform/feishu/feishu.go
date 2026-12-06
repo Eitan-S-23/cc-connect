@@ -4465,6 +4465,7 @@ type feishuPreviewHandle struct {
 	sequence    int    // cardkit-v1 streaming text monotonic counter (++ before use; first call = 1)
 	status      core.CardStatus
 	lastContent string
+	finished    bool
 }
 
 // buildCardJSON builds a Feishu interactive card JSON string with a markdown element.
@@ -5161,6 +5162,10 @@ func (p *Platform) createCardEntity(ctx context.Context, cardJSON string) (strin
 // via the inline-card-JSON fallback path; engine should fall back to full-card
 // Patch).
 func (p *Platform) StreamRichCardText(ctx context.Context, previewHandle any, fullText string) error {
+	return p.StreamRichCardTextWithStatus(ctx, previewHandle, fullText, "")
+}
+
+func (p *Platform) StreamRichCardTextWithStatus(ctx context.Context, previewHandle any, fullText, status string) error {
 	h, ok := previewHandle.(*feishuPreviewHandle)
 	if !ok {
 		return fmt.Errorf("%s: StreamRichCardText: invalid preview handle type %T", p.tag(), previewHandle)
@@ -5175,12 +5180,24 @@ func (p *Platform) StreamRichCardText(ctx context.Context, previewHandle any, fu
 	if h.cardID == "" {
 		return core.ErrNotSupported
 	}
+	if h.finished {
+		return core.ErrPreviewUpdateSkipped
+	}
+	if err := p.streamRichElementLocked(ctx, h, richCardMainTextElementID, fullText); err != nil {
+		return err
+	}
+	if status != "" {
+		return p.streamRichElementLocked(ctx, h, "rich_update_time", status)
+	}
+	return nil
+}
 
+func (p *Platform) streamRichElementLocked(ctx context.Context, h *feishuPreviewHandle, elementID, text string) error {
 	h.sequence++
 	apiPath := fmt.Sprintf("/open-apis/cardkit/v1/cards/%s/elements/%s/content",
-		h.cardID, richCardMainTextElementID)
+		h.cardID, elementID)
 	body := map[string]any{
-		"content":  fullText,
+		"content":  text,
 		"sequence": h.sequence,
 	}
 
@@ -5192,7 +5209,10 @@ func (p *Platform) StreamRichCardText(ctx context.Context, previewHandle any, fu
 	}); err != nil {
 		return fmt.Errorf("%s: stream rich card text: %w", p.tag(), err)
 	}
-	if apiResp == nil || apiResp.StatusCode != http.StatusOK {
+	if apiResp == nil {
+		return fmt.Errorf("%s: stream rich card text: empty response", p.tag())
+	}
+	if apiResp.StatusCode != http.StatusOK {
 		return fmt.Errorf("%s: stream rich card text: HTTP status %d", p.tag(), apiResp.StatusCode)
 	}
 	var resp struct {
@@ -5206,7 +5226,7 @@ func (p *Platform) StreamRichCardText(ctx context.Context, previewHandle any, fu
 		err := classifyFeishuCardAPIError("stream rich card text", resp.Code, resp.Msg)
 		if errors.Is(err, errFeishuCardRateLimited) {
 			slog.Debug(p.tag()+": stream rich card text rate limited; skipping frame", "code", resp.Code)
-			return nil
+			return core.ErrPreviewUpdateSkipped
 		}
 		return fmt.Errorf("%s: %w", p.tag(), err)
 	}
@@ -5314,14 +5334,22 @@ func (p *Platform) patchCardMessage(ctx context.Context, messageID, cardJSON str
 // streamRichCardText so any sequence on any element/card is monotonic).
 func (p *Platform) updateCardEntity(ctx context.Context, h *feishuPreviewHandle, cardJSON string) error {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	if h.cardID == "" {
-		h.mu.Unlock()
 		return fmt.Errorf("%s: updateCardEntity: cardID not set", p.tag())
+	}
+	var card struct {
+		Config struct {
+			Streaming *bool `json:"streaming_mode"`
+		} `json:"config"`
+	}
+	_ = json.Unmarshal([]byte(cardJSON), &card)
+	if h.finished && card.Config.Streaming != nil && *card.Config.Streaming {
+		return core.ErrPreviewUpdateSkipped
 	}
 	h.sequence++
 	cardID := h.cardID
 	seq := h.sequence
-	h.mu.Unlock()
 
 	apiPath := fmt.Sprintf("/open-apis/cardkit/v1/cards/%s", cardID)
 	body := map[string]any{
@@ -5339,7 +5367,10 @@ func (p *Platform) updateCardEntity(ctx context.Context, h *feishuPreviewHandle,
 	}); err != nil {
 		return fmt.Errorf("%s: update card entity: %w", p.tag(), err)
 	}
-	if apiResp == nil || apiResp.StatusCode != http.StatusOK {
+	if apiResp == nil {
+		return fmt.Errorf("%s: update card entity: empty response", p.tag())
+	}
+	if apiResp.StatusCode != http.StatusOK {
 		return fmt.Errorf("%s: update card entity: HTTP status %d", p.tag(), apiResp.StatusCode)
 	}
 	var resp struct {
@@ -5351,6 +5382,10 @@ func (p *Platform) updateCardEntity(ctx context.Context, h *feishuPreviewHandle,
 	}
 	if resp.Code != 0 {
 		return fmt.Errorf("%s: %w", p.tag(), classifyFeishuCardAPIError("update card entity", resp.Code, resp.Msg))
+	}
+	h.lastContent = cardJSON
+	if card.Config.Streaming != nil && !*card.Config.Streaming {
+		h.finished = true
 	}
 	return nil
 }
@@ -7114,6 +7149,10 @@ func buildRichCardJSONBytes(status core.CardStatus, steps []core.ToolStep, markd
 				"content":   sanitizeCardMarkdownForCard(line),
 				"text_size": "notation",
 			})
+		}
+		if streaming && len(footerElements) > 0 {
+			footerElements[len(footerElements)-1]["element_id"] = "rich_update_time"
+			footerElements[len(footerElements)-1]["text_align"] = "right"
 		}
 	}
 

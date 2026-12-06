@@ -39,6 +39,18 @@ func (rm *RelayManager) ManagePeer(ctx context.Context, req PeerManagementReques
 		return nil, err
 	}
 	switch req.Operation {
+	case "pause", "resume", "unpair", "rename":
+		if !rm.instanceAuthority(req.Owner) {
+			return nil, errors.New("relay: instance administrator required")
+		}
+		switch req.Operation {
+		case "pause", "resume":
+			return nil, rm.pauseManagedPeer(req.Node, req.Operation == "pause")
+		case "rename":
+			return nil, rm.peers.RenamePeer(req.Node, req.Alias)
+		default:
+			return nil, rm.unpairManagedPeer(req.Node)
+		}
 	case "bind", "inbox":
 		if err := rm.authorizeManagementRoute(req.Owner); err != nil {
 			return nil, err

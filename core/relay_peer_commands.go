@@ -107,14 +107,14 @@ func (e *Engine) cmdRelayPeer(p Platform, msg *Message, args []string) {
 				return
 			}
 		} else {
-			e.openPeerForm(p, msg, draft.Kind, draft.Invite, "")
+			e.openPeerForm(p, msg, draft.Kind, draft.Invite, "", draft.ID)
 			return
 		}
 	case "listen", "connect", "share", "alias", "address", "approval":
 		e.openPeerForm(p, msg, args[0], nil, "")
 		return
 	case "grant":
-		e.replyWithCard(p, msg.ReplyCtx, e.peerPermissionsCard())
+		e.replyWithCard(p, msg.ReplyCtx, e.peerPermissionsCard(e.peerOwner(msg)))
 		return
 	case "grant-add":
 		e.openPeerForm(p, msg, "grant", nil, "")
@@ -126,7 +126,7 @@ func (e *Engine) cmdRelayPeer(p Platform, msg *Message, args []string) {
 		}
 		err = e.revokePeerScope(e.peerOwner(msg), args[1], args[2])
 		if err == nil {
-			e.replyWithCard(p, msg.ReplyCtx, e.peerPermissionsCard())
+			e.replyWithCard(p, msg.ReplyCtx, e.peerPermissionsCard(e.peerOwner(msg)))
 			return
 		}
 	case "submit", "cancel":
@@ -282,7 +282,7 @@ func (e *Engine) peerMenu() *Card {
 	return cb.Build()
 }
 
-func (e *Engine) openPeerForm(p Platform, msg *Message, kind string, invite *relaypeer.Invite, heading string) {
+func (e *Engine) openPeerForm(p Platform, msg *Message, kind string, invite *relaypeer.Invite, heading string, resumeID ...string) {
 	forms, ok := p.(CardFormSender)
 	if !ok || !forms.SupportsCardForms() {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgRelayPeerSecureCLI))
@@ -309,20 +309,19 @@ func (e *Engine) openPeerForm(p Platform, msg *Message, kind string, invite *rel
 	if rm.peerForms == nil {
 		rm.peerForms = map[string]peerForm{}
 	}
-	for id, f := range rm.peerForms {
-		if time.Now().After(f.Expires) {
-			delete(rm.peerForms, id)
+	for _, saved := range rm.peerForms {
+		if saved.Owner != form.Owner || saved.Kind != kind || !time.Now().Before(saved.Expires) {
+			continue
 		}
-	}
-	if len(rm.peerForms) >= 64 {
-		rm.peersMu.Unlock()
-		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgRelayPeerFormExpired))
-		return
-	}
-	if err := rm.savePeerFormLocked(form); err != nil {
-		rm.peersMu.Unlock()
-		e.reply(p, msg.ReplyCtx, e.relayPairError(err))
-		return
+		if len(resumeID) > 0 && saved.ID != resumeID[0] {
+			continue
+		}
+		if (invite == nil) != (saved.Invite == nil) || invite != nil && invite.ID != saved.Invite.ID {
+			continue
+		}
+		if form.Updated.IsZero() || saved.Updated.After(form.Updated) {
+			form = saved
+		}
 	}
 	rm.peersMu.Unlock()
 	native := CardForm{ID: form.ID, Submit: PrimaryBtn(e.i18n.T(MsgRelayPeerConfirm), "cmd:/relay peer submit"), Cancel: DefaultBtn(e.i18n.T(MsgRelayPeerCancel), "cmd:/relay peer cancel")}
@@ -366,20 +365,16 @@ func (e *Engine) openPeerForm(p Platform, msg *Message, kind string, invite *rel
 	if kind == "grant" {
 		defaults["action"], defaults["operations"] = "add", "submit,query,stop,input,artifact"
 	}
-	// Reopening the same step restores the most recent non-secret values.
+	// Reopening retains the original callback identity and committed values.
 	rm.peersMu.Lock()
-	var latest peerForm
-	for _, draft := range rm.peerForms {
-		if draft.Edited && draft.ID != form.ID && draft.Owner == form.Owner && draft.Kind == kind && time.Now().Before(draft.Expires) && draft.Updated.After(latest.Updated) && (invite == nil || draft.Invite != nil && draft.Invite.ID == invite.ID) {
-			latest = draft
-		}
-	}
-	for key, value := range latest.Values {
+	for key, value := range form.Values {
 		defaults[key] = value
 	}
 	form.Values = defaults
 	if err := rm.savePeerFormLocked(form); err != nil {
-		slog.Warn("relay: cannot save draft defaults", "error", err)
+		rm.peersMu.Unlock()
+		e.reply(p, msg.ReplyCtx, e.relayPairError(err))
+		return
 	}
 	rm.peersMu.Unlock()
 	for _, f := range fields {
@@ -466,6 +461,9 @@ func (e *Engine) submitPeerForm(p Platform, msg *Message, action string) error {
 	}
 	for key, value := range msg.Form.Values {
 		values[key] = value
+	}
+	if alias, exists := values["alias"]; exists {
+		values["alias"] = relaypeer.NormalizeAlias(alias)
 	}
 	for name, v := range msg.Form.Values {
 		found := false

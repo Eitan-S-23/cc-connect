@@ -135,12 +135,15 @@ func (s *Service) authenticateLocked(h hello, c challenge, a authentication) (ha
 		return handshakeResult{}, nil, stateError("authorization_rejected")
 	}
 	if a.Mode == "connect" {
-		if _, ok := s.state.Peers[h.Node]; !ok {
+		if peer, ok := s.state.Peers[h.Node]; !ok || peer.Paused {
 			return fail()
 		}
 		return handshakeResult{State: "connected", Generation: s.store.Generation}, nil, nil
 	}
 	i, ok := s.state.Invites[a.Invite]
+	if s.state.RetiredInvites[h.Node][a.Invite] {
+		return fail()
+	}
 	if !ok {
 		return handshakeResult{}, nil, stateError("request_not_found")
 	}
@@ -385,6 +388,10 @@ func (s *Service) completePair(ctx context.Context, i Invite, alias string, wait
 			return "", errors.New("relay: alias already used")
 		}
 	}
+	if next.RetiredInvites[i.Node][i.ID] {
+		s.mu.Unlock()
+		return "", stateError("cancelled")
+	}
 	if _, ok := next.Peers[i.Node]; !ok {
 		if len(next.Peers) >= 64 {
 			s.mu.Unlock()
@@ -407,7 +414,7 @@ func (s *Service) completePair(ctx context.Context, i Invite, alias string, wait
 				reverse = append(reverse, scope)
 			}
 		}
-		next.Peers[i.Node] = Peer{Node: i.Node, Alias: alias, URL: i.URL, Dial: true, Grants: reverse, RemoteGrants: expected}
+		next.Peers[i.Node] = Peer{Node: i.Node, Alias: alias, URL: i.URL, Dial: true, Grants: reverse, RemoteGrants: expected, Generation: i.ID}
 		err = s.saveLocked(next)
 	}
 	s.mu.Unlock()

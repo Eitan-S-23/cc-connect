@@ -57,6 +57,7 @@ type Request struct {
 	InboxGeneration string `json:"inbox_gen"`
 	Message         string `json:"message"`
 	Inputs          []File `json:"inputs,omitempty"`
+	Preset          string `json:"execution_preset,omitempty"`
 }
 
 func (r Request) Digest() string {

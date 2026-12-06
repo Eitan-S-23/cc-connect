@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -176,6 +177,28 @@ func (u *releaseUpdater) download(address string, limit int64, timeout time.Dura
 }
 
 func (u *releaseUpdater) downloadContext(ctx context.Context, address string, limit int64, timeout time.Duration, accept string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	for attempt := 0; ; attempt++ {
+		data, err := u.downloadAttempt(ctx, address, limit, timeout, accept)
+		var network net.Error
+		transient := errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &network) && network.Timeout()
+		if err == nil || !transient || attempt >= 2 || ctx.Err() != nil {
+			return data, err
+		}
+		// Retry from the authenticated origin so expired CDN URLs are renewed.
+		// No partial bytes may reach checksum verification or installation.
+		timer := time.NewTimer(time.Duration(attempt+1) * 250 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func (u *releaseUpdater) downloadAttempt(ctx context.Context, address string, limit int64, timeout time.Duration, accept string) ([]byte, error) {
 	client := *u.client
 	client.Timeout = timeout
 	previous := client.CheckRedirect

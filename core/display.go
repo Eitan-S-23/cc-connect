@@ -83,6 +83,15 @@ func (e *Engine) completionTimeFooter(completed time.Time) string {
 	return e.i18n.Tf(MsgReplyCompletedAt, completed.In(e.completionLocation()).Format("2006-01-02 15:04:05 (UTC-07:00)"))
 }
 
+func (e *Engine) updatedTimeFooter(started, updated time.Time) string {
+	start, now := started.In(e.completionLocation()), updated.In(e.completionLocation())
+	format := "15:04:05"
+	if start.Format("2006-01-02") != now.Format("2006-01-02") {
+		format = "2006-01-02 15:04:05"
+	}
+	return e.i18n.Tf("reply_updated_at", now.Format(format))
+}
+
 func (e *Engine) completionLocation() *time.Location {
 	if e.display.CompletionLocation != nil {
 		return e.display.CompletionLocation
