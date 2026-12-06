@@ -56,6 +56,7 @@ type relayManagedEdge struct {
 	CancelAttempts          int
 	CommitPending           bool
 	GrantCleanupPending     bool
+	SourceCleanupPending    bool
 	Submitted               bool
 	Notified                bool
 	Attempts                int
@@ -167,7 +168,8 @@ func (rm *RelayManager) updateManagement(fn func(*relayManagementState) error) e
 		}
 		ready := true
 		for _, edgeID := range batch.Edges {
-			ready = ready && next.Edges[edgeID].State == "ready"
+			e := next.Edges[edgeID]
+			ready = ready && e.State == "ready" && !e.CommitPending
 		}
 		if ready {
 			batch.State = "ready"
@@ -339,6 +341,9 @@ func (rm *RelayManager) approveBindingEdge(id string, owner relaypeer.Owner, app
 	if managedEdgeTerminal(edge.State) {
 		return nil
 	}
+	if edge.State == "preview" {
+		return errors.New("relay: confirm the batch preview before approval")
+	}
 	var inbox relayInbox
 	var targetPeer relaypeer.Peer
 	if approve && isTarget {
@@ -368,6 +373,9 @@ func (rm *RelayManager) approveBindingEdge(id string, owner relaypeer.Owner, app
 	}
 	return rm.updateManagement(func(s *relayManagementState) error {
 		e := s.Edges[id]
+		if e.State == "preview" {
+			return errors.New("relay: confirm the batch preview before approval")
+		}
 		if managedEdgeTerminal(e.State) {
 			return nil
 		}
@@ -377,7 +385,9 @@ func (rm *RelayManager) approveBindingEdge(id string, owner relaypeer.Owner, app
 		}
 		if !approve {
 			rm.cancelBindingEdge(&e, false)
-			e.State = "rejected"
+			if e.State != "ready" {
+				e.State = "rejected"
+			}
 		} else {
 			copy := owner
 			if isSource {
@@ -429,17 +439,25 @@ func (rm *RelayManager) handleBindingControl(c *relaypeer.Connection, op string,
 			}
 			fromCoordinator := i.Coordinator == c.Node && i.Source.Node == rm.tasks.Node
 			fromSource := i.Source.Node == c.Node && i.Target.Node == rm.tasks.Node
-			if !fromCoordinator && !fromSource {
+			old, exists := s.Edges[i.ID]
+			fromReceiver := op == "binding_cancel" && exists && i.Source.Node == rm.tasks.Node && i.Target.Node == c.Node && old.Submitted && old.SentNode == c.Node && old.SentGeneration == req.Generation
+			if !fromCoordinator && !fromSource && !fromReceiver {
 				return errors.New("relay: binding proposal is outside this direct connection")
 			}
 			req.ID = i.ID
-			if old, exists := s.Edges[i.ID]; exists {
+			if exists {
 				if op == "binding_cancel" {
 					targetCaller := old.TargetRequested && fromSource && old.TargetGeneration == req.Generation
-					if !targetCaller && (old.Origin != c.Node || old.OriginGeneration != req.Generation) {
+					if !fromReceiver && !targetCaller && (old.Origin != c.Node || old.OriginGeneration != req.Generation) {
 						return errors.New("relay: conflicting request origin")
 					}
 					rm.cancelBindingEdge(&old, fromSource)
+					if fromReceiver && old.State != "ready" {
+						old.CancelPending = false
+					}
+					if old.CancelPending {
+						old.CancelAttempts, old.Next = 0, time.Time{}
+					}
 					s.Edges[i.ID] = old
 					return nil
 				}
@@ -482,9 +500,12 @@ func (rm *RelayManager) handleBindingControl(c *relaypeer.Connection, op string,
 			rm.cancelBindingEdge(&e, e.Intent.Source.Node == c.Node)
 			s.Edges[req.ID] = e
 		}
-		if op == "binding_commit" && e.Intent.Source.Node == c.Node && e.Intent.Target.Node == rm.tasks.Node && e.TargetReady && !managedEdgeTerminal(e.State) {
-			e.State = "ready"
-			s.Edges[req.ID] = e
+		if op == "binding_commit" && e.Intent.Source.Node == c.Node && e.Intent.Target.Node == rm.tasks.Node {
+			mayFinish := !managedEdgeTerminal(e.State) || e.CancelPending && !e.GrantCleanupPending
+			if mayFinish && rm.peers.CheckBindingExecution(c.Node, e.Intent.Source.Project, e.Intent.Target.Project, e.Intent.Preset, e.Intent.ID) == nil {
+				e.State, e.TargetReady, e.CancelPending, e.Problem = "ready", true, false, ""
+				s.Edges[req.ID] = e
+			}
 		}
 		return nil
 	})
@@ -503,6 +524,9 @@ func (rm *RelayManager) handleBindingControl(c *relaypeer.Connection, op string,
 	if edge.Intent.Source.Node == rm.tasks.Node && edge.SourceOwner == nil && !managedEdgeTerminal(visible) {
 		visible = "pending"
 	}
+	if op != "binding_cancel" && op != "binding_commit" && edge.Intent.Source.Node == rm.tasks.Node && edge.CommitPending {
+		visible = "pending"
+	}
 	return relayManagementReceipt{State: visible, SourceApproved: edge.SourceOwner != nil}, nil
 }
 
@@ -514,7 +538,7 @@ func (rm *RelayManager) updateManagedEdge(id string, change func(*relayManagedEd
 		}
 		change(&e)
 		if managedEdgeTerminal(e.State) && e.State != "ready" {
-			e.GrantCleanupPending = e.Intent.Target.Node == rm.tasks.Node && e.Intent.Source.Node != rm.tasks.Node
+			e.SourceCleanupPending = e.Intent.Source.Node == rm.tasks.Node
 		}
 		s.Edges[id] = e
 		return nil
@@ -549,16 +573,9 @@ func (rm *RelayManager) pollBindingEdges() {
 		if count >= 16 || ctx.Err() != nil {
 			return
 		}
-		if e.GrantCleanupPending {
+		if e.GrantCleanupPending || e.SourceCleanupPending {
 			count++
-			if err := rm.peers.RemoveBindingGrant(e.Intent.Source.Node, e.TargetPeerGeneration, e.Intent.ID); err == nil {
-				_ = rm.updateManagement(func(s *relayManagementState) error {
-					current := s.Edges[id]
-					current.GrantCleanupPending = false
-					s.Edges[id] = current
-					return nil
-				})
-			}
+			_ = rm.cleanupBindingEffects(id)
 			continue
 		}
 		if e.CommitPending && time.Now().After(e.Next) {
@@ -571,7 +588,7 @@ func (rm *RelayManager) pollBindingEdges() {
 			rm.syncBindingCancellation(ctx, e)
 			continue
 		}
-		if e.State == "preview" || managedEdgeTerminal(e.State) || time.Now().Before(e.Next) {
+		if e.State == "preview" || managedEdgeTerminal(e.State) {
 			continue
 		}
 		if rm.recoverBindingEffect(&e) {
@@ -581,9 +598,14 @@ func (rm *RelayManager) pollBindingEdges() {
 		}
 		if !time.Now().Before(e.Intent.Expires) {
 			_ = rm.updateManagedEdge(id, func(e *relayManagedEdge) {
-				e.State = "expired"
-				e.CancelPending = e.Submitted
+				rm.cancelBindingEdge(e, false)
+				if e.State != "ready" {
+					e.State = "expired"
+				}
 			})
+			continue
+		}
+		if time.Now().Before(e.Next) {
 			continue
 		}
 		if count >= 16 || ctx.Err() != nil {
@@ -618,7 +640,7 @@ func (rm *RelayManager) advanceBindingEdge(ctx context.Context, e relayManagedEd
 	if e.Origin != rm.tasks.Node {
 		peer, ok := rm.peers.Peer(e.Origin)
 		if !ok || peer.Generation != e.OriginGeneration {
-			return rm.updateManagedEdge(i.ID, func(e *relayManagedEdge) { e.State = "cancelled" })
+			return rm.updateManagedEdge(i.ID, func(e *relayManagedEdge) { rm.cancelBindingEdge(e, false) })
 		}
 	}
 	if i.Source.Node != rm.tasks.Node && i.Target.Node == rm.tasks.Node && !e.TargetReady && (e.Origin != rm.tasks.Node || e.TargetRequested) {
@@ -681,7 +703,12 @@ func (rm *RelayManager) advanceBindingEdge(ctx context.Context, e relayManagedEd
 		e.Problem = ""
 		e.Next = time.Now().Add(3 * time.Second)
 		if managedEdgeTerminal(receipt.State) {
-			e.State = receipt.State
+			if receipt.State != "ready" {
+				rm.cancelBindingEdge(e, false)
+			}
+			if e.State != "ready" || receipt.State == "ready" {
+				e.State = receipt.State
+			}
 		} else {
 			e.State = "target_approval"
 		}
@@ -707,7 +734,12 @@ func (rm *RelayManager) advanceRemoteBinding(ctx context.Context, e relayManaged
 		e.Problem = ""
 		e.Next = time.Now().Add(3 * time.Second)
 		if managedEdgeTerminal(receipt.State) {
-			e.State = receipt.State
+			if receipt.State != "ready" {
+				rm.cancelBindingEdge(e, false)
+			}
+			if e.State != "ready" || receipt.State == "ready" {
+				e.State = receipt.State
+			}
 		} else {
 			e.State = "pending"
 		}
@@ -730,20 +762,60 @@ func (rm *RelayManager) syncBindingCancellation(ctx context.Context, e relayMana
 			return nil
 		}
 		current.CancelAttempts++
-		current.CancelPending = err != nil
-		if err == nil && receipt.State == "ready" {
+		confirmed := err == nil && (managedEdgeTerminal(receipt.State) || ok && peer.Generation != e.SentGeneration)
+		current.CancelPending = !confirmed
+		if confirmed && receipt.State == "ready" {
+			if current.Intent.Target.Node == rm.tasks.Node && rm.peers.CheckBindingExecution(current.Intent.Source.Node, current.Intent.Source.Project, current.Intent.Target.Project, current.Intent.Preset, current.Intent.ID) != nil {
+				// A receiver which already lost its grant cannot acknowledge ready.
+				s.Edges[e.Intent.ID] = current
+				return nil
+			}
 			current.State = "ready"
 			current.GrantCleanupPending = false
-		} else if err == nil {
+		} else if confirmed {
 			current.GrantCleanupPending = current.Intent.Target.Node == rm.tasks.Node && current.Intent.Source.Node != rm.tasks.Node
 		}
-		if err != nil {
+		if !confirmed {
 			current.Problem = "cancellation_unconfirmed"
 		} else {
 			current.Problem = ""
 		}
-		current.Next = time.Now().Add(time.Duration(1<<current.CancelAttempts) * time.Second)
+		current.Next = time.Now().Add(time.Duration(1<<min(current.CancelAttempts, 6)) * time.Second)
 		s.Edges[e.Intent.ID] = current
+		return nil
+	})
+}
+
+// A fresh authenticated connection starts another bounded reconciliation round.
+// Exhausted offline attempts remain durable; they never imply cancellation.
+func (rm *RelayManager) resumeBindingReconciliation(node string) error {
+	return rm.updateManagement(func(s *relayManagementState) error {
+		for id, e := range s.Edges {
+			if e.SentNode == node && (e.CancelPending || e.CommitPending) {
+				e.CancelAttempts, e.Next = 0, time.Time{}
+				s.Edges[id] = e
+			}
+		}
+		return nil
+	})
+}
+
+func (rm *RelayManager) retryBindingBatch(id string, owner relaypeer.Owner) error {
+	if err := rm.authorizeManagementRoute(owner); err != nil {
+		return err
+	}
+	return rm.updateManagement(func(s *relayManagementState) error {
+		batch, ok := s.Batches[id]
+		if !ok || batch.Owner != owner {
+			return errors.New("relay: batch owner mismatch")
+		}
+		for _, edgeID := range batch.Edges {
+			e := s.Edges[edgeID]
+			if e.CancelPending || e.CommitPending || e.GrantCleanupPending || e.SourceCleanupPending {
+				e.CancelAttempts, e.Next = 0, time.Time{}
+				s.Edges[edgeID] = e
+			}
+		}
 		return nil
 	})
 }

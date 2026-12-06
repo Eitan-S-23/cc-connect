@@ -56,3 +56,5 @@ jobs:
         run: bash .github/ci-command.sh relay-contracts go test -race -tags 'goolm,no_web' -count=1 -timeout 5m ./core ./platform/feishu ./config ./internal/relaypeer ./internal/relaytask ./agent/codex ./agent/claudecode -run 'Test(Relay|CUJ_Relay|PrivateChat|ConfigRelay|Update|Rich|Display|Pairing)'
       - name: Verify real Codex filesystem restrictions
         run: bash .github/relay-sandbox-check.sh
+      - name: Verify Agy conversation continuity and terminal events
+        run: bash .github/ci-command.sh agy-contracts go test -race -count=1 -timeout 2m ./agent/antigravity

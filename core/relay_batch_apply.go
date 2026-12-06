@@ -46,7 +46,7 @@ func bindingValueSnapshot(binding any) string {
 // The binding carries the intent ID, so recovery can recognize a committed
 // effect even if the following management-journal write failed.
 func (rm *RelayManager) recoverBindingEffect(e *relayManagedEdge) bool {
-	if e.SourceOwner == nil || e.Intent.Source.Node != rm.tasks.Node {
+	if e.State == "preview" || managedEdgeTerminal(e.State) || e.SourceOwner == nil || e.Intent.Source.Node != rm.tasks.Node {
 		return false
 	}
 	key := relaySourceKey(e.SourceOwner.Project, e.SourceOwner.Session)
@@ -74,19 +74,88 @@ func (rm *RelayManager) recoverBindingEffect(e *relayManagedEdge) bool {
 }
 
 func (rm *RelayManager) cancelBindingEdge(e *relayManagedEdge, sourceConfirmed bool) {
-	if rm.recoverBindingEffect(e) {
+	if managedEdgeTerminal(e.State) {
+		if sourceConfirmed && e.State != "ready" && e.CancelPending && e.Intent.Target.Node == rm.tasks.Node {
+			e.CancelPending, e.GrantCleanupPending, e.Problem = false, true, ""
+		}
 		return
 	}
-	if managedEdgeTerminal(e.State) {
+	if rm.recoverBindingEffect(e) {
 		return
 	}
 	e.State, e.CancelPending, e.Next = "cancelled", e.Submitted, time.Time{}
 	e.GrantCleanupPending = e.Intent.Target.Node == rm.tasks.Node && e.Intent.Source.Node != rm.tasks.Node
-	// A receiver coordinating the batch must first learn whether the remote
-	// source already committed its binding. Cancellation cannot undo that effect.
-	if e.GrantCleanupPending && e.Origin == rm.tasks.Node && e.Submitted && !sourceConfirmed {
-		e.GrantCleanupPending = false
+	if e.GrantCleanupPending {
+		e.CancelPending = false
+		// Every receiver must resolve a possibly committed source effect, even
+		// when its grant write succeeded but TargetReady was never journaled.
+		if !sourceConfirmed && (e.TargetPeerGeneration != "" || e.Submitted) {
+			e.GrantCleanupPending, e.CancelPending = false, true
+			e.SentNode = e.Intent.Source.Node
+			if e.TargetPeerGeneration != "" {
+				e.SentGeneration = e.TargetPeerGeneration
+			}
+		}
 	}
+	if e.CancelPending {
+		e.Problem = "cancellation_unconfirmed"
+	}
+}
+
+// Cleanup is journaled and serialized with commit/cancel transitions. It can
+// retry either store after a crash without deleting another intent's binding.
+func (rm *RelayManager) cleanupBindingEffects(id string) error {
+	return rm.updateManagement(func(s *relayManagementState) error {
+		e, ok := s.Edges[id]
+		if !ok || e.State == "ready" {
+			return nil
+		}
+		if e.GrantCleanupPending {
+			if err := rm.peers.RemoveBindingGrant(e.Intent.Source.Node, e.TargetPeerGeneration, id); err != nil {
+				return err
+			}
+			e.GrantCleanupPending, e.TargetReady = false, false
+		}
+		if e.SourceCleanupPending {
+			if err := rm.removeManagedSourceBinding(e); err != nil {
+				return err
+			}
+			e.SourceCleanupPending = false
+		}
+		s.Edges[id] = e
+		return nil
+	})
+}
+
+func (rm *RelayManager) removeManagedSourceBinding(e relayManagedEdge) error {
+	if e.SourceOwner == nil || e.Intent.Source.Node != rm.tasks.Node {
+		return nil
+	}
+	key := relaySourceKey(e.SourceOwner.Project, e.SourceOwner.Session)
+	if e.Intent.Target.Node == rm.tasks.Node {
+		return rm.updateLive(func(s *relayLiveState) error {
+			for project, b := range s.Links[key] {
+				if b.BindingID == e.Intent.ID {
+					delete(s.Links[key], project)
+				}
+			}
+			return nil
+		})
+	}
+	rm.peersMu.Lock()
+	defer rm.peersMu.Unlock()
+	next := rm.copyRemoteLocked()
+	changed := false
+	for name, b := range next.Bindings[key] {
+		if b.Node == e.Intent.Target.Node && b.Project == e.Intent.Target.Project && b.ManagedID == e.Intent.ID {
+			delete(next.Bindings[key], name)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return rm.saveRemoteLocked(next)
 }
 
 func (rm *RelayManager) prepareBindingSend(id string, peer relaypeer.Peer) error {
@@ -267,8 +336,10 @@ func (rm *RelayManager) syncBindingCommit(ctx context.Context, edge relayManaged
 		if err == nil && managedEdgeTerminal(receipt.State) {
 			e.CommitPending = false
 			e.State = receipt.State
+			e.SourceCleanupPending = receipt.State != "ready"
 		} else if ok && peer.Generation != edge.SentGeneration {
 			e.CommitPending, e.State = false, "unpaired"
+			e.SourceCleanupPending = true
 		} else {
 			e.Next = time.Now().Add(30 * time.Second)
 		}

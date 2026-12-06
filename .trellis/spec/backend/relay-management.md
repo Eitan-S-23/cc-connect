@@ -38,10 +38,27 @@ from a notification or from a newly created session. Clean the exact receiver
 grant on cancellation/expiry even if its ready checkpoint was lost. Do not remove
 other grants or silently undo an already effective source binding.
 
-When the coordinator is also the receiver, cancellation must wait for the
-source's outcome before removing the grant: the source may have saved its
-binding while the coordinator still shows pending. A ready source receipt
-preserves the grant. An unconfirmed cancellation retains that uncertainty.
+Every receiver, including one which also coordinates the batch, resolves the
+source's outcome before removing a possibly installed grant. The source may
+have saved its binding while the receiver still shows pending. Expiry and late
+rejection use the same transition. An authenticated late commit can complete an
+unconfirmed cancellation only while the exact grant still exists. A confirmed
+terminal receiver receipt removes only its matching ManagedID source binding.
+Cleanup shares the journal lock with completion, so a stale cleanup snapshot
+cannot remove a grant after another callback confirms ready.
+
+Cancellation gets four attempts per connection/retry round, never an unlimited
+poll loop. Exhaustion remains unconfirmed. Authenticated reconnect, explicit
+resume, or the owner's retry button restarts a bounded round. Receiving a
+terminal proposal also schedules the source's cancellation acknowledgement.
+Unpairing a third-party coordinator preserves independent committed links and
+their completion receipts; unfinished links still cancel at their real receiver.
+Local durable effect recovery runs before network backoff and never reopens a
+terminal edge. Preview edges cannot gain approval before batch confirmation.
+
+A ready source with CommitPending is effective but its batch remains pending
+until the receiver confirms completion. Cancellation receipts preserve that
+effective source; status cards distinguish pending synchronization from done.
 Completion RPC success is not a ready receipt: propagate receiver expiry or
 rejection, and recompute batch readiness if a previously ready edge changes.
 
@@ -77,6 +94,11 @@ original route, with a stable delivery identifier and bounded retries.
 | Coordinator cancels after source committed | Preserve effective grant after source confirmation |
 | Late completion returns expired/rejected | Reflect that terminal outcome, not success |
 | Proposal expiry after a partial target write | Retire the exact grant even without TargetReady |
+| Four failed cancel attempts, then resume/reconnect | Restart a bounded round; keep unconfirmed visible until a receipt |
+| Receiver expires after source save | Confirm the source before deleting its grant |
+| Unpair third-party coordinator | Preserve committed S -> T, cancel incomplete S -> T |
+| Pending journal with saved effect and delayed Next | Recover effect before network backoff |
+| Old approval on preview or terminal | Reject preview; never reopen terminal |
 | Paired peer lacks submit/request capability | Do not disclose arbitrary project metadata |
 | Broad sandbox returned for a restricted task | Reject before any model turn |
 | Ordinary chat remains privileged | Isolated task cannot reuse its session/config |

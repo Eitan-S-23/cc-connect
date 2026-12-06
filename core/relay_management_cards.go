@@ -64,11 +64,13 @@ func (e *Engine) bindingBatchCard(id string, owner relaypeer.Owner, selectedPage
 	if !ok || b.Owner != owner {
 		return nil, errors.New("relay: batch owner mismatch")
 	}
-	ready := 0
+	ready, reconciling := 0, false
 	for _, id := range b.Edges {
-		if state.Edges[id].State == "ready" {
+		if state.Edges[id].State == "ready" && !state.Edges[id].CommitPending {
 			ready++
 		}
+		edge := state.Edges[id]
+		reconciling = reconciling || edge.CancelPending || edge.CommitPending || edge.GrantCleanupPending || edge.SourceCleanupPending
 	}
 	cb := NewCard().Title(e.i18n.T("relay_batch"), "blue").Markdown(e.i18n.Tf("relay_batch_summary", len(b.Members), len(b.Edges), ready)).Note(e.i18n.T("relay_batch_scope"))
 	for _, removal := range b.Removals {
@@ -84,7 +86,11 @@ func (e *Engine) bindingBatchCard(id string, owner relaypeer.Owner, selectedPage
 	for _, id := range b.Edges[min(len(b.Edges), page*15):min(len(b.Edges), (page+1)*15)] {
 		edge := state.Edges[id]
 		status := e.i18n.T("relay_pending_both")
-		if edge.State == "ready" {
+		if edge.CancelPending {
+			status = e.i18n.T("relay_cancel_unconfirmed")
+		} else if edge.CommitPending || edge.GrantCleanupPending || edge.SourceCleanupPending {
+			status = e.i18n.T("relay_sync_pending")
+		} else if edge.State == "ready" {
 			status = e.i18n.T("relay_ready")
 		} else if managedEdgeTerminal(edge.State) {
 			status = relayStateText(e.i18n, edge.State)
@@ -98,6 +104,9 @@ func (e *Engine) bindingBatchCard(id string, owner relaypeer.Owner, selectedPage
 	}
 	if b.State != "cancelled" && ready < len(b.Edges) {
 		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_cancel_pending"), "cmd:/relay manage batch-cancel "+id))
+	}
+	if reconciling {
+		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_retry_sync"), "cmd:/relay manage batch-retry "+id))
 	}
 	if page > 0 {
 		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_previous"), fmt.Sprintf("cmd:/relay manage batch %s %d", id, page-1)))
@@ -286,13 +295,15 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 		} else if err == nil {
 			card, err = e.selectionCard(ctx, draft)
 		}
-	case "batch", "batch-confirm", "batch-cancel":
+	case "batch", "batch-confirm", "batch-cancel", "batch-retry":
 		validBatchArgs := len(args) == 2 || action == "batch" && len(args) == 3
 		if !validBatchArgs {
 			err = errors.New("relay: batch ID required")
 			break
 		}
-		if action != "batch" {
+		if action == "batch-retry" {
+			err = rm.retryBindingBatch(args[1], owner)
+		} else if action != "batch" {
 			err = rm.confirmBindingBatch(args[1], owner, action == "batch-cancel")
 		}
 		if err == nil {

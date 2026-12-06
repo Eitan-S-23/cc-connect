@@ -88,6 +88,8 @@ func (rm *RelayManager) pauseManagedPeer(node string, paused bool) error {
 	}
 	if paused {
 		rm.requestPeerTaskStops(node)
+	} else {
+		return rm.resumeBindingReconciliation(node)
 	}
 	return nil
 }
@@ -98,8 +100,13 @@ func (rm *RelayManager) unpairManagedPeer(node string) error {
 	}
 	if err := rm.updateManagement(func(s *relayManagementState) error {
 		for id, edge := range s.Edges {
-			if edge.Origin == node || edge.Intent.Source.Node == node || edge.Intent.Target.Node == node {
+			if edge.Intent.Source.Node == node || edge.Intent.Target.Node == node {
 				edge.State, edge.CancelPending, edge.CommitPending = "unpaired", false, false
+				edge.SourceCleanupPending = edge.Intent.Source.Node == rm.tasks.Node
+				s.Edges[id] = edge
+			} else if edge.Origin == node {
+				// A third-party coordinator does not own an effective S -> T link.
+				rm.cancelBindingEdge(&edge, false)
 				s.Edges[id] = edge
 			}
 		}

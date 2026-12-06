@@ -1,0 +1,104 @@
+package antigravity
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/chenhg5/cc-connect/core"
+)
+
+func TestAgyStreamConversationSurvivesFailedTurnAndRestart(t *testing.T) {
+	if mode := os.Getenv("CC_AGY_STREAM_FIXTURE"); mode != "" {
+		if i := slices.Index(os.Args, "--output-format"); i < 0 || os.Args[i+1] != "stream-json" {
+			os.Exit(2)
+		}
+		if os.Args[len(os.Args)-1] == "retry" {
+			if i := slices.Index(os.Args, "--conversation"); i < 0 || os.Args[i+1] != "exact-conversation" {
+				os.Exit(2)
+			}
+			fmt.Println(`{"event":"init","conversation_id":"exact-conversation"}`)
+			fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"exact-conversation","step_type":"agent_response","text_delta":"continued"}}`)
+			fmt.Println(`{"event":"result","result":{"conversation_id":"exact-conversation","status":"SUCCESS","response":"continued","usage":{"input_tokens":3,"output_tokens":2,"cache_read_tokens":1}}}`)
+			os.Exit(0)
+		}
+		fmt.Println(`{"event":"init","conversation_id":"exact-conversation"}`)
+		fmt.Println(`{"event":"result","result":{"conversation_id":"exact-conversation","status":"ERROR","error":"upstream EOF"}}`)
+		if mode == "exit-error" {
+			os.Exit(3)
+		}
+		os.Exit(0)
+	}
+	for _, mode := range []string{"exit-error", "result-error"} {
+		t.Run(mode, func(t *testing.T) {
+			create := func(id string) *antigravitySession {
+				s, err := newAntigravitySession(context.Background(), os.Args[0], []string{"-test.run=^TestAgyStreamConversationSurvivesFailedTurnAndRestart$", "--"}, t.TempDir(), "", "plan", id, []string{"CC_AGY_STREAM_FIXTURE=" + mode}, 5*time.Second)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = s.Close() })
+				return s
+			}
+			s := create("")
+			if err := s.Send("first", "", nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			terminal := collectTurnTerminalEvents(t, s)
+			if len(terminal) != 1 || terminal[0].Type != core.EventError || terminal[0].SessionID != "exact-conversation" || s.CurrentSessionID() != "exact-conversation" {
+				t.Fatalf("lost native identity on failure: %+v, session=%q", terminal, s.CurrentSessionID())
+			}
+			restarted := create(s.CurrentSessionID())
+			if err := restarted.Send("retry", "", nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			var text strings.Builder
+			deadline := time.After(5 * time.Second)
+			for {
+				select {
+				case e := <-restarted.Events():
+					if e.Type == core.EventText {
+						text.WriteString(e.Content)
+					}
+					if e.Type == core.EventError {
+						t.Fatal(e.Error)
+					}
+					if e.Type == core.EventResult {
+						if text.String() != "continued" || e.InputTokens != 3 || e.OutputTokens != 2 || e.CacheReadInputTokens != 1 {
+							t.Fatalf("incorrect stream result: %q %+v", text.String(), e)
+						}
+						return
+					}
+				case <-deadline:
+					t.Fatal("retry did not complete")
+				}
+			}
+		})
+	}
+}
+
+func TestAgyStreamRejectsTruncationAndWrongConversation(t *testing.T) {
+	s, err := newAntigravitySession(context.Background(), "unused", nil, t.TempDir(), "", "plan", "expected", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	stream := agyTurnStream{session: s}
+	if err := stream.line([]byte(`{"event":"init","conversation_id":"expected"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := stream.terminal(); got.Type != core.EventError {
+		t.Fatal("truncated stream reported success")
+	}
+	if err := stream.line([]byte(`{"event":"step_update","step_update":{"conversation_id":"other","step_type":"agent_response","text_delta":"private text"}}`)); err == nil {
+		t.Fatal("accepted a different conversation")
+	}
+	select {
+	case e := <-s.Events():
+		t.Fatalf("unexpected foreign output: %+v", e)
+	default:
+	}
+}

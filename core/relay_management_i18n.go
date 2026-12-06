@@ -5,6 +5,9 @@ func relayWords(en, zh, tw, ja, es string) map[Language]string {
 }
 
 var relayManagementMessages = map[MsgKey]map[Language]string{
+	"relay_cancel_unconfirmed":            relayWords("Cancellation requested; outcome unconfirmed", "已请求取消，结果待确认", "已要求取消，結果待確認", "取消要求済み・結果未確認", "Cancelacion solicitada; resultado sin confirmar"),
+	"relay_sync_pending":                  relayWords("Synchronizing relationship state", "正在同步关系状态", "正在同步關係狀態", "関係の状態を同期中", "Sincronizando el estado del vinculo"),
+	"relay_retry_sync":                    relayWords("Retry synchronization", "重试同步", "重試同步", "同期を再試行", "Reintentar sincronizacion"),
 	"relay_bind_first":                    relayWords("Choose and bind a project before dispatching a task.", "请先选择并绑定项目，再派发协作任务。", "請先選擇並綁定專案，再派發協作工作。", "先にプロジェクトを関連付けてください。", "Primero selecciona y vincula un proyecto."),
 	"relay_task_message":                  relayWords("Task instructions", "任务要求", "工作要求", "タスク内容", "Instrucciones"),
 	"relay_dispatch":                      relayWords("Dispatch task", "派发任务", "派發工作", "タスクを送信", "Enviar tarea"),

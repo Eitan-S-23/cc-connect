@@ -72,7 +72,9 @@ click or visual acceptance.
 
 At most 12 projects (132 directed edges) are accepted per batch. Each poll handles
 at most 16 edges within an eight-second budget. Cancellations synchronize at most
-four times; notifications make at most five attempts. Management retains at most
+four times per connection/retry round; authenticated reconnect, explicit resume
+or the owner's retry action starts another bounded round. Exhaustion stays
+unconfirmed. Notifications make at most five attempts. Management retains at most
 256 local batches and 2048 edges and reports a limit instead of silently deleting
 history or accepting unbounded work.
 
@@ -82,11 +84,24 @@ the journal checkpoint fails. A restored source binding must restore its pending
 receiver confirmation as well. Expiry/cancellation removes the intent's exact
 receiver grant even if the target-ready checkpoint was lost; unrelated grants
 are preserved. Failed persistence must not publish new consent in memory.
-When the coordinator is also the receiver, cancellation first asks whether the
+For every receiver, cancellation, expiry and late rejection first ask whether the
 source has already committed. A completed source relationship keeps its grant;
 an offline source leaves cancellation explicitly unconfirmed. Completion RPCs
 must inspect the actual receiver state rather than treating any successful RPC
-as a successful binding.
+as a successful binding. A terminal receiver receipt cleans only the matching
+source binding. Unpairing a third-party coordinator preserves independent
+completed relationships and finishes cleanup of incomplete ones. Terminal edges
+cannot be reopened by old callbacks; durable effect recovery precedes backoff.
+
+## Agy conversation continuity
+
+The Agy adapter now consumes native stream-json output and saves the exact
+conversation ID from this process before reporting either success or failure.
+It no longer guesses a conversation from Gemini-style JSONL directories. Retry
+and subsequent human/relay turns pass that ID with --conversation. An upstream
+HTTP 500/EOF remains an execution error; delivery or caller wait expiry is not
+proof of model failure. The stream keeps one terminal event, rejects mismatched
+conversation IDs and does not duplicate the final response after text deltas.
 
 ## Verification record
 

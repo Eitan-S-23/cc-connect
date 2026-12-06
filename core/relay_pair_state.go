@@ -296,6 +296,9 @@ func (rm *RelayManager) notifyPeerConnected(node string) {
 		}
 	}
 	rm.peersMu.Unlock()
+	if err := rm.resumeBindingReconciliation(node); err != nil {
+		slog.Warn("relay: cannot resume binding reconciliation", "error", err)
+	}
 	for _, p := range requests {
 		rm.notifyPairOutcome(p)
 	}

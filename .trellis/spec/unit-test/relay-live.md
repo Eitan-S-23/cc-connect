@@ -41,7 +41,12 @@ the pre-effect checkpoint to simulate a crash between the two durable stores.
 Check that cancellation and expiry remove only the intent's exact grant even
 when `TargetReady` was never checkpointed. Test the coordinator-as-receiver
 case over a real TLS connection; checking only isolated state transitions misses
-its different request origin.
+its different request origin. Include four failed cancellation attempts followed
+by a managed resume, a late source commit, expiry after the source effect, and
+third-party coordinator unpairing both before and after the source effect.
+Assert actual grant/binding presence as well as visible cancellation uncertainty.
+Backoff must not delay local recovery and old actions must not resurrect terminal
+edges. Preview approval must fail before any independent consent is recorded.
 
 For asynchronous Cron API tests, a result message does not mean `MarkRun` has
 finished writing. Read `LastRun` under the CronStore lock and wait for durable

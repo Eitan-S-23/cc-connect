@@ -4,14 +4,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -80,21 +78,6 @@ func (as *antigravitySession) Send(prompt string, messageID string, images []cor
 
 	if !as.alive.Load() {
 		return fmt.Errorf("session is closed")
-	}
-
-	// Capture existing chat logs so we can identify a new session on first turn
-	preEntries := make(map[string]bool)
-	homeDir, err := os.UserHomeDir()
-	if err == nil {
-		slug := antigravityProjectSlug(as.workDir)
-		chatsDir := filepath.Join(homeDir, ".gemini", "tmp", slug, "chats")
-		if entries, err := os.ReadDir(chatsDir); err == nil {
-			for _, entry := range entries {
-				if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".jsonl") {
-					preEntries[entry.Name()] = true
-				}
-			}
-		}
 	}
 
 	// Save images and files into the workspace
@@ -207,7 +190,7 @@ func (as *antigravitySession) Send(prompt string, messageID string, images []cor
 	as.wg.Add(1)
 	go func() {
 		defer cancel()
-		as.readLoop(ctx, cancel, cmd, stdout, &stderrBuf, append(imageRefs, fileRefs...), preEntries, time.Now())
+		as.readLoop(ctx, cancel, cmd, stdout, &stderrBuf, append(imageRefs, fileRefs...))
 	}()
 
 	return nil
@@ -217,6 +200,7 @@ func (as *antigravitySession) buildAntigravityArgs(chatID string, isResume bool,
 	// Prepend extra args from cmd so wrappers like "timeout 3600 agy" work.
 	// Keep "-p <prompt>" at the very end because agy consumes the immediate next arg.
 	args := append([]string{}, as.extraArgs...)
+	args = append(args, "--output-format", "stream-json")
 	if agyConfigDir != "" {
 		// Antigravity currently names this compatibility flag --gemini_dir.
 		args = append(args, "--gemini_dir="+agyConfigDir, "--print-timeout=24h")
@@ -240,10 +224,11 @@ func (as *antigravitySession) buildAntigravityArgs(chatID string, isResume bool,
 	return args
 }
 
-func (as *antigravitySession) readLoop(ctx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, stdout io.ReadCloser, stderrBuf *bytes.Buffer, tempFiles []string, preEntries map[string]bool, sendStartedAt time.Time) {
+func (as *antigravitySession) readLoop(ctx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, stdout io.ReadCloser, stderrBuf *bytes.Buffer, tempFiles []string) {
 	defer as.EndRetryWork()
 	defer as.wg.Done()
 	var readErr error
+	stream := agyTurnStream{session: as}
 	defer func() {
 		for _, f := range tempFiles {
 			_ = os.Remove(f)
@@ -254,41 +239,18 @@ func (as *antigravitySession) readLoop(ctx context.Context, cancel context.Cance
 			waitErr = ctx.Err()
 		}
 
-		// Detect conversation ID if this was the first turn of a fresh session.
-		// agy may flush the chat file only while the process is exiting, so wait
-		// for process reaping before scanning the chat directory.
-		if as.CurrentSessionID() == "" {
-			var sid string
-			for attempt := 0; attempt < 15; attempt++ {
-				sid = as.detectNewSessionID(preEntries, sendStartedAt)
-				if sid != "" {
-					break
-				}
-				time.Sleep(20 * time.Millisecond)
-			}
-			if sid != "" {
-				as.chatID.Store(sid)
-				slog.Debug("antigravitySession: detected session ID", "session_id", sid)
-				// Emit an EventText carrying the session ID back to core.
-				select {
-				case as.events <- core.Event{Type: core.EventText, SessionID: sid}:
-				case <-as.ctx.Done():
-				}
-			}
-		}
-
-		terminal := core.Event{Type: core.EventResult, SessionID: as.CurrentSessionID(), Done: true}
+		terminal := stream.terminal()
 		switch {
 		case readErr != nil:
 			slog.Error("antigravitySession: read error", "error", readErr)
-			terminal = core.Event{Type: core.EventError, Error: fmt.Errorf("read stdout: %w", readErr)}
+			terminal = core.Event{Type: core.EventError, SessionID: as.CurrentSessionID(), Error: fmt.Errorf("read stdout: %w", readErr)}
 		case waitErr != nil:
 			stderrMsg := strings.TrimSpace(stderrBuf.String())
 			if stderrMsg == "" {
 				stderrMsg = fmt.Sprintf("antigravity CLI failed: %v", waitErr)
 			}
 			slog.Error("antigravitySession: process failed", "error", waitErr, "stderr", stderrMsg)
-			terminal = core.Event{Type: core.EventError, Error: fmt.Errorf("%s", stderrMsg)}
+			terminal = core.Event{Type: core.EventError, SessionID: as.CurrentSessionID(), Error: fmt.Errorf("%s", stderrMsg)}
 		}
 
 		select {
@@ -302,104 +264,19 @@ func (as *antigravitySession) readLoop(ctx context.Context, cancel context.Cance
 		_ = stdout.Close()
 	}()
 
-	reader := bufio.NewReader(stdout)
-	buf := make([]byte, 1024)
-
-	for {
-		n, err := reader.Read(buf)
-		if n > 0 {
-			text := string(buf[:n])
-			select {
-			case as.events <- core.Event{Type: core.EventText, Content: text}:
-			case <-as.ctx.Done():
-				return
-			}
-		}
-		if err != nil {
-			if err != io.EOF && ctx.Err() == nil {
-				readErr = err
-				// Stop the child before waiting; it may still be writing to stdout.
-				cancel()
-			}
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 64*1024), 8*1024*1024)
+	for scanner.Scan() {
+		if err := stream.line(scanner.Bytes()); err != nil {
+			readErr = err
+			cancel()
 			return
 		}
 	}
-}
-
-func (as *antigravitySession) detectNewSessionID(preEntries map[string]bool, sendStartedAt time.Time) string {
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		return ""
+	if err := scanner.Err(); err != nil && ctx.Err() == nil {
+		readErr = err
+		cancel()
 	}
-	slug := antigravityProjectSlug(as.workDir)
-	chatsDir := filepath.Join(homeDir, ".gemini", "tmp", slug, "chats")
-
-	entries, err := os.ReadDir(chatsDir)
-	if err != nil {
-		return ""
-	}
-
-	type candidate struct {
-		sessionID string
-		modTime   time.Time
-		diff      time.Duration
-	}
-	var candidates []candidate
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
-			continue
-		}
-		if preEntries[entry.Name()] {
-			continue
-		}
-		info, err := entry.Info()
-		if err != nil {
-			continue
-		}
-		mod := info.ModTime()
-		if !sendStartedAt.IsZero() && mod.Before(sendStartedAt.Add(-2*time.Second)) {
-			continue
-		}
-
-		fpath := filepath.Join(chatsDir, entry.Name())
-		file, err := os.Open(fpath)
-		if err != nil {
-			continue
-		}
-		scanner := bufio.NewScanner(file)
-		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-		if scanner.Scan() {
-			var sf struct {
-				SessionID string `json:"sessionId"`
-			}
-			if json.Unmarshal([]byte(scanner.Text()), &sf) == nil && sf.SessionID != "" {
-				diff := time.Duration(0)
-				if !sendStartedAt.IsZero() {
-					if mod.After(sendStartedAt) {
-						diff = mod.Sub(sendStartedAt)
-					} else {
-						diff = sendStartedAt.Sub(mod)
-					}
-				}
-				candidates = append(candidates, candidate{
-					sessionID: sf.SessionID,
-					modTime:   mod,
-					diff:      diff,
-				})
-			}
-		}
-		_ = file.Close()
-	}
-	if len(candidates) == 0 {
-		return ""
-	}
-	sort.Slice(candidates, func(i, j int) bool {
-		if candidates[i].diff == candidates[j].diff {
-			return candidates[i].modTime.After(candidates[j].modTime)
-		}
-		return candidates[i].diff < candidates[j].diff
-	})
-	return candidates[0].sessionID
 }
 
 func (as *antigravitySession) RespondPermission(requestID string, result core.PermissionResult) error {

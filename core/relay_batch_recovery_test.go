@@ -187,12 +187,11 @@ func TestRelayBatchCoordinatorReceiverAcceptsSourceCancellation(t *testing.T) {
 	if batchState(t, source).Edges[id].CancelPending || edge.State != "cancelled" || !edge.GrantCleanupPending {
 		t.Fatal("coordinator rejected its source's cancellation or retained approval")
 	}
-	// A lost grant-completion checkpoint must not leave an expired grant active.
+	// A lost grant-completion checkpoint must not prevent confirmed cleanup.
 	if err := target.updateManagement(func(s *relayManagementState) error {
 		e := s.Edges[id]
-		e.State, e.TargetReady, e.GrantCleanupPending = "pending", false, false
+		e.TargetReady = false
 		e.CancelPending = false
-		e.Intent.Expires = time.Now().Add(-time.Second)
 		e.Next = time.Time{}
 		s.Edges[id] = e
 		return nil
@@ -212,7 +211,7 @@ func TestRelayBatchCoordinatorReceiverAcceptsSourceCancellation(t *testing.T) {
 	}
 	target.managementPollMu.Lock()
 	if !cleaned {
-		t.Fatal("expiry left a grant active after its journal checkpoint was lost")
+		t.Fatal("cancellation left a grant active after its journal checkpoint was lost")
 	}
 }
 
@@ -268,5 +267,11 @@ func TestRelayBatchCoordinatorCancellationPreservesCommittedSource(t *testing.T)
 	edge = batchState(t, source).Edges[id]
 	if edge.State != "expired" || edge.CommitPending {
 		t.Fatal("source treated the receiver's expired state as a ready acknowledgement")
+	}
+	if err := source.cleanupBindingEffects(id); err != nil {
+		t.Fatal(err)
+	}
+	if hasManagedTestBinding(source, id) {
+		t.Fatal("receiver terminal receipt retained the source binding")
 	}
 }

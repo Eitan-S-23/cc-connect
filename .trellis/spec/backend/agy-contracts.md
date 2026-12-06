@@ -32,6 +32,16 @@ for the default regressions.
   own probe. Discovery does not change the selected model or reasoning level.
 - Pass the resolved model ID in `--model` on both fresh and resumed turns, not
   the display alias or the provider's default when a model was selected.
+- Run turns with `--output-format stream-json`. Read `conversation_id` from
+  this subprocess's `init`/`step_update`/`result` records and publish it before
+  completion, including failed turns. Never select a conversation by scanning
+  a shared directory or its most recent file: native Agy uses SQLite state under
+  `antigravity-cli`, not the Gemini JSONL layout.
+- Forward `agent_response.text_delta` once; the final `response` supplies only
+  an unstreamed suffix. Reap the process before the single terminal event. A
+  structured ERROR, truncated stream or mismatched conversation cannot become
+  success just because the exit status is zero. Preserve identity on errors so
+  user and relay retries both resume the same conversation.
 
 | Condition | Required result |
 | --- | --- |
