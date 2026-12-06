@@ -251,7 +251,8 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 			card, err = e.selectionCard(ctx, draft)
 		}
 	case "batch", "batch-confirm", "batch-cancel":
-		if len(args) != 2 && !(action == "batch" && len(args) == 3) {
+		validBatchArgs := len(args) == 2 || action == "batch" && len(args) == 3
+		if !validBatchArgs {
 			err = errors.New("relay: batch ID required")
 			break
 		}

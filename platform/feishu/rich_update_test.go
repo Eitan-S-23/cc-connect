@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/chenhg5/cc-connect/core"
 	lark "github.com/larksuite/oapi-sdk-go/v3"
@@ -36,7 +37,7 @@ func TestRichStreamTimestampFollowsSuccessfulContentAndStopsAtFinal(t *testing.T
 	defer server.Close()
 	p := &Platform{client: lark.NewClient("rich-test", "fixture", lark.WithOpenBaseUrl(server.URL), lark.WithHttpClient(server.Client()))}
 	h := &feishuPreviewHandle{cardID: "fixture"}
-	if err := p.StreamRichCardTextWithStatus(context.Background(), h, "body", "Last updated: 01:02:03"); !errors.Is(err, core.ErrPreviewUpdateSkipped) {
+	if err := p.StreamRichCardTextWithStatus(context.Background(), h, "body", func(time.Time) string { t.Error("rate-limited content advanced timestamp"); return "unexpected" }); !errors.Is(err, core.ErrPreviewUpdateSkipped) {
 		t.Fatalf("rate limit looked like success: %v", err)
 	}
 	mu.Lock()
@@ -45,7 +46,7 @@ func TestRichStreamTimestampFollowsSuccessfulContentAndStopsAtFinal(t *testing.T
 	}
 	rateLimited = false
 	mu.Unlock()
-	if err := p.StreamRichCardTextWithStatus(context.Background(), h, "body", "Last updated: 01:02:04"); err != nil {
+	if err := p.StreamRichCardTextWithStatus(context.Background(), h, "body", func(time.Time) string { return "Last updated: 01:02:04" }); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/chenhg5/cc-connect/internal/relaypeer"
@@ -312,6 +313,16 @@ func (e *Engine) relayPairError(err error) string {
 	var detail *relaypeer.Error
 	if errors.As(err, &detail) {
 		return e.i18n.T(MsgKey("relay_error_" + detail.Kind))
+	}
+	for _, item := range []struct{ match, key string }{
+		{"not authorized", "relay_permission_needed"}, {"explicitly denied", "relay_permission_needed"},
+		{"cannot enforce", "relay_boundary_unavailable"}, {"does not support", "relay_boundary_unavailable"}, {"unsupported execution", "relay_boundary_unavailable"},
+		{"inbox changed", "relay_inbox_changed"}, {"direct connection", "relay_pair_required"},
+		{"stale selection", "relay_old_form"}, {"old form", "relay_old_form"}, {"peer paused", "relay_paused_hint"},
+	} {
+		if strings.Contains(err.Error(), item.match) {
+			return e.i18n.T(MsgKey(item.key))
+		}
 	}
 	return e.i18n.Tf(MsgError, err)
 }

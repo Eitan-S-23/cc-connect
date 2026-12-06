@@ -125,7 +125,7 @@ type RichCardTextStreamer interface {
 
 // RichCardStatusStreamer commits content before updating its visible timestamp.
 type RichCardStatusStreamer interface {
-	StreamRichCardTextWithStatus(ctx context.Context, previewHandle any, fullText, status string) error
+	StreamRichCardTextWithStatus(ctx context.Context, previewHandle any, fullText string, status func(time.Time) string) error
 }
 
 // PreviewStarter is an optional interface for platforms that can initiate a

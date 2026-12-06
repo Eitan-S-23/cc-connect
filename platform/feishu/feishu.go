@@ -5162,10 +5162,10 @@ func (p *Platform) createCardEntity(ctx context.Context, cardJSON string) (strin
 // via the inline-card-JSON fallback path; engine should fall back to full-card
 // Patch).
 func (p *Platform) StreamRichCardText(ctx context.Context, previewHandle any, fullText string) error {
-	return p.StreamRichCardTextWithStatus(ctx, previewHandle, fullText, "")
+	return p.StreamRichCardTextWithStatus(ctx, previewHandle, fullText, nil)
 }
 
-func (p *Platform) StreamRichCardTextWithStatus(ctx context.Context, previewHandle any, fullText, status string) error {
+func (p *Platform) StreamRichCardTextWithStatus(ctx context.Context, previewHandle any, fullText string, status func(time.Time) string) error {
 	h, ok := previewHandle.(*feishuPreviewHandle)
 	if !ok {
 		return fmt.Errorf("%s: StreamRichCardText: invalid preview handle type %T", p.tag(), previewHandle)
@@ -5186,8 +5186,8 @@ func (p *Platform) StreamRichCardTextWithStatus(ctx context.Context, previewHand
 	if err := p.streamRichElementLocked(ctx, h, richCardMainTextElementID, fullText); err != nil {
 		return err
 	}
-	if status != "" {
-		return p.streamRichElementLocked(ctx, h, "rich_update_time", status)
+	if status != nil {
+		return p.streamRichElementLocked(ctx, h, "rich_update_time", status(time.Now()))
 	}
 	return nil
 }

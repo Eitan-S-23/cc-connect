@@ -6133,7 +6133,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 									streamBody := resolveRichCardMarkdown(partialText, false)
 									var streamErr error
 									if statusStreamer, ok := p.(RichCardStatusStreamer); ok && e.replyFooterEnabled {
-										streamErr = statusStreamer.StreamRichCardTextWithStatus(e.ctx, cardMessageID, streamBody, e.updatedTimeFooter(turnStart, time.Now()))
+										streamErr = statusStreamer.StreamRichCardTextWithStatus(e.ctx, cardMessageID, streamBody, func(updated time.Time) string { return e.updatedTimeFooter(turnStart, updated) })
 									} else {
 										streamErr = streamer.StreamRichCardText(e.ctx, cardMessageID, streamBody)
 									}
