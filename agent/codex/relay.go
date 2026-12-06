@@ -26,9 +26,10 @@ func (a *Agent) NewRelayExecutionAgent(preset string) (core.Agent, error) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	mode := "relay-readonly"
-	if preset == core.RelayWorkspace {
+	switch preset {
+	case core.RelayWorkspace:
 		mode = "full-auto"
-	} else if preset == core.RelayFullAccess {
+	case core.RelayFullAccess:
 		mode = "yolo"
 	}
 	providers := append([]core.ProviderConfig(nil), a.providers...)

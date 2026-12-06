@@ -5212,6 +5212,9 @@ func (p *Platform) streamRichElementLocked(ctx context.Context, h *feishuPreview
 	if apiResp == nil {
 		return fmt.Errorf("%s: stream rich card text: empty response", p.tag())
 	}
+	if apiResp.StatusCode == http.StatusTooManyRequests {
+		return core.ErrPreviewUpdateSkipped
+	}
 	if apiResp.StatusCode != http.StatusOK {
 		return fmt.Errorf("%s: stream rich card text: HTTP status %d", p.tag(), apiResp.StatusCode)
 	}
@@ -5766,7 +5769,7 @@ func (e *feishuCardAPIError) Is(target error) bool {
 	}
 	switch target {
 	case errFeishuCardRateLimited:
-		return e.Code == 230020
+		return e.Code == 230020 || e.Code == 99991400
 	case errFeishuCardTableLimit:
 		return e.Code == 230099 && e.SubCode == 11310 && strings.Contains(strings.ToLower(e.Msg), "table number over limit")
 	default:

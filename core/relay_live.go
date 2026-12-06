@@ -341,7 +341,11 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *rel
 	reservationOwned = false
 	go func() {
 		if turn.request.Preset != "" {
-			defer agent.Stop()
+			defer func() {
+				if err := agent.Stop(); err != nil {
+					slog.Warn("relay: isolated agent cleanup failed", "error", err)
+				}
+			}()
 			defer e.stopInteractiveSessionSilently(key)
 		}
 		ownsReservation := true

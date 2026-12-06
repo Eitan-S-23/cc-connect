@@ -365,7 +365,9 @@ func (rm *RelayManager) handleBindingControl(c *relaypeer.Connection, op string,
 			if i.ID != bindingIntentID(i) || i.Source == i.Target || !relaypeer.ValidAlias(i.Source.Project) || !relaypeer.ValidAlias(i.Target.Project) || !time.Now().Before(i.Expires) || i.Expires.After(time.Now().Add(25*time.Hour)) || !slices.Contains([]string{RelayReadOnly, RelayWorkspace, RelayFullAccess}, i.Preset) {
 				return errors.New("relay: invalid binding proposal")
 			}
-			if !(i.Coordinator == c.Node && i.Source.Node == rm.tasks.Node) && !(i.Source.Node == c.Node && i.Target.Node == rm.tasks.Node) {
+			fromCoordinator := i.Coordinator == c.Node && i.Source.Node == rm.tasks.Node
+			fromSource := i.Source.Node == c.Node && i.Target.Node == rm.tasks.Node
+			if !fromCoordinator && !fromSource {
 				return errors.New("relay: binding proposal is outside this direct connection")
 			}
 			req.ID = i.ID

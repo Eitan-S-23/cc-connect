@@ -629,10 +629,11 @@ func (rm *RelayManager) pollRemote() {
 		var result relayWireResult
 		op := "query"
 		req := relayWireRequest{Source: t.SourceProject, Target: t.TargetProject, ID: t.ID}
-		if t.State == "submitting" {
+		switch t.State {
+		case "submitting":
 			op = "fence_query"
 			req.Task = t.Request
-		} else if t.State == "stop_requested" {
+		case "stop_requested":
 			op = "stop"
 		}
 		err := peers.Call(ctx, t.TargetNode, op, req, &result)

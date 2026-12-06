@@ -351,7 +351,19 @@ func TestRelayPairDefaultsAndInstanceAdministratorIsolation(t *testing.T) {
 	if values["scope_mode"] != "projects" || values["operations"] != "submit,query,stop,input,artifact" || values["target_project"] != "b" || values["alias"] != "remote" {
 		t.Fatal("request defaults missing or excessive", values)
 	}
+	draftID := form.ID
 	f.rm.SetInstanceAdmins([]RelayInstanceAdmin{{Project: "b", Platform: "test", User: "admin"}})
+	f.b.openPeerForm(p, msg, "request", invite, "")
+	form = providerFormFromCard(t, p.lastCard(t))
+	for _, field := range form.Fields {
+		values[field.Name] = field.DefaultValue
+	}
+	if form.ID != draftID || values["scope_mode"] != "projects" || values["direction"] != "forward" {
+		t.Fatal("reopening a draft silently expanded its authorization", values)
+	}
+	f.rm.peersMu.Lock()
+	f.rm.removePeerFormLocked(draftID)
+	f.rm.peersMu.Unlock()
 	f.b.openPeerForm(p, msg, "request", invite, "")
 	form = providerFormFromCard(t, p.lastCard(t))
 	for _, field := range form.Fields {

@@ -53,4 +53,4 @@ jobs:
       - name: Validate formatting
         run: test -z "$(gofmt -l core/relay*.go core/display*.go core/updater.go core/updater_retry_test.go core/streaming.go internal/relaypeer/*.go internal/relaytask/*.go agent/codex/*.go core/session.go core/cuj_test.go core/engine.go core/i18n.go core/auto_retry.go core/webhook.go core/interfaces.go core/message.go core/notify.go config/config.go config/config_test.go platform/feishu/relay_live_test.go platform/feishu/rich_update_test.go platform/feishu/feishu.go cmd/cc-connect/main.go)"
       - name: Verify delegation, legacy relay and platform callbacks
-        run: go test -race -tags 'goolm,no_web' -count=1 -timeout 5m ./core ./platform/feishu ./config ./internal/relaypeer ./internal/relaytask ./agent/codex -run 'Test(Relay|CUJ_Relay|PrivateChat|ConfigRelay|Update|Rich|Display|Pairing)'
+        run: bash .github/ci-command.sh relay-contracts go test -race -tags 'goolm,no_web' -count=1 -timeout 5m ./core ./platform/feishu ./config ./internal/relaypeer ./internal/relaytask ./agent/codex -run 'Test(Relay|CUJ_Relay|PrivateChat|ConfigRelay|Update|Rich|Display|Pairing)'

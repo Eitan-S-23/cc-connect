@@ -32,7 +32,7 @@ func TestUpdateInterruptedDownloadRetriesWholeTrustedRequest(t *testing.T) {
 		if r.URL.String() != "https://api.example.invalid/repos/owner/repo/releases/assets/1" {
 			t.Fatal("retry moved to a different origin")
 		}
-		var body io.ReadCloser = io.NopCloser(strings.NewReader("complete"))
+		body := io.NopCloser(strings.NewReader("complete"))
 		if calls < 3 {
 			body = &truncatedUpdateBody{}
 		}
