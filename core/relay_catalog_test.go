@@ -38,6 +38,70 @@ func TestRelayBindOpensNativeProjectSelection(t *testing.T) {
 	}
 }
 
+func TestRelayDeselectionRemovesOnlyPreviewedChatBinding(t *testing.T) {
+	f := newLiveFixture(t)
+	f.setup()
+	owner := relaypeer.Owner{Project: "a", Platform: "test", Session: "test:a-chat:admin", User: "admin"}
+	f.a.sessions.GetOrCreateActive(owner.Session)
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	draft, err := f.rm.selectionDraft(owner)
+	if err != nil || len(draft.Selected) != 1 {
+		t.Fatalf("existing binding not selected: %+v %v", draft, err)
+	}
+	draft.Selected = nil
+	batch, err := f.rm.createSelectionBatch(draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.rm.liveTargets("a", owner.Session)) != 1 {
+		t.Fatal("preview already removed binding")
+	}
+	if err = f.rm.confirmBindingBatch(batch.ID, owner, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.rm.liveTargets("a", owner.Session)) != 0 {
+		t.Fatal("confirmed deselection did not remove binding")
+	}
+	f.rm.mu.RLock()
+	_, inbox := f.rm.live.Inboxes["b"]
+	f.rm.mu.RUnlock()
+	if !inbox {
+		t.Fatal("removing one chat binding removed receiver inbox")
+	}
+	if err = f.rm.confirmBindingBatch(batch.ID, owner, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRelaySelectionOmitsUnsupportedLocalExecutionPresets(t *testing.T) {
+	f := newLiveFixture(t)
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	owner := relaypeer.Owner{Project: "a", Platform: "test", Session: "test:a-chat:admin", User: "admin"}
+	draft, err := f.rm.selectionDraft(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft.Selected = []relayProjectRef{{Node: f.rm.tasks.Node, Project: "b"}}
+	card, err := f.a.selectionCard(context.Background(), draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := providerFormFromCard(t, card)
+	for _, field := range form.Fields {
+		if field.Name == "preset" {
+			for _, option := range field.Options {
+				if option.Value != "blocked" {
+					t.Fatal("unsupported boundary offered", option.Value)
+				}
+			}
+		}
+	}
+}
+
 func TestRelaySelectionSavesBeforeNavigationAndRejectsStaleActor(t *testing.T) {
 	f := newLiveFixture(t)
 	if err := f.rm.ensurePeers(); err != nil {

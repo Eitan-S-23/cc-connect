@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,13 +24,14 @@ func (e *Engine) relayHomeCard(owner relaypeer.Owner) *Card {
 			pending++
 		}
 	}
-	for _, d := range state.Drafts {
-		if d.Owner == owner && len(d.Selected) > 0 {
-			drafts++
-		}
+	if entries, err := e.relayDraftEntries(owner); err == nil {
+		drafts = len(entries)
 	}
 	cb.ButtonsEqual(DefaultBtn(fmt.Sprintf("%s (%d)", e.i18n.T("relay_approvals"), pending), "cmd:/relay manage approvals"))
 	cb.ButtonsEqual(DefaultBtn(fmt.Sprintf("%s (%d)", e.i18n.T("relay_drafts"), drafts), "cmd:/relay manage drafts"))
+	if !e.relayManager.LiveEnabled() {
+		cb.Note(e.i18n.T("relay_enable_hint")).ButtonsEqual(PrimaryBtn(e.i18n.T("relay_enable"), "cmd:/relay on"))
+	}
 	return cb.Build()
 }
 
@@ -64,6 +66,12 @@ func (e *Engine) bindingBatchCard(id string, owner relaypeer.Owner) (*Card, erro
 		}
 	}
 	cb := NewCard().Title(e.i18n.T("relay_batch"), "blue").Markdown(e.i18n.Tf("relay_batch_summary", len(b.Members), len(b.Edges), ready)).Note(e.i18n.T("relay_batch_scope"))
+	for _, removal := range b.Removals {
+		cb.Markdown(e.i18n.T("relay_remove_binding") + " · " + e.projectRefLabel(removal.Target))
+	}
+	if len(b.Removals) > 0 {
+		cb.Note(e.i18n.T("relay_remove_scope"))
+	}
 	for _, id := range b.Edges {
 		edge := state.Edges[id]
 		status := e.i18n.T("relay_pending_both")
@@ -168,6 +176,12 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 		return
 	}
 	owner := e.peerOwner(msg)
+	_, sessions := e.sessionContextForKey(msg.SessionKey)
+	if sessions == nil {
+		e.reply(p, msg.ReplyCtx, e.i18n.T("relay_session_unavailable"))
+		return
+	}
+	sessions.GetOrCreateActive(msg.SessionKey)
 	action := "home"
 	if len(args) > 0 {
 		action = args[0]
@@ -197,9 +211,12 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 		draft, err = rm.saveSelection(owner, msg.Form, action)
 		if err == nil && action == "select-preview" {
 			var batch relayBindingBatch
-			batch, err = rm.createBindingBatch(owner, draft.Selected, draft.Mode, draft.Preset)
+			batch, err = rm.createSelectionBatch(draft)
 			if err == nil {
 				card, err = e.bindingBatchCard(batch.ID, owner)
+			} else if retained, renderErr := e.selectionCard(ctx, draft); renderErr == nil {
+				retained.Elements = append([]CardElement{CardMarkdown{Content: e.relayPairError(err)}}, retained.Elements...)
+				card, err = retained, nil
 			}
 		} else if err == nil {
 			card, err = e.selectionCard(ctx, draft)
@@ -255,19 +272,31 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 			}
 		}
 	case "drafts":
+		page := 0
+		if len(args) > 1 {
+			page, _ = strconv.Atoi(args[1])
+		}
+		card, err = e.relayDraftsCard(owner, page)
+	case "draft-open":
 		var state relayManagementState
 		state, err = rm.managementSnapshot()
 		if err != nil {
 			break
 		}
-		cb := NewCard().Title(e.i18n.T("relay_drafts"), "blue")
-		for _, b := range state.Batches {
-			if b.Owner == owner && b.State != "cancelled" {
-				cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_batch")+" · "+b.Created.In(e.completionLocation()).Format("01-02 15:04"), "cmd:/relay manage batch "+b.ID))
-			}
+		if len(args) != 2 || state.Drafts[args[1]].Owner != owner {
+			err = errors.New("relay: draft unavailable")
+			break
 		}
-		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_projects"), "cmd:/relay manage select"))
-		card = cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build()
+		card, err = e.selectionCard(ctx, state.Drafts[args[1]])
+	case "draft-delete":
+		if len(args) != 3 {
+			err = errors.New("relay: draft identity required")
+			break
+		}
+		err = rm.deleteRelayDraft(owner, args[1], args[2])
+		if err == nil {
+			card, err = e.relayDraftsCard(owner, 0)
+		}
 	case "tasks", "task", "task-stop", "task-continue":
 		card, err = e.relayTaskCard(p, msg, args)
 	default:
@@ -299,14 +328,39 @@ func (e *Engine) relayTaskCard(p Platform, msg *Message, args []string) (*Card, 
 			if !task.Terminal() {
 				return nil, errors.New("relay: task has not finished")
 			}
-			followup := *msg
-			followup.Form = nil
-			followup.Content = e.i18n.Tf("relay_continue_prompt", task.ID, task.Text)
-			followup.MessageID = ""
-			go e.ReceiveMessage(p, &followup)
-			return nil, nil
+			if err := e.continueRelayResult(p, msg, task); err != nil {
+				return nil, err
+			}
+			task, err = rm.QueryTask(e.name, msg.SessionKey, task.ID)
+			if err != nil {
+				return nil, err
+			}
 		}
-		return NewCard().Title(e.i18n.T("relay_tasks"), "blue").Markdown(relayStateText(e.i18n, task.State)).Markdown(task.Text).ButtonsEqual(DefaultBtn(e.i18n.T("relay_continue_result"), "cmd:/relay manage task-continue "+task.ID)).ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build(), nil
+		page := 0
+		if len(args) > 2 {
+			page, _ = strconv.Atoi(args[2])
+		}
+		body := []rune(task.Text)
+		pages := max(1, (len(body)+3999)/4000)
+		page = min(max(0, page), pages-1)
+		start := min(len(body), page*4000)
+		cb := NewCard().Title(e.i18n.T("relay_tasks"), "blue").Markdown(relayStateText(e.i18n, task.State)).Markdown(string(body[start:min(len(body), start+4000)]))
+		if task.Continuation != "" {
+			cb.Note(e.i18n.T(MsgKey("relay_continue_" + task.Continuation)))
+		}
+		if task.ModelRead {
+			cb.Note(e.i18n.T("relay_model_read"))
+		}
+		if page > 0 {
+			cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_previous"), "cmd:/relay manage task "+task.ID+" "+strconv.Itoa(page-1)))
+		}
+		if page+1 < pages {
+			cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_next"), "cmd:/relay manage task "+task.ID+" "+strconv.Itoa(page+1)))
+		}
+		if task.Terminal() && task.Continuation == "" {
+			cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_continue_result"), "cmd:/relay manage task-continue "+task.ID))
+		}
+		return cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_refresh"), "cmd:/relay manage task "+task.ID+" "+strconv.Itoa(page))).ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build(), nil
 	}
 	tasks, err := rm.tasks.List()
 	if err != nil {

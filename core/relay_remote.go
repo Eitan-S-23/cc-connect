@@ -445,11 +445,12 @@ func (rm *RelayManager) handlePeer(ctx context.Context, c *relaypeer.Connection,
 	}
 	peerLabel := rm.peerDisplayName(c.Node)
 	guard := func(fn func() error) error { return rm.peers.Guard(c, req.Source, req.Target, permission, fn) }
-	if op == "submit" {
+	switch op {
+	case "submit":
 		guard = func(fn func() error) error {
 			return rm.peers.GuardBindingExecution(c, req.Source, req.Target, req.Task.Preset, req.Task.BindingID, fn)
 		}
-	} else if op == "execution_check" {
+	case "execution_check":
 		guard = func(fn func() error) error {
 			return rm.peers.GuardBindingExecution(c, req.Source, req.Target, req.Preset, req.BindingID, fn)
 		}

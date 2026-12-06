@@ -63,14 +63,15 @@ type relayManagedEdge struct {
 }
 
 type relayBindingBatch struct {
-	ID      string
-	Owner   relaypeer.Owner
-	Members []relayProjectRef
-	Edges   []string
-	Mode    string
-	Preset  string
-	State   string
-	Created time.Time
+	ID       string
+	Owner    relaypeer.Owner
+	Members  []relayProjectRef
+	Edges    []string
+	Mode     string
+	Preset   string
+	State    string
+	Created  time.Time
+	Removals []relayBindingRemoval
 }
 
 type relaySelectionDraft struct {
@@ -81,6 +82,7 @@ type relaySelectionDraft struct {
 	Page     int
 	Search   string
 	Selected []relayProjectRef
+	Initial  []relayBindingRemoval
 	Offered  []relayProjectRef
 	Mode     string
 	Preset   string
@@ -222,7 +224,7 @@ func relayBindingEdges(members []relayProjectRef, mode string) ([][2]relayProjec
 	return edges, nil
 }
 
-func (rm *RelayManager) createBindingBatch(owner relaypeer.Owner, selected []relayProjectRef, mode, preset string) (relayBindingBatch, error) {
+func (rm *RelayManager) createBindingBatch(owner relaypeer.Owner, selected []relayProjectRef, mode, preset string, removals ...relayBindingRemoval) (relayBindingBatch, error) {
 	if err := rm.authorizeManagementRoute(owner); err != nil {
 		return relayBindingBatch{}, err
 	}
@@ -239,6 +241,7 @@ func (rm *RelayManager) createBindingBatch(owner relaypeer.Owner, selected []rel
 		return relayBindingBatch{}, err
 	}
 	batch := relayBindingBatch{ID: relaytask.NewID(), Owner: owner, Members: members, Mode: mode, Preset: preset, State: "preview", Created: time.Now()}
+	batch.Removals = removals
 	err = rm.updateManagement(func(s *relayManagementState) error {
 		if len(s.Batches) >= 256 || len(s.Edges)+len(edges) > 2048 {
 			return errors.New("relay: management history limit reached")
@@ -274,6 +277,9 @@ func (rm *RelayManager) confirmBindingBatch(id string, owner relaypeer.Owner, ca
 		if cancel {
 			b.State = "cancelled"
 		} else {
+			if err := rm.applyBindingRemovals(&b); err != nil {
+				return err
+			}
 			b.State = "pending"
 		}
 		for _, id := range b.Edges {

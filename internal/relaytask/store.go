@@ -95,6 +95,7 @@ type Task struct {
 	DeliveredArtifacts map[string]bool `json:"delivered_artifacts,omitempty"`
 	ResultAcked        bool            `json:"result_acked"`
 	ModelRead          bool            `json:"model_read"`
+	Continuation       string          `json:"continuation,omitempty"`
 	ToolReturned       bool            `json:"tool_returned"`
 	Created            time.Time       `json:"created"`
 	Updated            time.Time       `json:"updated"`

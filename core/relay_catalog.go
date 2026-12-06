@@ -66,17 +66,16 @@ func (rm *RelayManager) selectionDraft(owner relaypeer.Owner) (relaySelectionDra
 		return draft, nil
 	}
 	draft = relaySelectionDraft{ID: relaytask.NewID(), Owner: owner, Revision: 1, Node: rm.tasks.Node, Mode: "forward", Preset: RelayReadOnly, Updated: time.Now()}
-	rm.mu.RLock()
-	for name := range rm.live.Links[relaySourceKey(owner.Project, owner.Session)] {
-		draft.Selected = append(draft.Selected, relayProjectRef{Node: rm.tasks.Node, Project: name})
+	draft.Initial = rm.selectionBindings(owner)
+	for _, item := range draft.Initial {
+		draft.Selected = append(draft.Selected, item.Target)
 	}
-	rm.mu.RUnlock()
-	rm.peersMu.Lock()
-	for _, b := range rm.remote.Bindings[relaySourceKey(owner.Project, owner.Session)] {
-		draft.Selected = append(draft.Selected, relayProjectRef{Node: b.Node, Project: b.Project})
-	}
-	rm.peersMu.Unlock()
 	return draft, rm.updateManagement(func(s *relayManagementState) error {
+		for id, old := range s.Drafts {
+			if time.Since(old.Updated) >= 24*time.Hour {
+				delete(s.Drafts, id)
+			}
+		}
 		if len(s.Drafts) >= 128 {
 			return errors.New("relay: draft limit reached")
 		}
@@ -133,7 +132,17 @@ func (e *Engine) selectionCard(ctx context.Context, d relaySelectionDraft) (*Car
 	}
 	form.Fields = append(form.Fields, CardFormField{Name: "instance", Label: e.i18n.T("relay_instances"), Options: instances, DefaultValue: d.Node, Required: true}, CardFormField{Name: "search", Label: e.i18n.T("relay_search"), DefaultValue: d.Search, MaxLength: 128})
 	form.Fields = append(form.Fields, CardFormField{Name: "direction", Label: e.i18n.T("relay_direction"), Options: []CardSelectOption{{Text: e.i18n.T("relay_forward"), Value: "forward"}, {Text: e.i18n.T("relay_reverse"), Value: "reverse"}, {Text: e.i18n.T("relay_both"), Value: "both"}, {Text: e.i18n.T("relay_all"), Value: "all"}}, DefaultValue: d.Mode, Required: true})
-	form.Fields = append(form.Fields, CardFormField{Name: "preset", Label: e.i18n.T("relay_execution"), Options: []CardSelectOption{{Text: e.i18n.T("relay_readonly"), Value: RelayReadOnly}, {Text: e.i18n.T("relay_workspace"), Value: RelayWorkspace}, {Text: e.i18n.T("relay_full"), Value: RelayFullAccess}}, DefaultValue: d.Preset, Required: true})
+	presetOptions := []CardSelectOption{{Text: e.i18n.T("relay_blocked"), Value: "blocked"}}
+	for _, preset := range rm.selectionPresets(d) {
+		presetOptions = append(presetOptions, CardSelectOption{Text: e.i18n.T(MsgKey("relay_" + preset)), Value: preset})
+	}
+	initialPreset := ""
+	for _, option := range presetOptions {
+		if option.Value == d.Preset {
+			initialPreset = d.Preset
+		}
+	}
+	form.Fields = append(form.Fields, CardFormField{Name: "preset", Label: e.i18n.T("relay_execution"), Options: presetOptions, DefaultValue: initialPreset, Required: true})
 	form.ExtraSubmits = []CardButton{DefaultBtn(e.i18n.T("relay_save_refresh"), "cmd:/relay manage select-refresh"), DefaultBtn(e.i18n.T("relay_save_previous"), "cmd:/relay manage select-previous"), DefaultBtn(e.i18n.T("relay_save_next"), "cmd:/relay manage select-next")}
 	return NewCard().Title(e.i18n.T("relay_projects"), "blue").Markdown(e.i18n.Tf("relay_selection_summary", len(d.Selected), d.Page+1, pageCount)).Note(e.i18n.T("relay_selection_scope")).Form(form).Build(), nil
 }
@@ -208,7 +217,7 @@ func (rm *RelayManager) saveSelection(owner relaypeer.Owner, submission *CardFor
 			d.Mode = value
 		}
 		if value := submission.Values["preset"]; value != "" {
-			if !slices.Contains([]string{RelayReadOnly, RelayWorkspace, RelayFullAccess}, value) {
+			if !slices.Contains([]string{"blocked", RelayReadOnly, RelayWorkspace, RelayFullAccess}, value) {
 				return errors.New("relay: invalid preset")
 			}
 			d.Preset = value
