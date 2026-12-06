@@ -396,7 +396,10 @@ func TestHandleCronExec_TriggersJob(t *testing.T) {
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if len(platform.getSent()) >= 2 {
+		store.mu.Lock()
+		completed := !job.LastRun.IsZero()
+		store.mu.Unlock()
+		if completed && len(platform.getSent()) >= 2 {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -451,7 +454,10 @@ func TestHandleCronExec_RunAliasRouteTriggersJob(t *testing.T) {
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if len(platform.getSent()) >= 2 {
+		store.mu.Lock()
+		completed := !job.LastRun.IsZero()
+		store.mu.Unlock()
+		if completed && len(platform.getSent()) >= 2 {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)

@@ -34,3 +34,16 @@ events, and assert actual target output before producing the final EventResult.
 CI runs `go test -race -tags goolm -count=1 -timeout 10m ./...` and explicit CUJs,
 then cross builds all six existing release targets. Local execution of tests
 would compile Go and is excluded by the user's Actions-only build requirement.
+
+Managed binding regressions must distinguish receiver consent, source effect
+and receiver completion. Reopen the real journal to prove recovery, and restore
+the pre-effect checkpoint to simulate a crash between the two durable stores.
+Check that cancellation and expiry remove only the intent's exact grant even
+when `TargetReady` was never checkpointed. Test the coordinator-as-receiver
+case over a real TLS connection; checking only isolated state transitions misses
+its different request origin.
+
+For asynchronous Cron API tests, a result message does not mean `MarkRun` has
+finished writing. Read `LastRun` under the CronStore lock and wait for durable
+completion before fixture cleanup. Do not remove this check or add arbitrary
+sleeps to mask temporary-directory races.

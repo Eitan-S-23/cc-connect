@@ -45,7 +45,7 @@ func bindingValueSnapshot(binding any) string {
 
 // The binding carries the intent ID, so recovery can recognize a committed
 // effect even if the following management-journal write failed.
-func (rm *RelayManager) bindingEffectPresent(e relayManagedEdge) bool {
+func (rm *RelayManager) recoverBindingEffect(e *relayManagedEdge) bool {
 	if e.SourceOwner == nil || e.Intent.Source.Node != rm.tasks.Node {
 		return false
 	}
@@ -54,12 +54,19 @@ func (rm *RelayManager) bindingEffectPresent(e relayManagedEdge) bool {
 		project := rm.localProject(e.Intent.Target.Project)
 		rm.mu.RLock()
 		defer rm.mu.RUnlock()
-		return rm.live.Links[key][project].BindingID == e.Intent.ID
+		if rm.live.Links[key][project].BindingID != e.Intent.ID {
+			return false
+		}
+		e.State, e.Problem = "ready", ""
+		return true
 	}
 	rm.peersMu.Lock()
 	defer rm.peersMu.Unlock()
 	for _, b := range rm.remote.Bindings[key] {
 		if b.Node == e.Intent.Target.Node && b.Project == e.Intent.Target.Project && b.ManagedID == e.Intent.ID {
+			e.State, e.Problem = "ready", ""
+			e.CommitPending = b.BindingID == e.Intent.ID
+			e.Next = time.Time{}
 			return true
 		}
 	}
@@ -67,9 +74,7 @@ func (rm *RelayManager) bindingEffectPresent(e relayManagedEdge) bool {
 }
 
 func (rm *RelayManager) cancelBindingEdge(e *relayManagedEdge) {
-	if rm.bindingEffectPresent(*e) {
-		e.State = "ready"
-	}
+	rm.recoverBindingEffect(e)
 	if managedEdgeTerminal(e.State) {
 		return
 	}
@@ -125,8 +130,7 @@ func (rm *RelayManager) applyManagedBinding(id string, remote *remoteBinding) er
 		if !ok || e.State == "preview" || managedEdgeTerminal(e.State) {
 			return nil
 		}
-		if rm.bindingEffectPresent(e) {
-			e.State = "ready"
+		if rm.recoverBindingEffect(&e) {
 			s.Edges[id] = e
 			return nil
 		}

@@ -294,8 +294,7 @@ func (rm *RelayManager) confirmBindingBatch(id string, owner relaypeer.Owner, ca
 		}
 		for _, id := range b.Edges {
 			e := s.Edges[id]
-			if rm.bindingEffectPresent(e) {
-				e.State = "ready"
+			if rm.recoverBindingEffect(&e) {
 				s.Edges[id] = e
 			}
 			if managedEdgeTerminal(e.State) {
@@ -373,9 +372,14 @@ func (rm *RelayManager) approveBindingEdge(id string, owner relaypeer.Owner, app
 		if managedEdgeTerminal(e.State) {
 			return nil
 		}
+		if rm.recoverBindingEffect(&e) {
+			s.Edges[id] = e
+			return nil
+		}
 		if !approve {
 			e.State = "rejected"
 			e.GrantCleanupPending = e.Intent.Target.Node == rm.tasks.Node && e.Intent.Source.Node != rm.tasks.Node
+			e.CancelPending, e.Next = e.Submitted, time.Time{}
 		} else {
 			copy := owner
 			if isSource {
@@ -422,7 +426,7 @@ func (rm *RelayManager) handleBindingControl(c *relaypeer.Connection, op string,
 	err := rm.updateManagement(func(s *relayManagementState) error {
 		if op == "binding_propose" || op == "binding_cancel" && req.Intent.ID != "" {
 			i := req.Intent
-			if i.ID != bindingIntentID(i) || i.Source == i.Target || !relaypeer.ValidAlias(i.Source.Project) || !relaypeer.ValidAlias(i.Target.Project) || !time.Now().Before(i.Expires) || i.Expires.After(time.Now().Add(25*time.Hour)) || !slices.Contains([]string{RelayReadOnly, RelayWorkspace, RelayFullAccess}, i.Preset) {
+			if i.ID != bindingIntentID(i) || i.Source == i.Target || !relaypeer.ValidAlias(i.Source.Project) || !relaypeer.ValidAlias(i.Target.Project) || op != "binding_cancel" && !time.Now().Before(i.Expires) || i.Expires.After(time.Now().Add(25*time.Hour)) || !slices.Contains([]string{RelayReadOnly, RelayWorkspace, RelayFullAccess}, i.Preset) {
 				return errors.New("relay: invalid binding proposal")
 			}
 			fromCoordinator := i.Coordinator == c.Node && i.Source.Node == rm.tasks.Node
@@ -433,7 +437,8 @@ func (rm *RelayManager) handleBindingControl(c *relaypeer.Connection, op string,
 			req.ID = i.ID
 			if old, exists := s.Edges[i.ID]; exists {
 				if op == "binding_cancel" {
-					if old.Origin != c.Node || old.OriginGeneration != req.Generation {
+					targetCaller := old.TargetRequested && fromSource && old.TargetGeneration == req.Generation
+					if !targetCaller && (old.Origin != c.Node || old.OriginGeneration != req.Generation) {
 						return errors.New("relay: conflicting request origin")
 					}
 					rm.cancelBindingEdge(&old)
@@ -510,6 +515,9 @@ func (rm *RelayManager) updateManagedEdge(id string, change func(*relayManagedEd
 			return nil
 		}
 		change(&e)
+		if managedEdgeTerminal(e.State) && e.State != "ready" {
+			e.GrantCleanupPending = e.Intent.Target.Node == rm.tasks.Node && e.Intent.Source.Node != rm.tasks.Node
+		}
 		s.Edges[id] = e
 		return nil
 	})
@@ -568,10 +576,14 @@ func (rm *RelayManager) pollBindingEdges() {
 		if e.State == "preview" || managedEdgeTerminal(e.State) || time.Now().Before(e.Next) {
 			continue
 		}
+		if rm.recoverBindingEffect(&e) {
+			count++
+			_ = rm.applyManagedBinding(id, nil)
+			continue
+		}
 		if !time.Now().Before(e.Intent.Expires) {
 			_ = rm.updateManagedEdge(id, func(e *relayManagedEdge) {
 				e.State = "expired"
-				e.GrantCleanupPending = e.TargetReady
 				e.CancelPending = e.Submitted
 			})
 			continue

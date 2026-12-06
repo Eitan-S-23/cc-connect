@@ -1,0 +1,96 @@
+# Managed Collaboration
+
+## 1. Scope
+
+Applies to `/relay manage`, native `/bind`, cross-instance binding control,
+execution presets and the durable management journal. Existing live/legacy
+transport contracts and the release-first gate continue to apply.
+
+## 2. Signatures
+
+- `RelayExecutionAgent.RelayExecutionPresets() []string`
+- `RelayExecutionAgent.NewRelayExecutionAgent(preset string) (Agent, error)`
+- `createBindingBatch(owner, selected, mode, preset, removals...)`
+- `confirmBindingBatch(id, owner, cancel)` and `approveBindingEdge(id, owner, approve)`
+- `binding_propose/status/cancel/commit`: `relayManagementWire{Generation, Intent, ID}`
+- Intent identity: SHA-256 of batch, coordinator, source/target node/project,
+  preset and expiry; clear `ID` before hashing.
+- SQLite metadata: `relay_management`, schema `Version: 1`; binding effects
+  carry the same `BindingID` / `ManagedID`.
+- Receiver grant: `Scope{BindingID, Source, Target, Operations, Preset}` with
+  the approved peer generation and `PermissionVersion`.
+
+## 3. Contracts
+
+Each directed edge requires the source's verified chat and the receiver's
+independent approval or pre-existing compatible grant. The coordinator cannot
+assign other projects' routes or see their private topology. All-to-all creates
+exactly n(n-1) edges; a missing direct connection stays pending.
+
+`updateManagement` copies, mutates, persists and only then publishes. Application
+and cancellation share `managementMu`; never hold it during an RPC. Persist the
+destination/generation before sending a proposal. Recheck source binding
+snapshots under the actual binding lock before replacing a relationship.
+
+Effect and journal storage are not one transaction. Recover a saved effect by
+intent identity, including pending receiver acknowledgement. Never infer consent
+from a notification or from a newly created session. Clean the exact receiver
+grant on cancellation/expiry even if its ready checkpoint was lost. Do not remove
+other grants or silently undo an already effective source binding.
+
+An existing matching grant makes retry idempotent. Otherwise a changed
+permission version invalidates the approval, including remove/add ABA changes.
+Old connections and delayed messages cannot act on a newer pairing generation.
+
+Selected permission is an execution constraint. Restricted tasks create a fresh
+adapter, private config and isolated session, then validate the backend policy.
+Their synthetic `relay-execution:<task>` session cannot inherit normal inbox
+command authority. Unsupported adapters/old peers reject the preset; no silent
+fallback. Cancellation stays unconfirmed until actual process/remote evidence.
+
+Native form navigation submits current page values before rendering another
+page. Owner and revision are verified again. Sensitive values are excluded from
+ordinary drafts. Failed original-card updates may only resend to the verified
+original route, with a stable delivery identifier and bounded retries.
+
+## 4. Validation Matrix
+
+| Event | Required behavior |
+| --- | --- |
+| Source approves A -> B | No inferred B approval |
+| Source binding saved, journal checkpoint fails | Recover same intent; restore receiver acknowledgement |
+| Journal fails before confirming preview | Runtime state remains preview; no published approval |
+| Coordinator is also receiver; source cancels | Accept only verified source/generation, clean this grant |
+| Proposal expiry after a partial target write | Retire the exact grant even without TargetReady |
+| Paired peer lacks submit/request capability | Do not disclose arbitrary project metadata |
+| Broad sandbox returned for a restricted task | Reject before any model turn |
+| Ordinary chat remains privileged | Isolated task cannot reuse its session/config |
+| Duplicate compose/continue button | One durable dispatch/admission; no invented model-read receipt |
+| Cron test sees result before MarkRun | Wait for locked durable completion before TempDir cleanup |
+
+## 5. Cases
+
+Base: two local projects approve a single directed relationship.
+Good: three directly connected instances approve six edges independently and
+exchange six task/results; retry and restart retain those exact identities.
+Bad: A's approval binds B -> C, or a saved local binding hides a lost receiver
+checkpoint and leaves the remote grant to expire unnoticed.
+
+## 6. Required Tests
+
+Run in GitHub Actions only. Batch tests cover all six network directions,
+own-route approval, restart without invented consent, effect recovery, rejected
+journal writes, receiver/coordinator cancellation and exact grant expiry cleanup.
+Execution tests cover fresh sessions, escalation denial, artifact paths, policy
+response verification and the real pinned Linux sandbox. Keep legacy tests,
+full default/race/Windows suites, CUJs, lint/vet and six release builds.
+
+## 7. Wrong vs Correct
+
+Wrong: `state = ready` after finding a saved source binding, losing the pending
+receiver acknowledgement. Correct: restore both the effect and its completion
+protocol from the persisted intent before reporting convergence.
+
+Wrong: skip cleanup because `TargetReady` is false. Correct: cleanup is keyed by
+the exact intent, role and pairing generation; a false checkpoint can mean its
+journal write failed after the grant succeeded.

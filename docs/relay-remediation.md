@@ -22,8 +22,79 @@ does not constitute implementation, native-client acceptance or deployment.
 - Release downloads retry only bounded transient transport failures, restart from
   the trusted origin, strip redirect credentials and verify complete bytes.
 
+## Execution capability
+
+| Receiver | New task presets | Constraints |
+| --- | --- | --- |
+| Codex, local app-server | Read only, workspace, full | Restricted tasks use a private Codex home and a fresh app-server session. Reject a broader returned sandbox before sending a turn. |
+| Codex with project config | Full | Restricted options are unavailable when a project or ancestor supplies `.codex/config.toml`. |
+| Codex with a profile, extra arguments or remote app-server | None | The adapter cannot promise the selected boundary. Existing legacy bindings retain their original mode. |
+| Claude Code | Full | A fresh adapter/session retains configured tool restrictions and run-as policy. Plan mode is not an OS sandbox. |
+| Other adapters / older peers | None | New explicit presets fail closed; existing legacy collaboration stays labelled as legacy. |
+
+Read-only and workspace tasks disable network and temporary-directory write
+roots. Their input/output operations also require the task's synthetic session
+and artifact workspace. A notification inbox never supplies execution authority.
+The real Linux Codex sandbox test uses the checksum-pinned official 0.163.0 CLI
+without contacting a model. This does not prove Windows sandbox account setup
+or a particular installed remote CLI supports the same policy.
+
+## Scope and evidence
+
+The implementation tracks the agreed v3 plan. The following rows identify the
+relevant automated coverage and the additional acceptance that needs a real
+client or published runtime. Test names identify coverage, not a pass on any
+unverified commit.
+
+| Plan | Implemented contract / automated evidence | Separate acceptance |
+| --- | --- | --- |
+| M01 | Native collaboration, task and instance menus; `TestRelayBindOpensNativeProjectSelection` | Feishu desktop and small-screen navigation |
+| M02 | Requestable project visibility, saved selection and deselection scope; catalog tests | Refresh against real remote project changes |
+| M03 | Four directions; six edges across three TLS instances; batch recovery tests | Published daemons, mixed same-instance/remote projects |
+| M04 | Adapter capability checks, isolated task sessions, actual Linux filesystem denial | Installed target CLIs and Windows runtime sandbox |
+| M05 | Verified callback actor, independent owner approvals, original-route fallback | Different Feishu App identities and forwarded cards |
+| M06 | Permission, inbox, unsupported boundary and connection errors | Original failing routes after release |
+| M07/M08 | Durable saved forms, explicit new drafts, stale callback rejection, concurrent-pair convergence | Unsaved native input and old-card interaction |
+| M09 | Pause blocks new work, requests cancellation; unpair invalidates generation | Offline target and reconnect with an active real task |
+| M10 | Unicode validation, stable node identity and readable notices | Rename display across all bound-target selectors |
+| M11 | Existing-listener reuse; first-use environment-specific fields | Fresh Cloud Studio and first public CA issuance |
+| M12 | Durable dispatch, result paging, stop and continue receipts, artifact isolation | Source model continuation and real attachments |
+| M13 | Successful-content timestamps, rate-limit/final-frame tests; display/Parent regressions | Native rich-card layout and both streaming paths |
+| M14 | Secret-only token input and guidance; bounded trusted-download retry | Real token form and release download on affected route |
+| M15 | Versioned journal and generation compatibility; full CI release gate | Baseline comparison after native updates |
+
+Existing A01-A36 obligations remain in [the usability acceptance matrix](relay-usability-acceptance.md).
+Historical beta.22 live evidence is a baseline, not evidence for this change.
+HTML previews, HTTP fixtures and bridge commands do not establish human Feishu
+click or visual acceptance.
+
+## Recovery and bounded work
+
+At most 12 projects (132 directed edges) are accepted per batch. Each poll handles
+at most 16 edges within an eight-second budget. Cancellations synchronize at most
+four times; notifications make at most five attempts. Management retains at most
+256 local batches and 2048 edges and reports a limit instead of silently deleting
+history or accepting unbounded work.
+
+SQLite management state and binding effects are separate durable writes.
+The effect stores the intent ID, allowing recovery after the effect succeeds but
+the journal checkpoint fails. A restored source binding must restore its pending
+receiver confirmation as well. Expiry/cancellation removes the intent's exact
+receiver grant even if the target-ready checkpoint was lost; unrelated grants
+are preserved. Failed persistence must not publish new consent in memory.
+
 ## Verification record
 
-Implementation is in progress. Automated, native Feishu, published-runtime and
-first-use environment checks will be recorded separately. No deployment or
-acceptance success is implied by this document.
+Before the recovery fixes, commit `cb312d14e8598ff0d65fb2b29fa238ab97d4d2cd`
+passed the [focused relay workflow](https://github.com/Eitan-S-23/cc-connect/actions/runs/47649135285),
+including the real Linux Codex sandbox. Its
+[full workflow](https://github.com/Eitan-S-23/cc-connect/actions/runs/47649135354)
+passed ordinary Linux tests (5125), Windows verification, build/vet and the real
+sandbox step, but failed the race suite when a Cron test removed its temporary
+directory before the asynchronous run record had finished saving. Subsequent
+jobs were skipped. That run does not satisfy the release gate.
+
+The Cron API tests now await `LastRun` under the store lock, after `MarkRun`
+finishes its durable write. Recovery changes and these tests require new
+exact-commit CI evidence before release. No publication, installation or native
+client acceptance is implied by this document.

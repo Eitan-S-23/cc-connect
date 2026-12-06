@@ -10,6 +10,8 @@ describe contracts, not permission to build, install, restart or write elsewhere
 
 - [Live delegation](relay-live.md): global switch, private inbox routing,
   atomic idle admission and normal conversation output.
+- [Managed collaboration](relay-management.md): directed approval batches,
+  recovery checkpoints, task isolation and native form navigation.
 
 - [Release-first updates](release-first.md): tagged Actions artifacts, full-suite
   gates, unpublished-version ordering and updater-only deployment.
