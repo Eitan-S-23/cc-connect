@@ -35,6 +35,10 @@ func (rm *RelayManager) bindingSourceSnapshot(e relayManagedEdge) string {
 		}
 		rm.peersMu.Unlock()
 	}
+	return bindingValueSnapshot(binding)
+}
+
+func bindingValueSnapshot(binding any) string {
 	b, _ := json.Marshal(binding)
 	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
@@ -70,7 +74,7 @@ func (rm *RelayManager) cancelBindingEdge(e *relayManagedEdge) {
 		return
 	}
 	e.State, e.CancelPending, e.Next = "cancelled", e.Submitted, time.Time{}
-	e.GrantCleanupPending = e.TargetReady
+	e.GrantCleanupPending = e.Intent.Target.Node == rm.tasks.Node && e.Intent.Source.Node != rm.tasks.Node
 }
 
 func (rm *RelayManager) prepareBindingSend(id string, peer relaypeer.Peer) error {
@@ -176,6 +180,13 @@ func (rm *RelayManager) applyManagedBinding(id string, remote *remoteBinding) er
 					return errors.New("relay: target inbox changed")
 				}
 				key := relaySourceKey(e.SourceOwner.Project, source.SessionKey)
+				var previous any
+				if current, ok := live.Links[key][e.TargetOwner.Project]; ok {
+					previous = current
+				}
+				if bindingValueSnapshot(previous) != e.SourceSnapshot {
+					return errors.New("relay: source binding changed")
+				}
 				if live.Links[key] == nil {
 					live.Links[key] = map[string]relayLiveLink{}
 				}
@@ -195,6 +206,17 @@ func (rm *RelayManager) applyManagedBinding(id string, remote *remoteBinding) er
 			rm.peersMu.Lock()
 			next := rm.copyRemoteLocked()
 			key := relaySourceKey(e.SourceOwner.Project, source.SessionKey)
+			var previous any
+			for _, current := range next.Bindings[key] {
+				if current.Node == i.Target.Node && current.Project == i.Target.Project {
+					previous = current
+					break
+				}
+			}
+			if bindingValueSnapshot(previous) != e.SourceSnapshot {
+				rm.peersMu.Unlock()
+				return errors.New("relay: source binding changed")
+			}
 			if next.Bindings[key] == nil {
 				next.Bindings[key] = map[string]remoteBinding{}
 			}

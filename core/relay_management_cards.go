@@ -228,9 +228,17 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 		var draft relaySelectionDraft
 		draft, err = rm.selectionDraft(owner)
 		if err == nil && action == "select-instance" && len(args) == 2 {
+			oldRevision := draft.Revision
 			draft.Node = args[1]
 			draft.Page = 0
-			err = rm.updateManagement(func(s *relayManagementState) error { s.Drafts[draft.ID] = draft; return nil })
+			draft.Revision++
+			err = rm.updateManagement(func(s *relayManagementState) error {
+				if s.Drafts[draft.ID].Revision != oldRevision {
+					return errors.New("relay: stale selection form")
+				}
+				s.Drafts[draft.ID] = draft
+				return nil
+			})
 		}
 		if err == nil {
 			card, err = e.selectionCard(ctx, draft)

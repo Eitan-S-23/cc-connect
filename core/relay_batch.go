@@ -299,7 +299,7 @@ func (rm *RelayManager) confirmBindingBatch(id string, owner relaypeer.Owner, ca
 			}
 			if cancel {
 				e.State = "cancelled"
-				e.GrantCleanupPending = e.TargetReady
+				e.GrantCleanupPending = e.Intent.Target.Node == rm.tasks.Node && e.Intent.Source.Node != rm.tasks.Node
 				e.CancelPending = e.Submitted
 				e.Next = time.Time{}
 			} else if e.State == "preview" {
@@ -371,7 +371,7 @@ func (rm *RelayManager) approveBindingEdge(id string, owner relaypeer.Owner, app
 		}
 		if !approve {
 			e.State = "rejected"
-			e.GrantCleanupPending = e.TargetReady
+			e.GrantCleanupPending = e.Intent.Target.Node == rm.tasks.Node && e.Intent.Source.Node != rm.tasks.Node
 		} else {
 			copy := owner
 			if isSource {

@@ -150,14 +150,21 @@ func TestRelayLive_FeishuCardReadinessAndMutualBindings(t *testing.T) {
 		if !strings.HasPrefix(response.Response, "ACK:") || !strings.Contains(response.Response, token) || response.TaskID == "" {
 			t.Fatalf("unexpected relay response: %q", response.Response)
 		}
-		mu.Lock()
 		found := false
-		for _, message := range deliveries {
-			if message.Chat == "chat-"+to.name && strings.Contains(message.Content, "ACK:") && strings.Contains(message.Content, token) {
-				found = true
+		// Task completion and platform delivery have independent receipts.
+		// Wait for this exact response before asserting its destination.
+		for !found && ctx.Err() == nil {
+			mu.Lock()
+			for _, message := range deliveries {
+				if message.Chat == "chat-"+to.name && strings.Contains(message.Content, "ACK:") && strings.Contains(message.Content, token) {
+					found = true
+				}
+			}
+			mu.Unlock()
+			if !found {
+				time.Sleep(time.Millisecond)
 			}
 		}
-		mu.Unlock()
 		if !found {
 			t.Fatalf("missing final reply in %s's own inbox", to.name)
 		}
