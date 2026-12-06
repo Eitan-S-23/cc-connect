@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"slices"
 	"sort"
 
 	"github.com/chenhg5/cc-connect/internal/relaypeer"
@@ -87,6 +88,15 @@ func (rm *RelayManager) authorizePeerScopes(owner relaypeer.Owner, scopes []rela
 		}
 		if err := rm.authorizeLocalProject(owner.Platform, owner.User, rm.localProject(project)); err != nil {
 			return err
+		}
+		if !source && scope.Preset != "" && !scope.Deny {
+			local := rm.localProject(project)
+			rm.mu.RLock()
+			engine := rm.engines[local]
+			rm.mu.RUnlock()
+			if engine == nil || !slices.Contains(relayExecutionPresets(engine.agent), scope.Preset) {
+				return errors.New("relay: receiver cannot enforce requested execution preset")
+			}
 		}
 	}
 	return nil

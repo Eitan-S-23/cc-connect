@@ -50,7 +50,7 @@ func (e *Engine) projectRefLabel(ref relayProjectRef) string {
 	return ref.Project + "@" + e.relayManager.peerDisplayName(ref.Node)
 }
 
-func (e *Engine) bindingBatchCard(id string, owner relaypeer.Owner) (*Card, error) {
+func (e *Engine) bindingBatchCard(id string, owner relaypeer.Owner, selectedPage ...int) (*Card, error) {
 	state, err := e.relayManager.managementSnapshot()
 	if err != nil {
 		return nil, err
@@ -72,13 +72,19 @@ func (e *Engine) bindingBatchCard(id string, owner relaypeer.Owner) (*Card, erro
 	if len(b.Removals) > 0 {
 		cb.Note(e.i18n.T("relay_remove_scope"))
 	}
-	for _, id := range b.Edges {
+	page, pages := 0, max(1, (len(b.Edges)+14)/15)
+	if len(selectedPage) > 0 {
+		page = min(max(0, selectedPage[0]), pages-1)
+	}
+	for _, id := range b.Edges[min(len(b.Edges), page*15):min(len(b.Edges), (page+1)*15)] {
 		edge := state.Edges[id]
 		status := e.i18n.T("relay_pending_both")
 		if edge.State == "ready" {
 			status = e.i18n.T("relay_ready")
 		} else if managedEdgeTerminal(edge.State) {
 			status = relayStateText(e.i18n, edge.State)
+		} else if edge.Problem == "needs_pairing" && edge.Intent.Source.Node == e.relayManager.tasks.Node {
+			status = e.i18n.T("relay_pair_required")
 		}
 		cb.Markdown(e.projectRefLabel(edge.Intent.Source) + " → " + e.projectRefLabel(edge.Intent.Target) + " · " + status)
 	}
@@ -88,10 +94,16 @@ func (e *Engine) bindingBatchCard(id string, owner relaypeer.Owner) (*Card, erro
 	if b.State != "cancelled" && ready < len(b.Edges) {
 		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_cancel_pending"), "cmd:/relay manage batch-cancel "+id))
 	}
-	return cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_refresh"), "cmd:/relay manage batch "+id)).ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build(), nil
+	if page > 0 {
+		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_previous"), fmt.Sprintf("cmd:/relay manage batch %s %d", id, page-1)))
+	}
+	if page+1 < pages {
+		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_next"), fmt.Sprintf("cmd:/relay manage batch %s %d", id, page+1)))
+	}
+	return cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_refresh"), fmt.Sprintf("cmd:/relay manage batch %s %d", id, page))).ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build(), nil
 }
 
-func (e *Engine) approvalsCard(owner relaypeer.Owner) (*Card, error) {
+func (e *Engine) approvalsCard(owner relaypeer.Owner, selectedPage ...int) (*Card, error) {
 	state, err := e.relayManager.managementSnapshot()
 	if err != nil {
 		return nil, err
@@ -99,7 +111,8 @@ func (e *Engine) approvalsCard(owner relaypeer.Owner) (*Card, error) {
 	cb := NewCard().Title(e.i18n.T("relay_approvals"), "blue")
 	var ids []string
 	for id, edge := range state.Edges {
-		if e.canApproveEdge(owner, edge) {
+		ownRole := edge.Intent.Source.Node == e.relayManager.tasks.Node && e.relayManager.localProject(edge.Intent.Source.Project) == owner.Project || edge.Intent.Target.Node == e.relayManager.tasks.Node && e.relayManager.localProject(edge.Intent.Target.Project) == owner.Project
+		if ownRole && edge.State != "preview" && !managedEdgeTerminal(edge.State) {
 			ids = append(ids, id)
 		}
 	}
@@ -107,9 +120,25 @@ func (e *Engine) approvalsCard(owner relaypeer.Owner) (*Card, error) {
 	if len(ids) == 0 {
 		cb.Note(e.i18n.T("relay_empty"))
 	}
-	for _, id := range ids[:min(len(ids), 20)] {
+	page, pages := 0, max(1, (len(ids)+9)/10)
+	if len(selectedPage) > 0 {
+		page = min(max(0, selectedPage[0]), pages-1)
+	}
+	for _, id := range ids[min(len(ids), page*10):min(len(ids), (page+1)*10)] {
 		edge := state.Edges[id]
-		cb.Markdown(e.projectRefLabel(edge.Intent.Source)+" → "+e.projectRefLabel(edge.Intent.Target)+"\n"+e.i18n.T(MsgKey("relay_"+edge.Intent.Preset))).ButtonsEqual(PrimaryBtn(e.i18n.T("relay_approve"), "cmd:/relay manage edge-approve "+id), DefaultBtn(e.i18n.T("relay_reject"), "cmd:/relay manage edge-reject "+id))
+		cb.Markdown(e.projectRefLabel(edge.Intent.Source) + " → " + e.projectRefLabel(edge.Intent.Target) + "\n" + e.i18n.T(MsgKey("relay_"+edge.Intent.Preset)))
+		if e.canApproveEdge(owner, edge) {
+			cb.ButtonsEqual(PrimaryBtn(e.i18n.T("relay_approve"), "cmd:/relay manage edge-approve "+id), DefaultBtn(e.i18n.T("relay_reject"), "cmd:/relay manage edge-reject "+id))
+		}
+		if edge.Intent.Source.Node == e.relayManager.tasks.Node && edge.Problem == "needs_pairing" {
+			cb.Note(e.i18n.T("relay_pair_required")).ButtonsEqual(DefaultBtn(e.i18n.T(MsgRelayPeerConnect), "cmd:/relay peer connect"))
+		}
+	}
+	if page > 0 {
+		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_previous"), fmt.Sprintf("cmd:/relay manage approvals %d", page-1)))
+	}
+	if page+1 < pages {
+		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_next"), fmt.Sprintf("cmd:/relay manage approvals %d", page+1)))
 	}
 	return cb.Note(e.i18n.T("relay_batch_scope")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_refresh"), "cmd:/relay manage approvals")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build(), nil
 }
@@ -222,7 +251,7 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 			card, err = e.selectionCard(ctx, draft)
 		}
 	case "batch", "batch-confirm", "batch-cancel":
-		if len(args) != 2 {
+		if len(args) != 2 && !(action == "batch" && len(args) == 3) {
 			err = errors.New("relay: batch ID required")
 			break
 		}
@@ -230,10 +259,18 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 			err = rm.confirmBindingBatch(args[1], owner, action == "batch-cancel")
 		}
 		if err == nil {
-			card, err = e.bindingBatchCard(args[1], owner)
+			page := 0
+			if len(args) > 2 {
+				page, _ = strconv.Atoi(args[2])
+			}
+			card, err = e.bindingBatchCard(args[1], owner, page)
 		}
 	case "approvals":
-		card, err = e.approvalsCard(owner)
+		page := 0
+		if len(args) > 1 {
+			page, _ = strconv.Atoi(args[1])
+		}
+		card, err = e.approvalsCard(owner, page)
 	case "edge-approve", "edge-reject":
 		if len(args) != 2 {
 			err = errors.New("relay: request ID required")

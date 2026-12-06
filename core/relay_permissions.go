@@ -30,6 +30,13 @@ func (e *Engine) peerScopeText(scope relaypeer.Scope) string {
 		ops = append(ops, e.i18n.T(MsgKey("relay_operation_"+op)))
 	}
 	text := source + direction + target + "\n" + strings.Join(ops, ", ")
+	preset := scope.Preset
+	if preset == "" {
+		preset = "legacy"
+	}
+	if !scope.Deny {
+		text += "\n" + e.i18n.T(MsgKey("relay_"+preset))
+	}
 	if scope.Instance {
 		text = e.i18n.T("relay_pair_instance") + "\n" + text
 		future := MsgKey("relay_future_no")

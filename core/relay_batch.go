@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/chenhg5/cc-connect/internal/relaypeer"
@@ -580,6 +581,9 @@ func (rm *RelayManager) pollBindingEdges() {
 			_ = rm.updateManagedEdge(id, func(e *relayManagedEdge) {
 				e.Attempts++
 				e.Problem = "waiting_for_authority_or_connection"
+				if strings.Contains(problem.Error(), "direct") && strings.Contains(problem.Error(), "connection") {
+					e.Problem = "needs_pairing"
+				}
 				e.Next = time.Now().Add(time.Second * time.Duration(1<<min(e.Attempts, 6)))
 			})
 		}

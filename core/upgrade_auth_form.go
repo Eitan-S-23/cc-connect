@@ -84,7 +84,7 @@ func (e *Engine) cmdUpgradeAuth(p Platform, msg *Message, args []string) {
 		}
 		e.upgradeForms[id] = upgradeAuthForm{Owner: owner, Expires: time.Now().Add(30 * time.Minute), Revision: updateAuthRevision(e.dataDir)}
 		e.upgradeFormMu.Unlock()
-		card := NewCard().Title(e.i18n.T(MsgUpgradeToken), "blue").Markdown(e.i18n.T(MsgUpgradeTokenHint)).Form(CardForm{
+		card := NewCard().Title(e.i18n.T(MsgUpgradeToken), "blue").Markdown(e.i18n.T(MsgUpgradeTokenHint)).Markdown(e.i18n.Tf("relay_upgrade_token_help", UpdateRepository)).Form(CardForm{
 			ID: id, Fields: []CardFormField{{Name: "token", Label: "GitHub token", Secret: true, Required: true, MaxLength: 1000}},
 			Submit: PrimaryBtn(e.i18n.T(MsgUpgradeTokenSave), "cmd:/upgrade auth submit"),
 			Cancel: DefaultBtn(e.i18n.T(MsgRelayPeerCancel), "cmd:/upgrade auth cancel"),

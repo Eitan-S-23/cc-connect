@@ -297,7 +297,7 @@ func (e *Engine) openPeerForm(p Platform, msg *Message, kind string, invite *rel
 		"listen_invite":      {"alias", "mode", "port", "url", "certificate", "key"},
 		"connect":            {"invitation"},
 		"request":            {"alias", "scope_mode", "direction", "future", "source_project", "target_project", "operations"},
-		"grant":              {"peer", "action", "source_project", "target_project", "operations"},
+		"grant":              {"peer", "action", "source_project", "target_project", "operations", "preset"},
 		"share":              {"peer", "source_project", "target_project", "share", "path"},
 		"alias":              {"alias", "project"},
 		"address":            {"peer", "url"},
@@ -365,6 +365,7 @@ func (e *Engine) openPeerForm(p Platform, msg *Message, kind string, invite *rel
 	}
 	if kind == "grant" {
 		defaults["action"], defaults["operations"] = "add", "submit,query,stop,input,artifact"
+		defaults["preset"] = "legacy"
 	}
 	// Reopening retains the original callback identity and committed values.
 	rm.peersMu.Lock()
@@ -403,6 +404,15 @@ func (e *Engine) openPeerForm(p Platform, msg *Message, kind string, invite *rel
 		if f == "operations" {
 			field.Options = relayOperationOptions(e.i18n)
 			field.Multi = true
+		}
+		if f == "preset" {
+			for _, preset := range []string{"legacy", "blocked", RelayReadOnly, RelayWorkspace, RelayFullAccess} {
+				label := MsgKey("relay_" + preset)
+				if preset == "blocked" {
+					label = "relay_deny"
+				}
+				field.Options = append(field.Options, CardSelectOption{Text: e.i18n.T(label), Value: preset})
+			}
 		}
 		if f == "scope_mode" {
 			field.Options = []CardSelectOption{{Text: e.i18n.T("relay_pair_projects"), Value: "projects"}}
@@ -632,6 +642,14 @@ func (e *Engine) submitPeerForm(p Platform, msg *Message, action string) error {
 			return errors.New(e.i18n.T(MsgRelayPeerUnknown))
 		}
 		scopes := []relaypeer.Scope{{Source: values["source_project"], Target: values["target_project"], Operations: strings.Split(values["operations"], ",")}}
+		if preset := values["preset"]; preset != "" && preset != "legacy" {
+			if preset == "blocked" {
+				scopes[0].Deny = true
+				scopes[0].Operations = []string{"submit", "input", "read"}
+			} else {
+				scopes[0].Preset = preset
+			}
+		}
 		if values["operations"] == "revoke" {
 			values["action"] = "remove"
 			scopes[0].Operations = []string{"submit", "query", "stop", "input", "artifact", "read"}
