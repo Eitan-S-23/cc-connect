@@ -24,6 +24,11 @@ func (e *Engine) relayHomeCard(owner relaypeer.Owner) *Card {
 			pending++
 		}
 	}
+	for _, invite := range e.relayManager.peers.Pending() {
+		if invite.Owner == owner {
+			pending++
+		}
+	}
 	if entries, err := e.relayDraftEntries(owner); err == nil {
 		drafts = len(entries)
 	}
@@ -109,6 +114,11 @@ func (e *Engine) approvalsCard(owner relaypeer.Owner, selectedPage ...int) (*Car
 		return nil, err
 	}
 	cb := NewCard().Title(e.i18n.T("relay_approvals"), "blue")
+	for _, invite := range e.relayManager.peers.Pending() {
+		if invite.Owner == owner {
+			cb.Markdown(e.pairSummary(invite)).ButtonsEqual(PrimaryBtn(e.i18n.T("relay_pair_approve"), "cmd:/relay peer decide "+invite.ID+" approve"), DefaultBtn(e.i18n.T("relay_pair_reject"), "cmd:/relay peer decide "+invite.ID+" reject"))
+		}
+	}
 	var ids []string
 	for id, edge := range state.Edges {
 		ownRole := edge.Intent.Source.Node == e.relayManager.tasks.Node && e.relayManager.localProject(edge.Intent.Source.Project) == owner.Project || edge.Intent.Target.Node == e.relayManager.tasks.Node && e.relayManager.localProject(edge.Intent.Target.Project) == owner.Project

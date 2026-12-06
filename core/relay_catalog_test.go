@@ -38,6 +38,38 @@ func TestRelayBindOpensNativeProjectSelection(t *testing.T) {
 	}
 }
 
+func TestRelayExplicitNewSelectionPreservesEarlierDraft(t *testing.T) {
+	f := newLiveFixture(t)
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	owner := relaypeer.Owner{Project: "a", Platform: "test", Session: "test:a-chat:admin", User: "admin"}
+	first, err := f.rm.selectionDraft(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Selected = []relayProjectRef{{Node: f.rm.tasks.Node, Project: "b"}}
+	if err := f.rm.updateManagement(func(s *relayManagementState) error { s.Drafts[first.ID] = first; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	second, err := f.rm.selectionDraft(owner, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := f.rm.managementSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ID == second.ID || len(state.Drafts[first.ID].Selected) != 1 {
+		t.Fatal("new draft replaced unfinished choices")
+	}
+	other := owner
+	other.User = "guest"
+	if err := f.rm.deleteRelayDraft(other, "selection", first.ID); err == nil {
+		t.Fatal("another actor deleted draft")
+	}
+}
+
 func TestRelayDeselectionRemovesOnlyPreviewedChatBinding(t *testing.T) {
 	f := newLiveFixture(t)
 	f.setup()

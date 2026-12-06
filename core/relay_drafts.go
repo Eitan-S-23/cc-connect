@@ -37,6 +37,11 @@ func (e *Engine) relayDraftEntries(owner relaypeer.Owner) ([]relayDraftEntry, er
 			entries = append(entries, relayDraftEntry{form.ID, "peer", e.i18n.T(MsgKey("relay_form_" + form.Kind)), "cmd:/relay peer resume " + form.ID, form.Updated})
 		}
 	}
+	for _, request := range rm.pairRequests {
+		if request.Owner == owner && !pairTerminal(request.State) {
+			entries = append(entries, relayDraftEntry{request.ID, "request", request.Kind + " · " + e.i18n.T(MsgKey("relay_pair_"+request.State)), "cmd:/relay peer finish " + request.ID, request.Updated})
+		}
+	}
 	rm.peersMu.Unlock()
 	sort.Slice(entries, func(i, j int) bool {
 		if entries[i].updated.Equal(entries[j].updated) {
@@ -58,7 +63,7 @@ func (e *Engine) relayDraftsCard(owner relaypeer.Owner, page int) (*Card, error)
 	cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_new_batch"), "cmd:/relay manage select-new")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_new_connection"), "cmd:/relay peer new connect"))
 	for _, entry := range entries[min(len(entries), page*10):min(len(entries), (page+1)*10)] {
 		cb.ButtonsEqual(DefaultBtn(entry.label+" · "+entry.updated.In(e.completionLocation()).Format("01-02 15:04"), entry.action))
-		if entry.kind != "batch" {
+		if entry.kind == "peer" || entry.kind == "selection" {
 			cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_delete_draft"), "cmd:/relay manage draft-delete "+entry.kind+" "+entry.id))
 		}
 	}

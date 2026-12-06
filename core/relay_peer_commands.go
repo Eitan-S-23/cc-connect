@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -84,7 +85,7 @@ func (e *Engine) cmdRelayPeer(p Platform, msg *Message, args []string) {
 		return
 	}
 	if len(args) == 0 {
-		e.replyWithCard(p, msg.ReplyCtx, e.peerMenu())
+		e.replyWithCard(p, msg.ReplyCtx, e.relayHomeCard(e.peerOwner(msg)))
 		return
 	}
 	var err error
@@ -229,7 +230,7 @@ func (e *Engine) cmdRelayPeer(p Platform, msg *Message, args []string) {
 		e.reply(p, msg.ReplyCtx, e.relayPairError(err))
 		return
 	}
-	e.replyWithCard(p, msg.ReplyCtx, e.peerMenu())
+	e.replyWithCard(p, msg.ReplyCtx, e.relayHomeCard(e.peerOwner(msg)))
 }
 
 func (e *Engine) sendPeerInvite(p Platform, msg *Message) error {
@@ -475,7 +476,7 @@ func (e *Engine) submitPeerForm(p Platform, msg *Message, action string) error {
 		rm.peersMu.Lock()
 		rm.removePeerFormLocked(form.ID)
 		rm.peersMu.Unlock()
-		e.replyWithCard(p, msg.ReplyCtx, e.peerMenu())
+		e.replyWithCard(p, msg.ReplyCtx, e.relayHomeCard(e.peerOwner(msg)))
 		return nil
 	}
 	values := map[string]string{}
@@ -698,7 +699,7 @@ func (e *Engine) submitPeerForm(p Platform, msg *Message, action string) error {
 	rm.peersMu.Lock()
 	rm.removePeerFormLocked(form.ID)
 	rm.peersMu.Unlock()
-	card := e.peerMenu()
+	card := e.relayHomeCard(e.peerOwner(msg))
 	if form.Kind == "listen_invite" || form.Kind == "invite_name" {
 		// The listener is already committed. A file delivery failure must leave a
 		// usable menu so the user can retry invitation generation, not setup.
