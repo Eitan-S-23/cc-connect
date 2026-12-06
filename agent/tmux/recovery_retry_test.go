@@ -83,6 +83,11 @@ func TestRecoveryCreatesAndResumesRealWindow(t *testing.T) {
 		t.Fatal("missing distinct recovery window ID", id)
 	}
 	output, err := capturePane("fixture:" + id)
+	// The pane can be running before tmux has painted its first output.
+	for err == nil && !strings.Contains(output, "ready>") && ctx.Err() == nil {
+		time.Sleep(10 * time.Millisecond)
+		output, err = capturePane("fixture:" + id)
+	}
 	if err != nil || !strings.Contains(output, "ready>") {
 		t.Fatalf("init_command did not execute: %q %v", output, err)
 	}
