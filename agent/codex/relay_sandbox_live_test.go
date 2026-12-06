@@ -38,7 +38,7 @@ func TestRelayCodexRealSandbox(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = session.Close() })
 			s := session.(*appServerSession)
-			policy := relaySandboxPolicy{Type: "readOnly", NetworkAccess: false, ExcludeSlashTmp: true, ExcludeTmpdirEnvVar: true}
+			policy := relaySandboxPolicy{Type: "readOnly", NetworkAccess: false, WritableRoots: []string{}, ExcludeSlashTmp: true, ExcludeTmpdirEnvVar: true}
 			if preset == core.RelayWorkspace {
 				policy.Type = "workspaceWrite"
 			}
