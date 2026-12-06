@@ -73,13 +73,20 @@ func (rm *RelayManager) recoverBindingEffect(e *relayManagedEdge) bool {
 	return false
 }
 
-func (rm *RelayManager) cancelBindingEdge(e *relayManagedEdge) {
-	rm.recoverBindingEffect(e)
+func (rm *RelayManager) cancelBindingEdge(e *relayManagedEdge, sourceConfirmed bool) {
+	if rm.recoverBindingEffect(e) {
+		return
+	}
 	if managedEdgeTerminal(e.State) {
 		return
 	}
 	e.State, e.CancelPending, e.Next = "cancelled", e.Submitted, time.Time{}
 	e.GrantCleanupPending = e.Intent.Target.Node == rm.tasks.Node && e.Intent.Source.Node != rm.tasks.Node
+	// A receiver coordinating the batch must first learn whether the remote
+	// source already committed its binding. Cancellation cannot undo that effect.
+	if e.GrantCleanupPending && e.Origin == rm.tasks.Node && e.Submitted && !sourceConfirmed {
+		e.GrantCleanupPending = false
+	}
 }
 
 func (rm *RelayManager) prepareBindingSend(id string, peer relaypeer.Peer) error {
@@ -248,13 +255,20 @@ func (rm *RelayManager) syncBindingCommit(ctx context.Context, edge relayManaged
 	i := edge.Intent
 	peer, ok := rm.peers.Peer(i.Target.Node)
 	err := errors.New("relay: receiver unavailable")
+	var receipt relayManagementReceipt
 	if ok && peer.Generation == edge.SentGeneration {
-		err = rm.peers.Call(ctx, peer.Node, "binding_commit", relayManagementWire{ID: i.ID, Generation: peer.Generation}, nil)
+		err = rm.peers.Call(ctx, peer.Node, "binding_commit", relayManagementWire{ID: i.ID, Generation: peer.Generation}, &receipt)
 	}
 	_ = rm.updateManagement(func(s *relayManagementState) error {
 		e := s.Edges[i.ID]
-		if err == nil {
+		if !e.CommitPending {
+			return nil
+		}
+		if err == nil && managedEdgeTerminal(receipt.State) {
 			e.CommitPending = false
+			e.State = receipt.State
+		} else if ok && peer.Generation != edge.SentGeneration {
+			e.CommitPending, e.State = false, "unpaired"
 		} else {
 			e.Next = time.Now().Add(30 * time.Second)
 		}

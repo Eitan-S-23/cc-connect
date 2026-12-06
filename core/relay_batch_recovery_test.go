@@ -191,6 +191,7 @@ func TestRelayBatchCoordinatorReceiverAcceptsSourceCancellation(t *testing.T) {
 	if err := target.updateManagement(func(s *relayManagementState) error {
 		e := s.Edges[id]
 		e.State, e.TargetReady, e.GrantCleanupPending = "pending", false, false
+		e.CancelPending = false
 		e.Intent.Expires = time.Now().Add(-time.Second)
 		e.Next = time.Time{}
 		s.Edges[id] = e
@@ -199,10 +200,73 @@ func TestRelayBatchCoordinatorReceiverAcceptsSourceCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	target.managementPollMu.Unlock()
-	target.pollBindingEdges()
-	target.pollBindingEdges()
+	cleaned := false
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		target.pollBindingEdges()
+		cleaned = target.peers.CheckBindingExecution(source.tasks.Node, "b", "b", RelayReadOnly, id) != nil
+		if cleaned {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
 	target.managementPollMu.Lock()
-	if target.peers.CheckBindingExecution(source.tasks.Node, "b", "b", RelayReadOnly, id) == nil {
+	if !cleaned {
 		t.Fatal("expiry left a grant active after its journal checkpoint was lost")
+	}
+}
+
+func TestRelayBatchCoordinatorCancellationPreservesCommittedSource(t *testing.T) {
+	fixtures, _ := newBatchNetwork(t, 2)
+	for _, f := range fixtures {
+		f.rm.managementPollMu.Lock()
+		defer f.rm.managementPollMu.Unlock()
+	}
+	target, source := fixtures[0].rm, fixtures[1].rm
+	owner := relaypeer.Owner{Project: "b", Platform: "test", Session: "test:b-chat:admin", User: "admin"}
+	batch, err := target.createBindingBatch(owner, []relayProjectRef{{Node: source.tasks.Node, Project: "b"}}, "reverse", RelayReadOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := batch.Edges[0]
+	for _, step := range []func() error{
+		func() error { return target.confirmBindingBatch(batch.ID, owner, false) },
+		func() error { return target.advanceBindingEdge(context.Background(), batchState(t, target).Edges[id]) },
+		func() error { return source.approveBindingEdge(id, owner, true) },
+		func() error { return source.advanceBindingEdge(context.Background(), batchState(t, source).Edges[id]) },
+		func() error { return target.approveBindingEdge(id, owner, true) },
+		func() error { return target.applyManagedBinding(id, nil) },
+		func() error { return source.advanceBindingEdge(context.Background(), batchState(t, source).Edges[id]) },
+		func() error { return target.confirmBindingBatch(batch.ID, owner, true) },
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edge := batchState(t, target).Edges[id]
+	if edge.GrantCleanupPending || !edge.CancelPending {
+		t.Fatal("coordinator revoked the grant before learning the source outcome")
+	}
+	target.syncBindingCancellation(context.Background(), edge)
+	edge = batchState(t, target).Edges[id]
+	if edge.State != "ready" || edge.CancelPending || edge.GrantCleanupPending {
+		t.Fatal("completed source relationship was cancelled by a delayed callback")
+	}
+	if err := target.peers.CheckBindingExecution(source.tasks.Node, "b", "b", RelayReadOnly, id); err != nil {
+		t.Fatalf("effective receiver grant was lost: %v", err)
+	}
+	// A later authoritative expiry is not a successful completion receipt.
+	if err := target.updateManagement(func(s *relayManagementState) error {
+		e := s.Edges[id]
+		e.State = "expired"
+		s.Edges[id] = e
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	source.syncBindingCommit(context.Background(), batchState(t, source).Edges[id])
+	edge = batchState(t, source).Edges[id]
+	if edge.State != "expired" || edge.CommitPending {
+		t.Fatal("source treated the receiver's expired state as a ready acknowledgement")
 	}
 }

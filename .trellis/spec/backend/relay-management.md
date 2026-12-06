@@ -38,6 +38,13 @@ from a notification or from a newly created session. Clean the exact receiver
 grant on cancellation/expiry even if its ready checkpoint was lost. Do not remove
 other grants or silently undo an already effective source binding.
 
+When the coordinator is also the receiver, cancellation must wait for the
+source's outcome before removing the grant: the source may have saved its
+binding while the coordinator still shows pending. A ready source receipt
+preserves the grant. An unconfirmed cancellation retains that uncertainty.
+Completion RPC success is not a ready receipt: propagate receiver expiry or
+rejection, and recompute batch readiness if a previously ready edge changes.
+
 An existing matching grant makes retry idempotent. Otherwise a changed
 permission version invalidates the approval, including remove/add ABA changes.
 Old connections and delayed messages cannot act on a newer pairing generation.
@@ -61,6 +68,8 @@ original route, with a stable delivery identifier and bounded retries.
 | Source binding saved, journal checkpoint fails | Recover same intent; restore receiver acknowledgement |
 | Journal fails before confirming preview | Runtime state remains preview; no published approval |
 | Coordinator is also receiver; source cancels | Accept only verified source/generation, clean this grant |
+| Coordinator cancels after source committed | Preserve effective grant after source confirmation |
+| Late completion returns expired/rejected | Reflect that terminal outcome, not success |
 | Proposal expiry after a partial target write | Retire the exact grant even without TargetReady |
 | Paired peer lacks submit/request capability | Do not disclose arbitrary project metadata |
 | Broad sandbox returned for a restricted task | Reject before any model turn |

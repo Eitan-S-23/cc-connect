@@ -162,7 +162,7 @@ func (rm *RelayManager) updateManagement(fn func(*relayManagementState) error) e
 		return err
 	}
 	for id, batch := range next.Batches {
-		if batch.State != "pending" {
+		if batch.State != "pending" && batch.State != "ready" {
 			continue
 		}
 		ready := true
@@ -171,8 +171,10 @@ func (rm *RelayManager) updateManagement(fn func(*relayManagementState) error) e
 		}
 		if ready {
 			batch.State = "ready"
-			next.Batches[id] = batch
+		} else {
+			batch.State = "pending"
 		}
+		next.Batches[id] = batch
 	}
 	next.Version = 1
 	after, err := json.Marshal(next)
@@ -301,10 +303,7 @@ func (rm *RelayManager) confirmBindingBatch(id string, owner relaypeer.Owner, ca
 				continue
 			}
 			if cancel {
-				e.State = "cancelled"
-				e.GrantCleanupPending = e.Intent.Target.Node == rm.tasks.Node && e.Intent.Source.Node != rm.tasks.Node
-				e.CancelPending = e.Submitted
-				e.Next = time.Time{}
+				rm.cancelBindingEdge(&e, false)
 			} else if e.State == "preview" {
 				e.State = "source_approval"
 				if e.Intent.Source.Node == rm.tasks.Node && rm.localProject(e.Intent.Source.Project) == owner.Project {
@@ -377,9 +376,8 @@ func (rm *RelayManager) approveBindingEdge(id string, owner relaypeer.Owner, app
 			return nil
 		}
 		if !approve {
+			rm.cancelBindingEdge(&e, false)
 			e.State = "rejected"
-			e.GrantCleanupPending = e.Intent.Target.Node == rm.tasks.Node && e.Intent.Source.Node != rm.tasks.Node
-			e.CancelPending, e.Next = e.Submitted, time.Time{}
 		} else {
 			copy := owner
 			if isSource {
@@ -441,7 +439,7 @@ func (rm *RelayManager) handleBindingControl(c *relaypeer.Connection, op string,
 					if !targetCaller && (old.Origin != c.Node || old.OriginGeneration != req.Generation) {
 						return errors.New("relay: conflicting request origin")
 					}
-					rm.cancelBindingEdge(&old)
+					rm.cancelBindingEdge(&old, fromSource)
 					s.Edges[i.ID] = old
 					return nil
 				}
@@ -481,7 +479,7 @@ func (rm *RelayManager) handleBindingControl(c *relaypeer.Connection, op string,
 			return errors.New("relay: request unavailable")
 		}
 		if op == "binding_cancel" && !managedEdgeTerminal(e.State) {
-			rm.cancelBindingEdge(&e)
+			rm.cancelBindingEdge(&e, e.Intent.Source.Node == c.Node)
 			s.Edges[req.ID] = e
 		}
 		if op == "binding_commit" && e.Intent.Source.Node == c.Node && e.Intent.Target.Node == rm.tasks.Node && e.TargetReady && !managedEdgeTerminal(e.State) {
@@ -499,7 +497,7 @@ func (rm *RelayManager) handleBindingControl(c *relaypeer.Connection, op string,
 	}
 	edge := state.Edges[req.ID]
 	visible := edge.State
-	if edge.Intent.Source.Node == c.Node && edge.Intent.Target.Node == rm.tasks.Node && edge.TargetReady && (visible == "ready" || !managedEdgeTerminal(visible)) {
+	if op != "binding_cancel" && op != "binding_commit" && edge.Intent.Source.Node == c.Node && edge.Intent.Target.Node == rm.tasks.Node && edge.TargetReady && (visible == "ready" || !managedEdgeTerminal(visible)) {
 		visible = "target_ready"
 	}
 	if edge.Intent.Source.Node == rm.tasks.Node && edge.SourceOwner == nil && !managedEdgeTerminal(visible) {
@@ -735,6 +733,9 @@ func (rm *RelayManager) syncBindingCancellation(ctx context.Context, e relayMana
 		current.CancelPending = err != nil
 		if err == nil && receipt.State == "ready" {
 			current.State = "ready"
+			current.GrantCleanupPending = false
+		} else if err == nil {
+			current.GrantCleanupPending = current.Intent.Target.Node == rm.tasks.Node && current.Intent.Source.Node != rm.tasks.Node
 		}
 		if err != nil {
 			current.Problem = "cancellation_unconfirmed"

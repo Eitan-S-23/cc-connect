@@ -82,6 +82,11 @@ the journal checkpoint fails. A restored source binding must restore its pending
 receiver confirmation as well. Expiry/cancellation removes the intent's exact
 receiver grant even if the target-ready checkpoint was lost; unrelated grants
 are preserved. Failed persistence must not publish new consent in memory.
+When the coordinator is also the receiver, cancellation first asks whether the
+source has already committed. A completed source relationship keeps its grant;
+an offline source leaves cancellation explicitly unconfirmed. Completion RPCs
+must inspect the actual receiver state rather than treating any successful RPC
+as a successful binding.
 
 ## Verification record
 
