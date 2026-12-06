@@ -85,7 +85,7 @@ func (e *Engine) cmdRelayPeer(p Platform, msg *Message, args []string) {
 		return
 	}
 	if len(args) == 0 {
-		e.replyWithCard(p, msg.ReplyCtx, e.relayHomeCard(e.peerOwner(msg)))
+		e.replyWithCard(p, msg.ReplyCtx, e.relayInstancesCard())
 		return
 	}
 	var err error
