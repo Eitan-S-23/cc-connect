@@ -20,37 +20,6 @@ func projectChoiceID(ref relayProjectRef) string {
 	return hex.EncodeToString(h[:16])
 }
 
-func (rm *RelayManager) projectChoices(ctx context.Context, owner relaypeer.Owner, node string) ([]relayProjectRef, error) {
-	var names []string
-	if node == rm.tasks.Node {
-		names = rm.peerProjectList(owner)
-	} else {
-		peer, ok := rm.peers.Peer(node)
-		if !ok || peer.Paused {
-			return nil, errors.New("relay: instance unavailable")
-		}
-		source, err := rm.externalProject(owner.Project)
-		if err != nil {
-			return nil, err
-		}
-		if err := rm.peers.Call(ctx, node, "projects", relayWireRequest{Source: source}, &names); err != nil {
-			return nil, err
-		}
-	}
-	sort.Strings(names)
-	self, _ := rm.externalProject(owner.Project)
-	var refs []relayProjectRef
-	for _, name := range names {
-		if node == rm.tasks.Node && name == self {
-			continue
-		}
-		if relaypeer.ValidAlias(name) {
-			refs = append(refs, relayProjectRef{Node: node, Project: name})
-		}
-	}
-	return refs, nil
-}
-
 func (rm *RelayManager) selectionDraft(owner relaypeer.Owner) (relaySelectionDraft, error) {
 	state, err := rm.managementSnapshot()
 	if err != nil {
@@ -86,10 +55,29 @@ func (rm *RelayManager) selectionDraft(owner relaypeer.Owner) (relaySelectionDra
 
 func (e *Engine) selectionCard(ctx context.Context, d relaySelectionDraft) (*Card, error) {
 	rm := e.relayManager
-	refs, err := rm.projectChoices(ctx, d.Owner, d.Node)
+	catalog, err := rm.projectCatalog(ctx, d.Owner, d.Node)
 	if err != nil {
 		return nil, err
 	}
+	self, _ := rm.externalProject(d.Owner.Project)
+	var refs []relayProjectRef
+	if d.Capabilities == nil {
+		d.Capabilities = map[string][]string{}
+	}
+	for _, ref := range d.Selected {
+		if ref.Node == d.Node {
+			d.Capabilities[ref.key()] = nil
+		}
+	}
+	for _, project := range catalog {
+		if !relaypeer.ValidAlias(project.Project) || d.Node == rm.tasks.Node && project.Project == self {
+			continue
+		}
+		ref := relayProjectRef{Node: d.Node, Project: project.Project}
+		refs = append(refs, ref)
+		d.Capabilities[ref.key()] = project.Presets
+	}
+	sort.Slice(refs, func(i, j int) bool { return refs[i].Project < refs[j].Project })
 	if d.Search != "" {
 		var found []relayProjectRef
 		for _, r := range refs {

@@ -52,6 +52,8 @@ func (rm *RelayManager) selectionPresets(d relaySelectionDraft) []string {
 		for _, ref := range d.Selected {
 			if ref.Node == rm.tasks.Node {
 				targets = append(targets, rm.localProject(ref.Project))
+			} else if supported, known := d.Capabilities[ref.key()]; known {
+				presets = slices.DeleteFunc(presets, func(preset string) bool { return !slices.Contains(supported, preset) })
 			}
 		}
 	}

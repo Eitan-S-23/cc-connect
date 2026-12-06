@@ -200,12 +200,12 @@ func ValidateScopes(scopes []Scope) error {
 				validProjects = false
 			}
 		}
-		if !validProjects || len(s.Operations) == 0 || len(s.Operations) > 6 {
+		if !validProjects || len(s.Operations) == 0 || len(s.Operations) > 7 {
 			return errors.New("relay: invalid project/operation request")
 		}
 		for _, op := range s.Operations {
 			switch op {
-			case "submit", "query", "stop", "input", "artifact", "read":
+			case "submit", "query", "stop", "input", "artifact", "read", "request":
 			default:
 				return errors.New("relay: invalid operation")
 			}

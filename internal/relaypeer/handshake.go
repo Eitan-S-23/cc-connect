@@ -288,7 +288,7 @@ func (s *Service) clientHandshake(ctx context.Context, address, node string, a a
 		return nil, result, stateError(result.Reason)
 	}
 	switch result.State {
-	case "verified", "pending", "approved", "connected", "rejected", "cancelled", "expired", "failed":
+	case "verified", "pending", "approved", "connected", "rejected", "cancelled", "expired", "failed", "linked":
 	default:
 		return nil, result, stateError("invalid_state")
 	}
@@ -320,6 +320,11 @@ func (s *Service) Probe(ctx context.Context, encoded string) (Invite, error) {
 
 func (s *Service) Claim(ctx context.Context, i Invite, scopes []Scope) (string, error) {
 	if err := ValidateScopes(scopes); err != nil {
+		return "", err
+	}
+	// Persist the destination before the handshake so simultaneous requests can
+	// choose one coordinator even if a response is delayed or lost.
+	if err := s.rememberOutbound(i, scopes); err != nil {
 		return "", err
 	}
 	ws, result, err := s.clientHandshake(ctx, i.URL, i.Node, authentication{Mode: "claim", Invite: i.ID, Scopes: scopes}, i.Secret)
@@ -374,7 +379,15 @@ func (s *Service) completePair(ctx context.Context, i Invite, alias string, wait
 		return "", err
 	}
 	_ = ws.Close()
+	if result.State == "linked" {
+		return "needs_attention", nil
+	}
 	if result.State != "approved" {
+		if result.State == "cancelled" || result.State == "rejected" || result.State == "expired" || result.State == "failed" {
+			if err := s.retireOutbound(i.ID); err != nil {
+				return "", err
+			}
+		}
 		if result.State == "failed" && result.Reason != "" {
 			return result.State, stateError(result.Reason)
 		}
@@ -415,6 +428,17 @@ func (s *Service) completePair(ctx context.Context, i Invite, alias string, wait
 			}
 		}
 		next.Peers[i.Node] = Peer{Node: i.Node, Alias: alias, URL: i.URL, Dial: true, Grants: reverse, RemoteGrants: expected, Generation: i.ID}
+		for id, incoming := range next.Invites {
+			if incoming.Applicant != i.Node || incoming.State != "pending" {
+				continue
+			}
+			incoming.LinkedID, incoming.Secret = i.ID, ""
+			incoming.State, incoming.Reason, incoming.FinishedAt = "linked", "concurrent_scope_review", time.Now().Unix()
+			if samePairScopes(incoming.Request, reverse) {
+				incoming.State, incoming.Reason, incoming.FinishedAt = "approved", "", time.Now().Unix()
+			}
+			next.Invites[id] = incoming
+		}
 		err = s.saveLocked(next)
 	}
 	s.mu.Unlock()

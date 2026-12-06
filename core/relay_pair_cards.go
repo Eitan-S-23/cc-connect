@@ -20,7 +20,7 @@ func normalizePairDecision(value string) string {
 
 func relayOperationOptions(i *I18n) []CardSelectOption {
 	var options []CardSelectOption
-	for _, op := range []string{"submit", "query", "stop", "input", "artifact", "read"} {
+	for _, op := range []string{"submit", "query", "stop", "input", "artifact", "read", "request"} {
 		options = append(options, CardSelectOption{Text: i.T(MsgKey("relay_operation_" + op)), Value: op})
 	}
 	return options
@@ -41,6 +41,9 @@ func (e *Engine) pairSummary(i relaypeer.Invitation) string {
 func (e *Engine) pairApprovalCard(i relaypeer.Invitation) *Card {
 	cb := NewCard().Title(e.i18n.T("relay_pair_incoming"), "blue").Markdown(e.pairSummary(i))
 	cb.Note(e.i18n.T(MsgKey("relay_pair_" + i.State)))
+	if i.State == "linked" {
+		cb.Note(e.i18n.T("relay_error_concurrent_scope_review")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_projects"), "cmd:/relay manage select"))
+	}
 	if i.State == "pending" {
 		cb.ButtonsEqual(PrimaryBtn(e.i18n.T("relay_pair_approve"), "cmd:/relay peer decide "+i.ID+" approve"))
 		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_pair_reject"), "cmd:/relay peer decide "+i.ID+" reject"))

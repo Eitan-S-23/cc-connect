@@ -75,18 +75,19 @@ type relayBindingBatch struct {
 }
 
 type relaySelectionDraft struct {
-	ID       string
-	Owner    relaypeer.Owner
-	Revision int
-	Node     string
-	Page     int
-	Search   string
-	Selected []relayProjectRef
-	Initial  []relayBindingRemoval
-	Offered  []relayProjectRef
-	Mode     string
-	Preset   string
-	Updated  time.Time
+	ID           string
+	Owner        relaypeer.Owner
+	Revision     int
+	Node         string
+	Page         int
+	Search       string
+	Selected     []relayProjectRef
+	Initial      []relayBindingRemoval
+	Capabilities map[string][]string
+	Offered      []relayProjectRef
+	Mode         string
+	Preset       string
+	Updated      time.Time
 }
 
 type relayManagementState struct {
@@ -94,6 +95,7 @@ type relayManagementState struct {
 	Batches map[string]relayBindingBatch
 	Edges   map[string]relayManagedEdge
 	Drafts  map[string]relaySelectionDraft
+	Notices map[string]pairNoticeReceipt
 }
 
 func (rm *RelayManager) loadManagementLocked() error {
@@ -116,6 +118,9 @@ func (rm *RelayManager) loadManagementLocked() error {
 	}
 	if rm.management.Drafts == nil {
 		rm.management.Drafts = map[string]relaySelectionDraft{}
+	}
+	if rm.management.Notices == nil {
+		rm.management.Notices = map[string]pairNoticeReceipt{}
 	}
 	return rm.managementErr
 }

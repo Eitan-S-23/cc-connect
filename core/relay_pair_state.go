@@ -162,6 +162,9 @@ func (rm *RelayManager) runPairRequest(ctx context.Context, cancel context.Cance
 				current.Notified, current.NoticeAttempts, current.NoticeNext = false, 0, time.Time{}
 			}
 			current.State = status
+			if status == "needs_attention" {
+				current.Reason = "concurrent_scope_review"
+			}
 			if pairTerminal(status) {
 				current.Finished, current.Notified = time.Now(), false
 			}
@@ -213,6 +216,12 @@ func (e *Engine) pairRequestCard(p peerForm) *Card {
 	cb := NewCard().Title(e.i18n.T(MsgRelayPeerTitle), "blue").Markdown(p.Kind + "\n" + e.i18n.T(MsgKey("relay_pair_"+state)))
 	if p.Reason != "" {
 		cb.Note(e.i18n.T(MsgKey("relay_error_" + p.Reason)))
+	}
+	if p.Reason == "concurrent_scope_review" {
+		for _, scope := range p.Scopes {
+			cb.Markdown(e.peerScopeText(scope))
+		}
+		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_projects"), "cmd:/relay manage select"))
 	}
 	if !pairTerminal(p.State) {
 		cb.Note(p.Expires.Local().Format(time.RFC3339))

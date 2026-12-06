@@ -28,6 +28,7 @@ type Owner struct {
 }
 
 type Invitation struct {
+	LinkedID string `json:"linked_id,omitempty"`
 	Invite
 	Owner           Owner   `json:"owner"`
 	Applicant       string  `json:"applicant,omitempty"`
@@ -62,13 +63,15 @@ type ListenerConfig struct {
 	KeyFile      string            `json:"key_file,omitempty"`
 }
 type persistent struct {
-	RetiredInvites  map[string]map[string]bool `json:"retired_invites,omitempty"`
-	Alias           string                     `json:"alias"`
-	Listener        ListenerConfig             `json:"listener"`
-	Peers           map[string]Peer            `json:"peers"`
-	Invites         map[string]Invitation      `json:"invites"`
-	Outbound        map[string][]Scope         `json:"outbound,omitempty"`
-	OutboundExpires map[string]int64           `json:"outbound_expires,omitempty"`
+	OutboundNodes    map[string]string          `json:"outbound_nodes,omitempty"`
+	OutboundTerminal map[string]bool            `json:"outbound_terminal,omitempty"`
+	RetiredInvites   map[string]map[string]bool `json:"retired_invites,omitempty"`
+	Alias            string                     `json:"alias"`
+	Listener         ListenerConfig             `json:"listener"`
+	Peers            map[string]Peer            `json:"peers"`
+	Invites          map[string]Invitation      `json:"invites"`
+	Outbound         map[string][]Scope         `json:"outbound,omitempty"`
+	OutboundExpires  map[string]int64           `json:"outbound_expires,omitempty"`
 }
 
 type Handler func(context.Context, *Connection, string, json.RawMessage) (any, error)
@@ -270,6 +273,9 @@ func (s *Service) Approve(id, alias string, allow bool, authorize func(Owner, []
 	}
 	next := s.cloneLocked()
 	if allow {
+		if s.Node() < i.Applicant && s.activeOutboundLocked(i.Applicant) != "" {
+			return stateError("concurrent_outgoing")
+		}
 		if _, ok := next.Peers[i.Applicant]; ok {
 			return errors.New("relay: peer already paired; change permissions explicitly")
 		}

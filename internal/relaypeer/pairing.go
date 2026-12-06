@@ -36,7 +36,7 @@ func (s *Service) EditGrants(node string, changes []Scope, remove bool, authoriz
 			next = append(next, change)
 		} else if broader && change.BindingID == "" {
 			change.Deny = true
-			change.Operations = []string{"submit", "query", "stop", "input", "artifact", "read"}
+			change.Operations = []string{"submit", "query", "stop", "input", "artifact", "read", "request"}
 			next = append(next, change)
 		}
 		grants = next
@@ -137,5 +137,10 @@ func (s *Service) CancelPair(ctx context.Context, i Invite) (string, error) {
 		return "", err
 	}
 	_ = ws.Close()
+	if result.State == "cancelled" || result.State == "rejected" || result.State == "expired" {
+		if err := s.retireOutbound(i.ID); err != nil {
+			return "", err
+		}
+	}
 	return result.State, nil
 }

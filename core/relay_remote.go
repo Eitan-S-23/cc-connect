@@ -395,6 +395,9 @@ func (rm *RelayManager) handlePeer(ctx context.Context, c *relaypeer.Connection,
 	if err := json.Unmarshal(data, &req); err != nil {
 		return nil, errors.New("relay: invalid request")
 	}
+	if op == "catalog" {
+		return rm.visiblePeerCatalog(c, req.Source), nil
+	}
 	if op == "projects" {
 		rm.mu.RLock()
 		var candidates []string
