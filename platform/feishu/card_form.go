@@ -109,7 +109,7 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 			values[name], _ = event.Event.Action.FormValue[name].(string)
 		}
 	}
-	if action == "cmd:/relay peer submit" || strings.HasPrefix(action, "cmd:/relay manage select-") {
+	if action == "cmd:/relay peer submit" || strings.HasPrefix(action, "cmd:/relay manage select-") || action == "cmd:/relay manage compose-submit" {
 		for name, v := range event.Event.Action.FormValue {
 			if text, ok := v.(string); ok {
 				values[name] = text
@@ -131,7 +131,7 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 	done := make(chan cardFormResult, 1)
 	rc := replyContext{privateChat: p.trustedPrivateChat(chatID), messageID: messageID, chatID: chatID, sessionKey: sessionKey, formResult: done}
 	var submission *core.CardFormSubmission
-	if action == "cmd:/provider new submit" || action == "cmd:/provider new cancel" || action == "cmd:/relay peer submit" || action == "cmd:/relay peer cancel" || action == "cmd:/upgrade auth submit" || action == "cmd:/upgrade auth cancel" || strings.HasPrefix(action, "cmd:/relay manage select-") {
+	if action == "cmd:/provider new submit" || action == "cmd:/provider new cancel" || action == "cmd:/relay peer submit" || action == "cmd:/relay peer cancel" || action == "cmd:/upgrade auth submit" || action == "cmd:/upgrade auth cancel" || strings.HasPrefix(action, "cmd:/relay manage select-") || action == "cmd:/relay manage compose-submit" {
 		submission = &core.CardFormSubmission{ID: id, Values: values}
 	}
 	go p.dispatchCoreMessage(&core.Message{

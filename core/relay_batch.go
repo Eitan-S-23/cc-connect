@@ -92,6 +92,7 @@ type relaySelectionDraft struct {
 }
 
 type relayManagementState struct {
+	Compose map[string]relayComposeDraft
 	Version int
 	Batches map[string]relayBindingBatch
 	Edges   map[string]relayManagedEdge
@@ -122,6 +123,9 @@ func (rm *RelayManager) loadManagementLocked() error {
 	}
 	if rm.management.Notices == nil {
 		rm.management.Notices = map[string]pairNoticeReceipt{}
+	}
+	if rm.management.Compose == nil {
+		rm.management.Compose = map[string]relayComposeDraft{}
 	}
 	return rm.managementErr
 }

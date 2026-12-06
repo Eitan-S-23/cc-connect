@@ -13,7 +13,7 @@ import (
 )
 
 func (e *Engine) relayHomeCard(owner relaypeer.Owner) *Card {
-	cb := NewCard().Title(e.i18n.T("relay_home"), "blue").ButtonsEqual(PrimaryBtn(e.i18n.T("relay_collaborate"), "cmd:/relay manage select")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_tasks"), "cmd:/relay manage tasks")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_instances"), "cmd:/relay manage instances"))
+	cb := NewCard().Title(e.i18n.T("relay_home"), "blue").ButtonsEqual(PrimaryBtn(e.i18n.T("relay_collaborate"), "cmd:/relay manage compose")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_tasks"), "cmd:/relay manage tasks")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_instances"), "cmd:/relay manage instances"))
 	state, err := e.relayManager.managementSnapshot()
 	if err != nil {
 		return cb.Note(e.relayPairError(err)).Build()
@@ -234,6 +234,16 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 		card = e.relayHomeCard(owner)
 	case "instances":
 		card = e.relayInstancesCard()
+	case "compose":
+		card, err = e.relayComposeCard(owner)
+	case "compose-submit":
+		var id string
+		id, err = rm.submitComposedTask(ctx, owner, msg.Form)
+		if id != "" {
+			card, err = e.relayTaskCard(p, msg, []string{"task", id})
+		} else if err == nil {
+			card = NewCard().Title(e.i18n.T("relay_tasks"), "blue").Note(e.i18n.T("relay_dispatch_pending")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_tasks"), "cmd:/relay manage tasks")).Build()
+		}
 	case "select", "select-instance", "select-new":
 		var draft relaySelectionDraft
 		draft, err = rm.selectionDraft(owner, action == "select-new")

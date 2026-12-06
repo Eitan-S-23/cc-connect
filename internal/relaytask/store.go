@@ -31,10 +31,11 @@ var (
 )
 
 type Route struct {
-	Project  string `json:"project,omitempty"` // Actual local project; never transmitted.
-	Platform string `json:"platform"`
-	Session  string `json:"session"`
-	User     string `json:"user"`
+	ComposeID string `json:"compose_id,omitempty"`
+	Project   string `json:"project,omitempty"` // Actual local project; never transmitted.
+	Platform  string `json:"platform"`
+	Session   string `json:"session"`
+	User      string `json:"user"`
 }
 
 type File struct {

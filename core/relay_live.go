@@ -198,7 +198,9 @@ func (rm *RelayManager) sendLive(ctx context.Context, req RelayRequest) (*RelayR
 	if err := rm.ensureTasks(); err != nil {
 		return nil, err
 	}
-	task, err := rm.tasks.Allocate(relaytask.Request{TargetNode: rm.tasks.Node, TargetProject: req.To, SourceProject: req.From, Generation: rm.tasks.Generation, Message: req.Message, Preset: link.Preset}, taskRoute(link.Source), 0)
+	route := taskRoute(link.Source)
+	route.ComposeID = req.composeID
+	task, err := rm.tasks.Allocate(relaytask.Request{TargetNode: rm.tasks.Node, TargetProject: req.To, SourceProject: req.From, Generation: rm.tasks.Generation, Message: req.Message, Preset: link.Preset}, route, 0)
 	if err != nil {
 		return nil, err
 	}

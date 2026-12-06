@@ -239,6 +239,7 @@ func (rm *RelayManager) ListBoundBots(chatID, selfProject string) map[string]str
 
 // RelayRequest is the payload for a relay send.
 type RelayRequest struct {
+	composeID  string
 	From       string   `json:"from"`        // source project name
 	To         string   `json:"to"`          // target project name
 	SessionKey string   `json:"session_key"` // source session key (contains platform + chatID)

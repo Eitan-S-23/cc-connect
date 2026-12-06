@@ -5,6 +5,10 @@ func relayWords(en, zh, tw, ja, es string) map[Language]string {
 }
 
 var relayManagementMessages = map[MsgKey]map[Language]string{
+	"relay_bind_first":                    relayWords("Choose and bind a project before dispatching a task.", "请先选择并绑定项目，再派发协作任务。", "請先選擇並綁定專案，再派發協作工作。", "先にプロジェクトを関連付けてください。", "Primero selecciona y vincula un proyecto."),
+	"relay_task_message":                  relayWords("Task instructions", "任务要求", "工作要求", "タスク内容", "Instrucciones"),
+	"relay_dispatch":                      relayWords("Dispatch task", "派发任务", "派發工作", "タスクを送信", "Enviar tarea"),
+	"relay_dispatch_pending":              relayWords("This request has already been submitted. Check task history; do not dispatch it again while its result is unknown.", "此申请已提交，请查看任务记录；结果未确认前不要重复派发。", "此申請已提交，請檢視工作記錄；結果未確認前不要重複派發。", "送信済みです。状態が不明な間は再送せず、履歴を確認してください。", "La solicitud ya se envio. Consulta el historial y no repitas mientras el resultado sea desconocido."),
 	"relay_new_batch":                     relayWords("New binding draft", "新建绑定草稿", "新增綁定草稿", "関連付けの下書きを新規作成", "Nuevo borrador de vinculos"),
 	"relay_new_connection":                relayWords("New connection draft", "新建连接草稿", "新增連接草稿", "接続の下書きを新規作成", "Nuevo borrador de conexion"),
 	"relay_permission_needed":             relayWords("The destination project has not authorized this action. Ask its administrator to grant access or make it available for collaboration requests.", "目标项目尚未授权此操作，请由该项目管理员授权或开放协作申请。", "目標專案尚未授權此操作，請由該專案管理員授權或開放協作申請。", "対象プロジェクトの管理者による権限付与または申請公開が必要です。", "El proyecto destino no autoriza esta accion. Su administrador debe conceder acceso o permitir solicitudes."),

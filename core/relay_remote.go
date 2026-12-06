@@ -290,6 +290,7 @@ func (rm *RelayManager) sendRemote(ctx context.Context, req RelayRequest) (*Rela
 	}
 	route := taskRoute(binding.Source)
 	route.Project = req.From
+	route.ComposeID = req.composeID
 	task, err := rm.tasks.Allocate(relaytask.Request{SourceProject: binding.SourceProject, TargetProject: binding.Project, TargetNode: binding.Node, Generation: desc.Generation, InboxGeneration: binding.Inbox, Message: req.Message, Inputs: inputs, Preset: binding.Preset, BindingID: binding.BindingID}, route, desc.HighWater)
 	if err != nil {
 		return nil, err
