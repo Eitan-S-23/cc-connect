@@ -55,7 +55,10 @@ type liveTestAgent struct {
 	override AgentSession
 	starts   atomic.Int32
 	resume   string
+	env      []string
 }
+
+func (a *liveTestAgent) SetSessionEnv(env []string) { a.env = append([]string(nil), env...) }
 
 func (a *liveTestAgent) StartSession(_ context.Context, id string) (AgentSession, error) {
 	a.resume = id

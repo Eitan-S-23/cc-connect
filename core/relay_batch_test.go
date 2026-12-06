@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -89,6 +90,10 @@ func TestCUJ_RelayBatchApprovalsPrecedeIsolatedExecution(t *testing.T) {
 	clone := <-capable.clones
 	if clone.resume != "" || f.agent.starts.Load() != 0 {
 		t.Fatal("relay resumed or started the daily chat agent")
+	}
+	joined := strings.Join(clone.env, "\n")
+	if !strings.Contains(joined, "CC_SESSION_KEY=relay-execution:") || strings.Contains(joined, bOwner.Session) {
+		t.Fatal("isolated task inherited daily chat command authority")
 	}
 	f.as.events <- Event{Type: EventPermissionRequest, RequestID: "elevate", ToolName: "write"}
 	select {

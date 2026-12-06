@@ -341,6 +341,15 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *rel
 	}
 	turn.mu.Lock()
 	turn.key = key
+	turn.workspace = workspace
+	if turn.workspace == "" {
+		if workDir, ok := agent.(interface{ GetWorkDir() string }); ok {
+			turn.workspace = workDir.GetWorkDir()
+		}
+	}
+	if turn.workspace == "" {
+		turn.workspace = e.currentSendWorkDir()
+	}
 	turn.mu.Unlock()
 	msg.relayTurn = turn
 	msg.Content = e.i18n.Tf(MsgRelayTaskContext, turn.id) + "\n" + prompt
@@ -351,11 +360,22 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *rel
 	go func() {
 		if turn.request.Preset != "" {
 			defer func() {
+				e.stopInteractiveSessionTask(key, false, nil, true)
+				if !e.awaitSessionClose(key) {
+					slog.Warn("relay: isolated execution teardown remains unconfirmed")
+					return
+				}
+				e.closingMu.Lock()
+				unsafe := e.unsafeResume[key]
+				e.closingMu.Unlock()
+				if unsafe {
+					slog.Warn("relay: retaining isolated task configuration after unconfirmed process stop")
+					return
+				}
 				if err := agent.Stop(); err != nil {
 					slog.Warn("relay: isolated agent cleanup failed", "error", err)
 				}
 			}()
-			defer e.stopInteractiveSessionSilently(key)
 		}
 		ownsReservation := true
 		defer func() {
@@ -385,7 +405,11 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *rel
 		turn.lockGen = lockGen
 		turn.mu.Unlock()
 		e.ensureInteractiveStateForQueueing(key, p, replyCtx)
-		e.processInteractiveMessageWith(p, msg, session, agent, sessions, key, workspace, inbox.SessionKey, lockGen)
+		ccKey := inbox.SessionKey
+		if turn.request.Preset != "" {
+			ccKey = key
+		}
+		e.processInteractiveMessageWith(p, msg, session, agent, sessions, key, workspace, ccKey, lockGen)
 	}()
 	return turn.done, nil
 }

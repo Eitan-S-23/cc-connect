@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -187,10 +188,37 @@ func (rm *RelayManager) ExportArtifact(project, session, id, path string) (relay
 	if localTarget == "" {
 		localTarget = task.TargetProject
 	}
-	if localTarget != project || task.TargetRoute.Session != session || !turn.active() {
+	sessionMatches := task.TargetRoute.Session == session
+	if task.Preset != "" {
+		sessionMatches = session == "relay-execution:"+task.ID
+	}
+	if localTarget != project || !sessionMatches || !turn.active() {
 		return relaytask.File{}, errors.New("relay: artifact export requires the current task and target session")
 	}
-	snapshot, err := rm.files.Snapshot(relayfiles.Owner{Node: task.SourceNode, Source: task.SourceProject, Target: task.TargetProject}, path)
+	owner := relayfiles.Owner{Node: task.SourceNode, Source: task.SourceProject, Target: task.TargetProject}
+	var snapshot relayfiles.Snapshot
+	if task.Preset != "" {
+		turn.mu.Lock()
+		workspace := turn.workspace
+		turn.mu.Unlock()
+		if workspace == "" {
+			return relaytask.File{}, errors.New("relay: task workspace unavailable")
+		}
+		relative := path
+		if filepath.IsAbs(path) {
+			relative, err = filepath.Rel(workspace, path)
+			if err != nil {
+				return relaytask.File{}, err
+			}
+		}
+		clean := filepath.ToSlash(filepath.Clean(relative))
+		if clean == ".cc-connect" || strings.HasPrefix(clean, ".cc-connect/") {
+			return relaytask.File{}, errors.New("relay: internal task state cannot be exported")
+		}
+		snapshot, err = rm.files.SnapshotRoot(owner, workspace, relative)
+	} else {
+		snapshot, err = rm.files.Snapshot(owner, path)
+	}
 	if err != nil {
 		return relaytask.File{}, err
 	}

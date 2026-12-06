@@ -24,6 +24,7 @@ type relayTurn struct {
 	stopping  bool
 	engine    *Engine
 	key       string
+	workspace string
 	session   *Session
 	lockGen   uint64
 	authorize func() error
