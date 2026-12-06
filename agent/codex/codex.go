@@ -189,8 +189,8 @@ func normalizeAppServerURL(raw string) string {
 
 func normalizeMode(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "relay-readonly":
-		return "relay-readonly"
+	case "relay-readonly", "relay-workspace":
+		return strings.ToLower(strings.TrimSpace(raw))
 	case "auto-edit", "autoedit", "auto_edit", "edit":
 		return "auto-edit"
 	case "full-auto", "fullauto", "full_auto", "auto":

@@ -46,6 +46,8 @@ type appServerActivePermissionProfile struct {
 
 // threadStartResponse carries the new thread metadata and permission provenance.
 type threadStartResponse struct {
+	ApprovalPolicy          any                               `json:"approvalPolicy"`
+	Sandbox                 relaySandboxPolicy                `json:"sandbox"`
 	ActivePermissionProfile *appServerActivePermissionProfile `json:"activePermissionProfile"`
 	Cwd                     string                            `json:"cwd"`
 	Model                   string                            `json:"model"`
@@ -57,6 +59,8 @@ type threadStartResponse struct {
 
 // threadResumeResponse carries the resumed thread metadata and permission provenance.
 type threadResumeResponse struct {
+	ApprovalPolicy          any                               `json:"approvalPolicy"`
+	Sandbox                 relaySandboxPolicy                `json:"sandbox"`
 	ActivePermissionProfile *appServerActivePermissionProfile `json:"activePermissionProfile"`
 	Cwd                     string                            `json:"cwd"`
 	Model                   string                            `json:"model"`
@@ -412,6 +416,9 @@ func (s *appServerSession) ensureThread(resumeID string) error {
 		if err := s.request("thread/resume", params, &resp); err != nil {
 			return err
 		}
+		if err := s.validateRelaySandbox(resp.ApprovalPolicy, resp.Sandbox, resp.Cwd); err != nil {
+			return err
+		}
 		if resp.Thread.ID == "" {
 			return fmt.Errorf("codex app-server resume returned empty thread id")
 		}
@@ -426,6 +433,9 @@ func (s *appServerSession) ensureThread(resumeID string) error {
 
 	var resp threadStartResponse
 	if err := s.request("thread/start", s.threadRequestParams(), &resp); err != nil {
+		return err
+	}
+	if err := s.validateRelaySandbox(resp.ApprovalPolicy, resp.Sandbox, resp.Cwd); err != nil {
 		return err
 	}
 	if resp.Thread.ID == "" {
@@ -478,6 +488,8 @@ func appServerModeSettings(mode string) (approval string, sandbox string) {
 	switch normalizeMode(mode) {
 	case "relay-readonly":
 		return "never", "read-only"
+	case "relay-workspace":
+		return "never", "workspace-write"
 	case "auto-edit", "full-auto":
 		return "never", "workspace-write"
 	case "yolo":

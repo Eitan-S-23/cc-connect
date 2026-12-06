@@ -66,6 +66,7 @@ func (a *Agent) prepareRelayHome(original string) error {
 		return errors.New("codex: cannot parse provider configuration for isolated relay")
 	}
 	config := map[string]any{"cli_auth_credentials_store": "file", "disable_response_storage": true, "features": map[string]any{"apps": false, "multi_agent": false}}
+	config["sandbox_workspace_write"] = map[string]any{"writable_roots": []string{}, "network_access": false, "exclude_tmpdir_env_var": true, "exclude_slash_tmp": true}
 	for _, key := range []string{"model_provider", "model_providers", "openai_base_url", "model"} {
 		if value, ok := old[key]; ok {
 			config[key] = value

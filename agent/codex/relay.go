@@ -13,7 +13,7 @@ func (a *Agent) RelayExecutionPresets() []string {
 	defer a.mu.RUnlock()
 	// Profiles, remote app-servers and extra CLI arguments can override the
 	// sandbox. Do not advertise a boundary we cannot verify.
-	if a.permissionProfile != "" || a.appServerURL != "" || len(a.cliExtraArgs) != 0 {
+	if a.permissionProfile != "" || normalizeAppServerURL(a.appServerURL) != "stdio://" || len(a.cliExtraArgs) != 0 {
 		return nil
 	}
 	if relayProjectConfigPresent(a.workDir) {
@@ -28,10 +28,13 @@ func (a *Agent) NewRelayExecutionAgent(preset string) (core.Agent, error) {
 	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
+	if a.permissionProfile != "" || normalizeAppServerURL(a.appServerURL) != "stdio://" || len(a.cliExtraArgs) != 0 || preset != core.RelayFullAccess && relayProjectConfigPresent(a.workDir) {
+		return nil, errors.New("codex: relay execution configuration changed")
+	}
 	mode := "relay-readonly"
 	switch preset {
 	case core.RelayWorkspace:
-		mode = "full-auto"
+		mode = "relay-workspace"
 	case core.RelayFullAccess:
 		mode = "yolo"
 	}
@@ -48,6 +51,9 @@ func (a *Agent) NewRelayExecutionAgent(preset string) (core.Agent, error) {
 		providers: providers, activeIdx: a.activeIdx,
 		configEnv: append([]string(nil), a.configEnv...), sessionEnv: append([]string(nil), a.sessionEnv...),
 		requestUserInputTimeout: a.requestUserInputTimeout,
+	}
+	if preset != core.RelayFullAccess {
+		clone.backend = "app_server"
 	}
 	if err := clone.prepareRelayHome(a.codexHome); err != nil {
 		return nil, err
