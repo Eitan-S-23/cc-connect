@@ -20,7 +20,7 @@ func projectChoiceID(ref relayProjectRef) string {
 	return hex.EncodeToString(h[:16])
 }
 
-func (rm *RelayManager) selectionDraft(owner relaypeer.Owner) (relaySelectionDraft, error) {
+func (rm *RelayManager) selectionDraft(owner relaypeer.Owner, newDraft ...bool) (relaySelectionDraft, error) {
 	state, err := rm.managementSnapshot()
 	if err != nil {
 		return relaySelectionDraft{}, err
@@ -31,7 +31,8 @@ func (rm *RelayManager) selectionDraft(owner relaypeer.Owner) (relaySelectionDra
 			draft = d
 		}
 	}
-	if draft.ID != "" {
+	createNew := len(newDraft) > 0 && newDraft[0]
+	if draft.ID != "" && !createNew {
 		return draft, nil
 	}
 	draft = relaySelectionDraft{ID: relaytask.NewID(), Owner: owner, Revision: 1, Node: rm.tasks.Node, Mode: "forward", Preset: RelayReadOnly, Updated: time.Now()}

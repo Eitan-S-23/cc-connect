@@ -123,6 +123,9 @@ jobs:
           bash .github/ci-command.sh build go build -tags goolm ./...
           bash .github/ci-command.sh vet go vet -tags goolm ./...
 
+      - name: Verify real Relay filesystem sandbox
+        run: bash .github/relay-sandbox-check.sh
+
       - name: Run full default repository tests
         run: bash .github/ci-command.sh default-tests go test -json -count=1 -timeout 10m ./...
 

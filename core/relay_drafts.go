@@ -55,6 +55,7 @@ func (e *Engine) relayDraftsCard(owner relaypeer.Owner, page int) (*Card, error)
 	pages := max(1, (len(entries)+9)/10)
 	page = min(max(0, page), pages-1)
 	cb := NewCard().Title(e.i18n.T("relay_drafts"), "blue")
+	cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_new_batch"), "cmd:/relay manage select-new")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_new_connection"), "cmd:/relay peer new connect"))
 	for _, entry := range entries[min(len(entries), page*10):min(len(entries), (page+1)*10)] {
 		cb.ButtonsEqual(DefaultBtn(entry.label+" · "+entry.updated.In(e.completionLocation()).Format("01-02 15:04"), entry.action))
 		if entry.kind != "batch" {

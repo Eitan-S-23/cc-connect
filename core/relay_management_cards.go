@@ -224,9 +224,9 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 		card = e.relayHomeCard(owner)
 	case "instances":
 		card = e.relayInstancesCard()
-	case "select", "select-instance":
+	case "select", "select-instance", "select-new":
 		var draft relaySelectionDraft
-		draft, err = rm.selectionDraft(owner)
+		draft, err = rm.selectionDraft(owner, action == "select-new")
 		if err == nil && action == "select-instance" && len(args) == 2 {
 			oldRevision := draft.Revision
 			draft.Node = args[1]

@@ -110,6 +110,13 @@ func (e *Engine) cmdRelayPeer(p Platform, msg *Message, args []string) {
 			e.openPeerForm(p, msg, draft.Kind, draft.Invite, "", draft.ID)
 			return
 		}
+	case "new":
+		if len(args) != 2 || !slices.Contains([]string{"connect", "grant", "share"}, args[1]) {
+			err = errors.New(e.i18n.T(MsgRelayPeerInvalidField))
+			break
+		}
+		e.openPeerForm(p, msg, args[1], nil, "", "new")
+		return
 	case "listen", "connect", "share", "alias", "address", "approval", "peer_rename":
 		e.openPeerForm(p, msg, args[0], nil, "")
 		return
