@@ -909,7 +909,7 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 	if event.Event.Operator != nil {
 		userID = event.Event.Operator.OpenID
 	}
-	providerTransfer := isProviderTransferCardCommand(actionVal) || isProviderNewCardCommand(actionVal) || strings.HasPrefix(actionVal, "cmd:/relay peer") || strings.HasPrefix(actionVal, "cmd:/upgrade auth")
+	providerTransfer := isProviderTransferCardCommand(actionVal) || isProviderNewCardCommand(actionVal) || strings.HasPrefix(actionVal, "cmd:/relay peer") || strings.HasPrefix(actionVal, "cmd:/relay manage") || strings.HasPrefix(actionVal, "cmd:/bind") || strings.HasPrefix(actionVal, "cmd:/upgrade auth")
 	requiresActor := providerTransfer || strings.HasPrefix(actionVal, "act:/notify") || strings.HasPrefix(actionVal, "nav:/notify") ||
 		strings.HasPrefix(actionVal, "act:/display") || strings.HasPrefix(actionVal, "nav:/display") ||
 		strings.HasPrefix(actionVal, "act:/relay") || strings.HasPrefix(actionVal, "nav:/relay") ||
@@ -941,7 +941,7 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 	if actionVal == "cmd:/provider new submit" || actionVal == "cmd:/provider new cancel" || actionVal == "cmd:/relay peer submit" || actionVal == "cmd:/relay peer cancel" || actionVal == "cmd:/upgrade auth submit" || actionVal == "cmd:/upgrade auth cancel" {
 		return p.onCardFormSubmit(event, actionVal, sessionKey, userID, chatID, messageID)
 	}
-	if strings.HasPrefix(actionVal, "cmd:/relay peer decide ") || strings.HasPrefix(actionVal, "cmd:/relay peer finish ") || strings.HasPrefix(actionVal, "cmd:/relay peer cancel-request ") || strings.HasPrefix(actionVal, "cmd:/upgrade auth") {
+	if strings.HasPrefix(actionVal, "cmd:/relay manage") || strings.HasPrefix(actionVal, "cmd:/relay peer decide ") || strings.HasPrefix(actionVal, "cmd:/relay peer finish ") || strings.HasPrefix(actionVal, "cmd:/relay peer cancel-request ") || strings.HasPrefix(actionVal, "cmd:/upgrade auth") {
 		return p.onCardFormSubmit(event, actionVal, sessionKey, userID, chatID, messageID)
 	}
 

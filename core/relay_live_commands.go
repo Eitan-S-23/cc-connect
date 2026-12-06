@@ -17,6 +17,14 @@ func (e *Engine) relayCommandDisabled(command, userID string) bool {
 }
 
 func (e *Engine) cmdRelay(p Platform, msg *Message, args []string) {
+	if len(args) == 0 {
+		e.cmdRelayManagement(p, msg, nil)
+		return
+	}
+	if args[0] == "manage" {
+		e.cmdRelayManagement(p, msg, args[1:])
+		return
+	}
 	if len(args) > 0 && args[0] == "peer" {
 		e.cmdRelayPeer(p, msg, args[1:])
 		return
@@ -73,6 +81,14 @@ func (e *Engine) relayCommandCard(args []string, userID string, inPlace bool) *C
 
 func (e *Engine) handleLiveBind(p Platform, msg *Message, args []string) bool {
 	rm := e.relayManager
+	if rm != nil && len(args) == 0 {
+		if forms, ok := p.(CardFormSender); ok && forms.SupportsCardForms() {
+			if detector, ok := p.(PrivateChatDetector); ok && detector.IsPrivateChat(msg.ReplyCtx) {
+				e.cmdRelayManagement(p, msg, []string{"select"})
+				return true
+			}
+		}
+	}
 	here := len(args) == 1 && args[0] == "here"
 	if rm == nil || (!here && !rm.LiveEnabled()) {
 		return false
@@ -87,6 +103,10 @@ func (e *Engine) handleLiveBind(p Platform, msg *Message, args []string) bool {
 		return true
 	}
 	if len(args) == 0 {
+		if forms, ok := p.(CardFormSender); ok && forms.SupportsCardForms() {
+			e.cmdRelayManagement(p, msg, []string{"select"})
+			return true
+		}
 		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgRelayLiveBindings, strings.Join(rm.liveTargets(e.name, msg.SessionKey), ", ")))
 		return true
 	}

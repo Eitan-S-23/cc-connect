@@ -110,7 +110,7 @@ func (e *Engine) cmdRelayPeer(p Platform, msg *Message, args []string) {
 			e.openPeerForm(p, msg, draft.Kind, draft.Invite, "", draft.ID)
 			return
 		}
-	case "listen", "connect", "share", "alias", "address", "approval":
+	case "listen", "connect", "share", "alias", "address", "approval", "peer_rename":
 		e.openPeerForm(p, msg, args[0], nil, "")
 		return
 	case "grant":
@@ -302,6 +302,7 @@ func (e *Engine) openPeerForm(p Platform, msg *Message, kind string, invite *rel
 		"alias":              {"alias", "project"},
 		"address":            {"peer", "url"},
 		"approval":           {"request_id", "alias", "decision"},
+		"peer_rename":        {"peer", "alias"},
 	}[kind]
 	rm := e.relayManager
 	form := peerForm{ID: relaytask.NewID(), Kind: kind, Owner: e.peerOwner(msg), Expires: time.Now().Add(30 * time.Minute), Fields: fields, Invite: invite}
@@ -390,6 +391,11 @@ func (e *Engine) openPeerForm(p Platform, msg *Message, kind string, invite *rel
 		field := CardFormField{Name: f, Label: e.i18n.T(MsgKey("relay_field_" + f)), DefaultValue: defaults[f], Required: required, Secret: secret, MaxLength: max}
 		if f == "mode" {
 			field.Options = []CardSelectOption{{Text: e.i18n.T("relay_mode_proxy"), Value: "proxy"}, {Text: e.i18n.T("relay_mode_cloudstudio"), Value: "cloudstudio"}, {Text: e.i18n.T("relay_mode_certificate"), Value: "certificate"}}
+		}
+		if f == "peer" {
+			for _, peer := range rm.peers.Peers() {
+				field.Options = append(field.Options, CardSelectOption{Text: peer.Alias, Value: peer.Node})
+			}
 		}
 		if kind == "listen_certificate" && (f == "certificate" || f == "key" || f == "url") || kind == "listen_proxy" && f == "url" {
 			field.Required = true
@@ -489,6 +495,11 @@ func (e *Engine) submitPeerForm(p Platform, msg *Message, action string) error {
 	}
 	var err error
 	switch form.Kind {
+	case "peer_rename":
+		if !rm.instanceAuthority(e.peerOwner(msg)) {
+			return errors.New(e.i18n.T("relay_error_instance_authority"))
+		}
+		err = rm.peers.RenamePeer(values["peer"], values["alias"])
 	case "invite_name":
 		if err := rm.peers.SetAlias(values["alias"]); err != nil {
 			return err

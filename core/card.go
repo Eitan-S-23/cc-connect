@@ -71,10 +71,11 @@ type CardSelectOption struct {
 // CardForm is a native input form. Secrets travel only in CardFormSubmission,
 // never in button values, markdown, or a generated slash command.
 type CardForm struct {
-	ID     string
-	Fields []CardFormField
-	Submit CardButton
-	Cancel CardButton
+	ID           string
+	Fields       []CardFormField
+	Submit       CardButton
+	Cancel       CardButton
+	ExtraSubmits []CardButton
 }
 
 type CardFormField struct {

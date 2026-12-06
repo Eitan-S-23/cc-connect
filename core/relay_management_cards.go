@@ -1,0 +1,332 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/chenhg5/cc-connect/internal/relaypeer"
+)
+
+func (e *Engine) relayHomeCard(owner relaypeer.Owner) *Card {
+	cb := NewCard().Title(e.i18n.T("relay_home"), "blue").ButtonsEqual(PrimaryBtn(e.i18n.T("relay_collaborate"), "cmd:/relay manage select")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_tasks"), "cmd:/relay manage tasks")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_instances"), "cmd:/relay manage instances"))
+	state, err := e.relayManager.managementSnapshot()
+	if err != nil {
+		return cb.Note(e.relayPairError(err)).Build()
+	}
+	pending, drafts := 0, 0
+	for _, edge := range state.Edges {
+		if e.canApproveEdge(owner, edge) {
+			pending++
+		}
+	}
+	for _, d := range state.Drafts {
+		if d.Owner == owner && len(d.Selected) > 0 {
+			drafts++
+		}
+	}
+	cb.ButtonsEqual(DefaultBtn(fmt.Sprintf("%s (%d)", e.i18n.T("relay_approvals"), pending), "cmd:/relay manage approvals"))
+	cb.ButtonsEqual(DefaultBtn(fmt.Sprintf("%s (%d)", e.i18n.T("relay_drafts"), drafts), "cmd:/relay manage drafts"))
+	return cb.Build()
+}
+
+func (e *Engine) canApproveEdge(owner relaypeer.Owner, edge relayManagedEdge) bool {
+	if managedEdgeTerminal(edge.State) || edge.State == "preview" {
+		return false
+	}
+	rm := e.relayManager
+	return edge.Intent.Source.Node == rm.tasks.Node && rm.localProject(edge.Intent.Source.Project) == owner.Project && edge.SourceOwner == nil || edge.Intent.Target.Node == rm.tasks.Node && rm.localProject(edge.Intent.Target.Project) == owner.Project && edge.TargetOwner == nil
+}
+
+func (e *Engine) projectRefLabel(ref relayProjectRef) string {
+	if ref.Node == e.relayManager.tasks.Node {
+		return ref.Project + "@" + e.i18n.T("relay_local")
+	}
+	return ref.Project + "@" + e.relayManager.peerDisplayName(ref.Node)
+}
+
+func (e *Engine) bindingBatchCard(id string, owner relaypeer.Owner) (*Card, error) {
+	state, err := e.relayManager.managementSnapshot()
+	if err != nil {
+		return nil, err
+	}
+	b, ok := state.Batches[id]
+	if !ok || b.Owner != owner {
+		return nil, errors.New("relay: batch owner mismatch")
+	}
+	ready := 0
+	for _, id := range b.Edges {
+		if state.Edges[id].State == "ready" {
+			ready++
+		}
+	}
+	cb := NewCard().Title(e.i18n.T("relay_batch"), "blue").Markdown(e.i18n.Tf("relay_batch_summary", len(b.Members), len(b.Edges), ready)).Note(e.i18n.T("relay_batch_scope"))
+	for _, id := range b.Edges {
+		edge := state.Edges[id]
+		status := e.i18n.T("relay_pending_both")
+		if edge.State == "ready" {
+			status = e.i18n.T("relay_ready")
+		} else if managedEdgeTerminal(edge.State) {
+			status = relayStateText(e.i18n, edge.State)
+		}
+		cb.Markdown(e.projectRefLabel(edge.Intent.Source) + " → " + e.projectRefLabel(edge.Intent.Target) + " · " + status)
+	}
+	if b.State == "preview" {
+		cb.ButtonsEqual(PrimaryBtn(e.i18n.T("relay_confirm"), "cmd:/relay manage batch-confirm "+id))
+	}
+	if b.State != "cancelled" && ready < len(b.Edges) {
+		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_cancel_pending"), "cmd:/relay manage batch-cancel "+id))
+	}
+	return cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_refresh"), "cmd:/relay manage batch "+id)).ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build(), nil
+}
+
+func (e *Engine) approvalsCard(owner relaypeer.Owner) (*Card, error) {
+	state, err := e.relayManager.managementSnapshot()
+	if err != nil {
+		return nil, err
+	}
+	cb := NewCard().Title(e.i18n.T("relay_approvals"), "blue")
+	var ids []string
+	for id, edge := range state.Edges {
+		if e.canApproveEdge(owner, edge) {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	if len(ids) == 0 {
+		cb.Note(e.i18n.T("relay_empty"))
+	}
+	for _, id := range ids[:min(len(ids), 20)] {
+		edge := state.Edges[id]
+		cb.Markdown(e.projectRefLabel(edge.Intent.Source)+" → "+e.projectRefLabel(edge.Intent.Target)+"\n"+e.i18n.T(MsgKey("relay_"+edge.Intent.Preset))).ButtonsEqual(PrimaryBtn(e.i18n.T("relay_approve"), "cmd:/relay manage edge-approve "+id), DefaultBtn(e.i18n.T("relay_reject"), "cmd:/relay manage edge-reject "+id))
+	}
+	return cb.Note(e.i18n.T("relay_batch_scope")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_refresh"), "cmd:/relay manage approvals")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build(), nil
+}
+
+func (e *Engine) relayInstancesCard() *Card {
+	rm := e.relayManager
+	cb := NewCard().Title(e.i18n.T("relay_instances"), "blue").ButtonsEqual(DefaultBtn(e.i18n.T("relay_local"), "cmd:/relay manage select"))
+	peers := rm.peers.Peers()
+	sort.Slice(peers, func(i, j int) bool { return peers[i].Alias < peers[j].Alias })
+	for _, peer := range peers {
+		status := e.i18n.T(MsgRelayPeerOffline)
+		if peer.Paused {
+			status = e.i18n.T("relay_pause")
+		} else if rm.peers.Online(peer.Node) {
+			status = e.i18n.T(MsgRelayPeerOnline)
+		}
+		cb.ButtonsEqual(DefaultBtn(peer.Alias+" · "+status, "cmd:/relay manage node "+peer.Node))
+	}
+	return cb.ButtonsEqual(DefaultBtn(e.i18n.T(MsgRelayPeerConnect), "cmd:/relay peer connect")).ButtonsEqual(DefaultBtn(e.i18n.T(MsgRelayPeerInvite), "cmd:/relay peer invite")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build()
+}
+
+func (e *Engine) relayNodeCard(owner relaypeer.Owner, node string) (*Card, error) {
+	rm := e.relayManager
+	peer, ok := rm.peers.Peer(node)
+	if !ok {
+		return nil, errors.New("relay: unknown peer")
+	}
+	cb := NewCard().Title(peer.Alias, "blue").ButtonsEqual(DefaultBtn(e.i18n.T("relay_projects"), "cmd:/relay manage select-instance "+node))
+	for _, scope := range peer.Grants {
+		if rm.authorizePeerScopes(owner, []relaypeer.Scope{scope}, false) == nil {
+			cb.Markdown(e.peerScopeText(scope))
+			if !scope.Deny {
+				cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_grant_remove"), "cmd:/relay peer revoke "+node+" "+peerScopeID(scope)))
+			}
+		}
+	}
+	cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_grant_add"), "cmd:/relay peer grant-add"))
+	if rm.instanceAuthority(owner) {
+		action := "pause"
+		if peer.Paused {
+			action = "resume"
+		}
+		generation := peer.Generation
+		if generation == "" {
+			generation = "legacy"
+		}
+		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_"+MsgKey(action)), "cmd:/relay manage node-check "+action+" "+node+" "+generation)).ButtonsEqual(DefaultBtn(e.i18n.T("relay_unpair"), "cmd:/relay manage node-check unpair "+node+" "+generation)).ButtonsEqual(DefaultBtn(e.i18n.T("relay_rename"), "cmd:/relay peer peer_rename"))
+	}
+	return cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_refresh"), "cmd:/relay manage node "+node)).ButtonsEqual(DefaultBtn(e.i18n.T("relay_instances"), "cmd:/relay manage instances")).Build(), nil
+}
+
+func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
+	if err := e.peerAuthority(p, msg); err != nil {
+		e.reply(p, msg.ReplyCtx, err.Error())
+		return
+	}
+	rm := e.relayManager
+	if rm == nil {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgRelayNotAvailable))
+		return
+	}
+	if err := rm.ensurePeers(); err != nil {
+		e.reply(p, msg.ReplyCtx, e.relayPairError(err))
+		return
+	}
+	owner := e.peerOwner(msg)
+	action := "home"
+	if len(args) > 0 {
+		action = args[0]
+	}
+	ctx, cancel := context.WithTimeout(e.ctx, 8*time.Second)
+	defer cancel()
+	var card *Card
+	var err error
+	switch action {
+	case "home":
+		card = e.relayHomeCard(owner)
+	case "instances":
+		card = e.relayInstancesCard()
+	case "select", "select-instance":
+		var draft relaySelectionDraft
+		draft, err = rm.selectionDraft(owner)
+		if err == nil && action == "select-instance" && len(args) == 2 {
+			draft.Node = args[1]
+			draft.Page = 0
+			err = rm.updateManagement(func(s *relayManagementState) error { s.Drafts[draft.ID] = draft; return nil })
+		}
+		if err == nil {
+			card, err = e.selectionCard(ctx, draft)
+		}
+	case "select-preview", "select-refresh", "select-previous", "select-next":
+		var draft relaySelectionDraft
+		draft, err = rm.saveSelection(owner, msg.Form, action)
+		if err == nil && action == "select-preview" {
+			var batch relayBindingBatch
+			batch, err = rm.createBindingBatch(owner, draft.Selected, draft.Mode, draft.Preset)
+			if err == nil {
+				card, err = e.bindingBatchCard(batch.ID, owner)
+			}
+		} else if err == nil {
+			card, err = e.selectionCard(ctx, draft)
+		}
+	case "batch", "batch-confirm", "batch-cancel":
+		if len(args) != 2 {
+			err = errors.New("relay: batch ID required")
+			break
+		}
+		if action != "batch" {
+			err = rm.confirmBindingBatch(args[1], owner, action == "batch-cancel")
+		}
+		if err == nil {
+			card, err = e.bindingBatchCard(args[1], owner)
+		}
+	case "approvals":
+		card, err = e.approvalsCard(owner)
+	case "edge-approve", "edge-reject":
+		if len(args) != 2 {
+			err = errors.New("relay: request ID required")
+			break
+		}
+		err = rm.approveBindingEdge(args[1], owner, action == "edge-approve")
+		if err == nil {
+			card, err = e.approvalsCard(owner)
+		}
+	case "node":
+		if len(args) != 2 {
+			err = errors.New("relay: instance required")
+		} else {
+			card, err = e.relayNodeCard(owner, args[1])
+		}
+	case "node-check", "node-confirm":
+		if len(args) != 4 || !rm.instanceAuthority(owner) {
+			err = errors.New(e.i18n.T("relay_error_instance_authority"))
+			break
+		}
+		peer, ok := rm.peers.Peer(args[2])
+		generation := peer.Generation
+		if generation == "" {
+			generation = "legacy"
+		}
+		if !ok || generation != args[3] || args[1] != "pause" && args[1] != "resume" && args[1] != "unpair" {
+			err = errors.New("relay: old instance action; refresh first")
+			break
+		}
+		if action == "node-check" {
+			card = NewCard().Title(e.i18n.T(MsgKey("relay_"+args[1]))+" · "+peer.Alias, "orange").Markdown(e.i18n.T("relay_lifecycle_notice")).ButtonsEqual(PrimaryBtn(e.i18n.T("relay_confirm"), "cmd:/relay manage node-confirm "+strings.Join(args[1:], " "))).ButtonsEqual(DefaultBtn(e.i18n.T("relay_instances"), "cmd:/relay manage instances")).Build()
+		} else {
+			_, err = rm.ManagePeer(ctx, PeerManagementRequest{Operation: args[1], Owner: owner, Node: peer.Node})
+			if err == nil {
+				card = e.relayInstancesCard()
+			}
+		}
+	case "drafts":
+		var state relayManagementState
+		state, err = rm.managementSnapshot()
+		if err != nil {
+			break
+		}
+		cb := NewCard().Title(e.i18n.T("relay_drafts"), "blue")
+		for _, b := range state.Batches {
+			if b.Owner == owner && b.State != "cancelled" {
+				cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_batch")+" · "+b.Created.In(e.completionLocation()).Format("01-02 15:04"), "cmd:/relay manage batch "+b.ID))
+			}
+		}
+		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_projects"), "cmd:/relay manage select"))
+		card = cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build()
+	case "tasks", "task", "task-stop", "task-continue":
+		card, err = e.relayTaskCard(p, msg, args)
+	default:
+		err = errors.New("relay: unknown management action")
+	}
+	if err != nil {
+		e.reply(p, msg.ReplyCtx, e.relayPairError(err))
+		return
+	}
+	if card != nil {
+		e.replyWithCard(p, msg.ReplyCtx, card)
+	}
+}
+
+func (e *Engine) relayTaskCard(p Platform, msg *Message, args []string) (*Card, error) {
+	rm := e.relayManager
+	if len(args) > 1 {
+		task, err := rm.QueryTask(e.name, msg.SessionKey, args[1])
+		if err != nil {
+			return nil, err
+		}
+		if args[0] == "task-stop" {
+			task, err = rm.StopTask(e.name, msg.SessionKey, task.ID)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if args[0] == "task-continue" {
+			if !task.Terminal() {
+				return nil, errors.New("relay: task has not finished")
+			}
+			followup := *msg
+			followup.Form = nil
+			followup.Content = e.i18n.Tf("relay_continue_prompt", task.ID, task.Text)
+			followup.MessageID = ""
+			go e.ReceiveMessage(p, &followup)
+			return nil, nil
+		}
+		return NewCard().Title(e.i18n.T("relay_tasks"), "blue").Markdown(relayStateText(e.i18n, task.State)).Markdown(task.Text).ButtonsEqual(DefaultBtn(e.i18n.T("relay_continue_result"), "cmd:/relay manage task-continue "+task.ID)).ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build(), nil
+	}
+	tasks, err := rm.tasks.List()
+	if err != nil {
+		return nil, err
+	}
+	cb := NewCard().Title(e.i18n.T("relay_tasks"), "blue")
+	count := 0
+	for n := len(tasks) - 1; n >= 0 && count < 20; n-- {
+		task := tasks[n]
+		if _, err := rm.ownedTask(e.name, msg.SessionKey, task.ID); err != nil {
+			continue
+		}
+		count++
+		cb.Markdown(task.TargetProject + " · " + relayStateText(e.i18n, task.State)).ButtonsEqual(DefaultBtn(e.i18n.T("relay_view_result"), "cmd:/relay manage task "+task.ID))
+		if !task.Terminal() {
+			cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_stop_task"), "cmd:/relay manage task-stop "+task.ID))
+		}
+	}
+	if count == 0 {
+		cb.Note(e.i18n.T("relay_empty"))
+	}
+	return cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_refresh"), "cmd:/relay manage tasks")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build(), nil
+}

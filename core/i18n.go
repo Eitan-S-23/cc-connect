@@ -6016,7 +6016,11 @@ func (i *I18n) T(key MsgKey) string {
 	i.mu.RLock()
 	lang := i.currentLang()
 	i.mu.RUnlock()
-	if msg, ok := messages[key]; ok {
+	msg, ok := messages[key]
+	if !ok {
+		msg, ok = relayManagementMessages[key]
+	}
+	if ok {
 		if translated, ok := msg[lang]; ok {
 			return translated
 		}

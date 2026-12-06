@@ -3,6 +3,7 @@ package feishu
 import (
 	"context"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -63,14 +64,19 @@ func renderInputForm(form core.CardForm, sessionKey string) map[string]any {
 		elements = append(elements, input)
 	}
 	var columns []map[string]any
-	for i, btn := range []core.CardButton{form.Submit, form.Cancel} {
+	buttons := append([]core.CardButton{form.Submit}, form.ExtraSubmits...)
+	buttons = append(buttons, form.Cancel)
+	for i, btn := range buttons {
 		button := map[string]any{
 			"tag": "button", "name": "provider_form_cancel", "text": plainText(btn.Text),
 			"type": btn.Type, "width": "fill", "action_type": "request",
 			"value": map[string]string{"action": btn.Value, "form_id": form.ID, "session_key": sessionKey},
 		}
-		if i == 0 {
+		if i < len(buttons)-1 {
 			button["name"] = "provider_form_submit"
+			if i > 0 {
+				button["name"] = "provider_form_submit_" + strconv.Itoa(i)
+			}
 			// renderCardMap emits the v1 schema, which uses action_type.
 			// https://open.feishu.cn/document/feishu-cards/card-components/containers/form-container
 			button["action_type"] = "form_submit"
@@ -80,7 +86,9 @@ func renderInputForm(form core.CardForm, sessionKey string) map[string]any {
 			"elements": []map[string]any{button},
 		})
 	}
-	elements = append(elements, map[string]any{"tag": "column_set", "flex_mode": "bisect", "columns": columns})
+	for start := 0; start < len(columns); start += 2 {
+		elements = append(elements, map[string]any{"tag": "column_set", "flex_mode": "bisect", "columns": columns[start:min(len(columns), start+2)]})
+	}
 	return map[string]any{"tag": "form", "name": form.ID, "elements": elements}
 }
 
@@ -97,7 +105,7 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 			values[name], _ = event.Event.Action.FormValue[name].(string)
 		}
 	}
-	if action == "cmd:/relay peer submit" {
+	if action == "cmd:/relay peer submit" || strings.HasPrefix(action, "cmd:/relay manage select-") {
 		for name, v := range event.Event.Action.FormValue {
 			if text, ok := v.(string); ok {
 				values[name] = text
@@ -119,7 +127,7 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 	done := make(chan cardFormResult, 1)
 	rc := replyContext{privateChat: p.trustedPrivateChat(chatID), messageID: messageID, chatID: chatID, sessionKey: sessionKey, formResult: done}
 	var submission *core.CardFormSubmission
-	if action == "cmd:/provider new submit" || action == "cmd:/provider new cancel" || action == "cmd:/relay peer submit" || action == "cmd:/relay peer cancel" || action == "cmd:/upgrade auth submit" || action == "cmd:/upgrade auth cancel" {
+	if action == "cmd:/provider new submit" || action == "cmd:/provider new cancel" || action == "cmd:/relay peer submit" || action == "cmd:/relay peer cancel" || action == "cmd:/upgrade auth submit" || action == "cmd:/upgrade auth cancel" || strings.HasPrefix(action, "cmd:/relay manage select-") {
 		submission = &core.CardFormSubmission{ID: id, Values: values}
 	}
 	go p.dispatchCoreMessage(&core.Message{
