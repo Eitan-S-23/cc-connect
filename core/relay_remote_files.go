@@ -27,7 +27,7 @@ func (rm *RelayManager) uploadInputs(ctx context.Context, b remoteBinding, req R
 		if err != nil {
 			return nil, err
 		}
-		wire := relayWireRequest{Source: b.SourceProject, Target: b.Project, File: snapshot.File}
+		wire := relayWireRequest{Source: b.SourceProject, Target: b.Project, File: snapshot.File, BindingID: b.BindingID}
 		var id string
 		if err = rm.peers.Call(ctx, b.Node, "file_begin", wire, &id); err != nil {
 			return nil, err
@@ -36,7 +36,7 @@ func (rm *RelayManager) uploadInputs(ctx context.Context, b remoteBinding, req R
 		defer func(id string) {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
-			_ = rm.peers.Call(ctx, b.Node, "file_abort", relayWireRequest{Source: b.SourceProject, Target: b.Project, ID: id}, nil)
+			_ = rm.peers.Call(ctx, b.Node, "file_abort", relayWireRequest{Source: b.SourceProject, Target: b.Project, ID: id, BindingID: b.BindingID}, nil)
 		}(id)
 		for offset := int64(0); offset < snapshot.Size; {
 			chunk, err := rm.files.Read(owner, snapshot.ID, offset)

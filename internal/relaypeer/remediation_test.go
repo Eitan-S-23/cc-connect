@@ -102,6 +102,40 @@ func TestRelayUnicodeAliasRejectsInvisibleAndRouteSeparators(t *testing.T) {
 	}
 }
 
+func TestRelayBindingOperationsCannotBorrowAnotherGrantAfterRevocation(t *testing.T) {
+	db, err := relaytask.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(db, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close(); _ = db.Close() })
+	c := &Connection{Node: "peer", epoch: 1}
+	s.conns["peer"] = c
+	// This synthetic connection has no socket and must not be closed by Service.
+	t.Cleanup(func() { delete(s.conns, "peer") })
+	s.state.Peers["peer"] = Peer{Node: "peer", Generation: "generation", Grants: []Scope{
+		{Source: "a", Target: "b", BindingID: "another", Operations: []string{"query", "stop", "input", "artifact"}},
+		{Source: "a", Target: "b", Operations: []string{"query", "artifact"}},
+	}}
+	for _, op := range []string{"query", "stop", "input", "artifact"} {
+		if err := s.GuardBindingOperation(c, "a", "b", op, "revoked", func() error { t.Fatal("revoked operation executed"); return nil }); err == nil {
+			t.Fatalf("%s borrowed another grant", op)
+		}
+		if err := s.GuardBindingOperation(c, "a", "b", op, "another", func() error { return nil }); err != nil {
+			t.Fatalf("valid %s rejected: %v", op, err)
+		}
+	}
+	if err := s.GuardBindingOperation(c, "a", "b", "input", "", func() error { return nil }); err == nil {
+		t.Fatal("unbound transfer borrowed scoped input grant")
+	}
+	if err := s.GuardBindingOperation(c, "a", "b", "query", "", func() error { return nil }); err != nil {
+		t.Fatal("legacy project grant stopped working", err)
+	}
+}
+
 func TestRelaySavedListenerIsIdempotent(t *testing.T) {
 	db, err := relaytask.Open(t.TempDir())
 	if err != nil {

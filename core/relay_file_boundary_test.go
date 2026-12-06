@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/chenhg5/cc-connect/internal/relayfiles"
 	"github.com/chenhg5/cc-connect/internal/relaypeer"
+	"github.com/chenhg5/cc-connect/internal/relaytask"
 )
 
 func TestRelayIsolatedTaskExportsOnlyItsOwnWorkspaceAndTaskSession(t *testing.T) {
@@ -67,4 +69,46 @@ func TestRelayIsolatedTaskExportsOnlyItsOwnWorkspaceAndTaskSession(t *testing.T)
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestRelayRevokedTaskCannotBorrowReplacementBindingForResults(t *testing.T) {
+	n := newManagedNetworkTest(t, 2, 0, 0, 1, 0)
+	n.advance(t, n.source)
+	n.source.syncBindingCommit(context.Background(), batchState(t, n.source).Edges[n.id])
+	file := filepath.Join(t.TempDir(), "result.txt")
+	if err := os.WriteFile(file, []byte("private artifact"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	artifact, err := n.target.files.Snapshot(relayfiles.Owner{Node: n.source.tasks.Node, Source: "b", Target: "b"}, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := relaytask.Request{ID: relaytask.NewID(), SourceNode: n.source.tasks.Node, TargetNode: n.target.tasks.Node, SourceProject: "b", TargetProject: "b", Generation: n.target.tasks.Generation, Sequence: 1, Message: "completed fixture", BindingID: n.id, Preset: RelayReadOnly}
+	if _, _, err := n.target.tasks.Admit(req, false, func(task *relaytask.Task) error {
+		task.State, task.Text = "completed", "private result"
+		task.Artifacts = []relaytask.File{artifact.File}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(allowed bool) {
+		t.Helper()
+		for _, op := range []string{"query", "stop", "result_ack", "result_text", "file_read"} {
+			wire := relayWireRequest{Source: "b", Target: "b", ID: req.ID, BindingID: "replacement"}
+			if op == "file_read" {
+				wire.ID, wire.Task.ID = artifact.ID, req.ID
+			}
+			err := n.source.peers.Call(context.Background(), n.target.tasks.Node, op, wire, nil)
+			if (err == nil) != allowed {
+				t.Fatalf("%s allowed=%v, want %v: %v", op, err == nil, allowed, err)
+			}
+		}
+	}
+	check(true)
+	if err := n.target.peers.SetGrants(n.source.tasks.Node, []relaypeer.Scope{
+		{Source: "b", Target: "b", BindingID: "replacement", Preset: RelayReadOnly, Operations: []string{"submit", "query", "stop", "input", "artifact"}},
+	}, func([]relaypeer.Scope) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
 }

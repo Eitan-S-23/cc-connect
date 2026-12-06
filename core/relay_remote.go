@@ -472,16 +472,36 @@ func (rm *RelayManager) handlePeer(ctx context.Context, c *relaypeer.Connection,
 	case "share_list", "share_stat", "share_open", "share_read":
 		permission = "read"
 	}
+	guard := func(fn func() error) error { return rm.peers.Guard(c, req.Source, req.Target, permission, fn) }
+	boundOperation, bindingID := false, req.BindingID
+	switch op {
+	case "file_begin", "file_chunk", "file_seal", "file_abort":
+		boundOperation = true
+	case "query", "stop", "result_ack", "result_text", "file_read":
+		id := req.ID
+		if op == "file_read" {
+			id = req.Task.ID
+		}
+		task, err := rm.tasks.Get(id)
+		if err != nil || task.SourceNode != c.Node || task.SourceProject != req.Source || task.TargetProject != req.Target {
+			return nil, errors.New("relay: task unavailable for this owner")
+		}
+		boundOperation, bindingID = true, task.BindingID
+	}
+	if boundOperation {
+		guard = func(fn func() error) error {
+			return rm.peers.GuardBindingOperation(c, req.Source, req.Target, permission, bindingID, fn)
+		}
+	}
 	if permission == "input" || permission == "artifact" || permission == "read" {
-		if err := rm.peers.Guard(c, req.Source, req.Target, permission, func() error { return nil }); err != nil {
+		if err := guard(func() error { return nil }); err != nil {
 			return nil, err
 		}
 		return rm.handlePeerFiles(c, op, req)
 	}
 	peerLabel := rm.peerDisplayName(c.Node)
-	guard := func(fn func() error) error { return rm.peers.Guard(c, req.Source, req.Target, permission, fn) }
 	switch op {
-	case "submit":
+	case "submit", "fence_query":
 		guard = func(fn func() error) error {
 			return rm.peers.GuardBindingExecution(c, req.Source, req.Target, req.Task.Preset, req.Task.BindingID, fn)
 		}

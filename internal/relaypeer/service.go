@@ -325,6 +325,18 @@ func (s *Service) SetGrants(node string, grants []Scope, authorize func([]Scope)
 func (s *Service) Guard(c *Connection, source, target, op string, fn func() error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.guardOperationLocked(c, source, target, op, "", false, fn)
+}
+
+// Task and transfer operations retain the identity of their approved binding.
+// A different binding for the same project pair cannot replace a revoked one.
+func (s *Service) GuardBindingOperation(c *Connection, source, target, op, bindingID string, fn func() error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.guardOperationLocked(c, source, target, op, bindingID, true, fn)
+}
+
+func (s *Service) guardOperationLocked(c *Connection, source, target, op, bindingID string, exact bool, fn func() error) error {
 	if c == nil || s.conns[c.Node] != c || c.epoch == 0 {
 		return errors.New("relay: stale connection")
 	}
@@ -335,7 +347,7 @@ func (s *Service) Guard(c *Connection, source, target, op string, fn func() erro
 	if p.Paused && op != "query" && op != "stop" {
 		return errors.New("relay: peer paused")
 	}
-	allowed := false
+	allowed, bound := false, bindingID == ""
 	for _, g := range p.Grants {
 		if scopeMatches(g, source, target) {
 			for _, v := range g.Operations {
@@ -343,12 +355,18 @@ func (s *Service) Guard(c *Connection, source, target, op string, fn func() erro
 					if g.Deny {
 						return errors.New("relay: project operation explicitly denied")
 					}
+					if exact && g.BindingID != "" && g.BindingID != bindingID {
+						continue
+					}
+					if g.BindingID == bindingID {
+						bound = true
+					}
 					allowed = true
 				}
 			}
 		}
 	}
-	if !allowed {
+	if !allowed || exact && !bound {
 		return errors.New("relay: project operation not authorized")
 	}
 	return fn()

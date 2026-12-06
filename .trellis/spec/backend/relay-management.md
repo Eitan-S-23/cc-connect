@@ -78,6 +78,12 @@ Their synthetic `relay-execution:<task>` session cannot inherit normal inbox
 command authority. Unsupported adapters/old peers reject the preset; no silent
 fallback. Cancellation stays unconfirmed until actual process/remote evidence.
 
+Query, stop, acknowledgement and artifact reads derive BindingID from the
+stored task, never from the request's proposed replacement ID. Input transfers
+carry the binding ID before admission. Exact operation guards cannot use a
+different scoped grant for the same project pair after revocation. Project
+discovery remains separately filtered; execution fences use execution guards.
+
 Native form navigation submits current page values before rendering another
 page. Owner and revision are verified again. Sensitive values are excluded from
 ordinary drafts. Failed original-card updates may only resend to the verified
