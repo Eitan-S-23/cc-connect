@@ -163,6 +163,7 @@ func PublicURL(host string, port int) (string, error) {
 }
 
 type Scope struct {
+	BindingID     string   `json:"binding_id,omitempty"`
 	Preset        string   `json:"execution_preset,omitempty"`
 	Source        string   `json:"source"`
 	Target        string   `json:"target"`

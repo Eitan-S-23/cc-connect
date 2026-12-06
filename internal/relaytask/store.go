@@ -58,6 +58,7 @@ type Request struct {
 	Message         string `json:"message"`
 	Inputs          []File `json:"inputs,omitempty"`
 	Preset          string `json:"execution_preset,omitempty"`
+	BindingID       string `json:"binding_id,omitempty"`
 }
 
 func (r Request) Digest() string {

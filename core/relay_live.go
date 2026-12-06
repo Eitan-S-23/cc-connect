@@ -21,9 +21,10 @@ type relayInbox struct {
 }
 
 type relayLiveLink struct {
-	Source relayInbox `json:"source"`
-	Target relayInbox `json:"target"`
-	Preset string     `json:"execution_preset,omitempty"`
+	BindingID string     `json:"binding_id,omitempty"`
+	Source    relayInbox `json:"source"`
+	Target    relayInbox `json:"target"`
+	Preset    string     `json:"execution_preset,omitempty"`
 }
 
 type relayLiveState struct {

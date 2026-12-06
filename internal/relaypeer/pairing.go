@@ -28,23 +28,24 @@ func (s *Service) EditGrants(node string, changes []Scope, remove bool, authoriz
 			if old.Instance && !change.Instance && scopeMatches(old, change.Source, change.Target) {
 				broader = true
 			}
-			if old.Source != change.Source || old.Target != change.Target || old.Instance != change.Instance {
+			if old.Source != change.Source || old.Target != change.Target || old.Instance != change.Instance || old.BindingID != change.BindingID {
 				next = append(next, old)
 			}
 		}
 		if !remove {
 			next = append(next, change)
-		} else if broader {
+		} else if broader && change.BindingID == "" {
 			change.Deny = true
 			change.Operations = []string{"submit", "query", "stop", "input", "artifact", "read"}
 			next = append(next, change)
 		}
 		grants = next
 	}
-	if len(grants) > 32 {
+	if len(grants) > 256 {
 		return errors.New("relay: project permission limit reached")
 	}
 	p.Grants = grants
+	p.PermissionVersion++
 	next := s.cloneLocked()
 	next.Peers[node] = p
 	return s.saveLocked(next)

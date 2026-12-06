@@ -1,11 +1,54 @@
 package relaypeer
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/chenhg5/cc-connect/internal/relaytask"
 )
+
+func TestRelayBindingGrantPreservesExistingRulesAndCannotReviveAfterRevoke(t *testing.T) {
+	db, err := relaytask.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(db, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close(); _ = db.Close() })
+	old := Scope{Source: "a", Target: "b", Operations: []string{"read", "query"}}
+	s.state.Peers["peer"] = Peer{Node: "peer", Generation: "generation", Grants: []Scope{old}}
+	grant := Scope{Source: "a", Target: "b", Operations: []string{"submit", "query"}, Preset: "readonly", BindingID: "intent-one"}
+	auth := func([]Scope) error { return nil }
+	if err := s.InstallBindingGrant("peer", "generation", 0, grant, auth); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := s.Peer("peer")
+	if len(p.Grants) != 2 || !reflect.DeepEqual(p.Grants[0], old) {
+		t.Fatal("existing project rules replaced", p.Grants)
+	}
+	if err := s.CheckExecution("peer", "a", "b", "readonly"); err == nil {
+		t.Fatal("scoped grant allowed an unrelated request")
+	}
+	if err := s.CheckBindingExecution("peer", "a", "b", "readonly", grant.BindingID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EditGrants("peer", []Scope{grant}, true, auth); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InstallBindingGrant("peer", "generation", 0, grant, auth); err == nil {
+		t.Fatal("old approval recreated a revoked grant")
+	}
+	p, _ = s.Peer("peer")
+	if len(p.Grants) != 1 || !reflect.DeepEqual(p.Grants[0], old) {
+		t.Fatal("revocation removed another rule")
+	}
+	if err := s.InstallBindingGrant("peer", "old-generation", p.PermissionVersion, grant, auth); err == nil {
+		t.Fatal("old pairing accepted")
+	}
+}
 
 func TestRelayUnicodeAliasRejectsInvisibleAndRouteSeparators(t *testing.T) {
 	for _, name := range []string{"node-1", "腾讯容器2", "東京_3", "café"} {

@@ -21,12 +21,15 @@ import (
 )
 
 type remoteBinding struct {
-	Preset        string
-	SourceProject string // Stable external source alias selected when binding.
-	Node          string
-	Project       string
-	Inbox         string
-	Source        relayInbox
+	ManagedID      string
+	PeerGeneration string
+	BindingID      string
+	Preset         string
+	SourceProject  string // Stable external source alias selected when binding.
+	Node           string
+	Project        string
+	Inbox          string
+	Source         relayInbox
 }
 type relaySharedRoot struct{ Node, Source, Project, Name, Path string }
 type remoteState struct {
@@ -39,15 +42,17 @@ type remoteDescription struct {
 	HighWater                        int64
 }
 type relayWireRequest struct {
-	Source string            `json:"source"`
-	Target string            `json:"target"`
-	Task   relaytask.Request `json:"task"`
-	ID     string            `json:"id,omitempty"`
-	File   relaytask.File    `json:"file,omitempty"`
-	Offset int64             `json:"offset,omitempty"`
-	Data   []byte            `json:"data,omitempty"`
-	Share  string            `json:"share,omitempty"`
-	Path   string            `json:"path,omitempty"`
+	Source    string            `json:"source"`
+	Target    string            `json:"target"`
+	Task      relaytask.Request `json:"task"`
+	ID        string            `json:"id,omitempty"`
+	File      relaytask.File    `json:"file,omitempty"`
+	Offset    int64             `json:"offset,omitempty"`
+	Data      []byte            `json:"data,omitempty"`
+	Share     string            `json:"share,omitempty"`
+	Path      string            `json:"path,omitempty"`
+	Preset    string            `json:"execution_preset,omitempty"`
+	BindingID string            `json:"binding_id,omitempty"`
 }
 
 // Only public execution fields cross the wire; routes/actors stay local.
@@ -246,7 +251,7 @@ func (rm *RelayManager) sendRemote(ctx context.Context, req RelayRequest) (*Rela
 	if err := rm.sourceAuthorized(req.From, binding.Source); err != nil {
 		return nil, err
 	}
-	if peer, paired := rm.peers.Peer(binding.Node); !paired || peer.Paused {
+	if peer, paired := rm.peers.Peer(binding.Node); !paired || peer.Paused || binding.ManagedID != "" && peer.Generation != binding.PeerGeneration {
 		return nil, errors.New("relay: peer paused or unpaired")
 	}
 	if !lock.TryLock() {
@@ -285,7 +290,7 @@ func (rm *RelayManager) sendRemote(ctx context.Context, req RelayRequest) (*Rela
 	}
 	route := taskRoute(binding.Source)
 	route.Project = req.From
-	task, err := rm.tasks.Allocate(relaytask.Request{SourceProject: binding.SourceProject, TargetProject: binding.Project, TargetNode: binding.Node, Generation: desc.Generation, InboxGeneration: binding.Inbox, Message: req.Message, Inputs: inputs, Preset: binding.Preset}, route, desc.HighWater)
+	task, err := rm.tasks.Allocate(relaytask.Request{SourceProject: binding.SourceProject, TargetProject: binding.Project, TargetNode: binding.Node, Generation: desc.Generation, InboxGeneration: binding.Inbox, Message: req.Message, Inputs: inputs, Preset: binding.Preset, BindingID: binding.BindingID}, route, desc.HighWater)
 	if err != nil {
 		return nil, err
 	}
@@ -383,7 +388,7 @@ func (rm *RelayManager) reconcileRemote(ctx context.Context, node, target string
 }
 
 func (rm *RelayManager) handlePeer(ctx context.Context, c *relaypeer.Connection, op string, data json.RawMessage) (any, error) {
-	if op == "binding_propose" || op == "binding_status" || op == "binding_cancel" {
+	if op == "binding_propose" || op == "binding_status" || op == "binding_cancel" || op == "binding_commit" {
 		return rm.handleBindingControl(c, op, data)
 	}
 	var req relayWireRequest
@@ -421,7 +426,7 @@ func (rm *RelayManager) handlePeer(ctx context.Context, c *relaypeer.Connection,
 	}
 	permission := op
 	switch op {
-	case "describe", "fence_query", "execution_presets":
+	case "describe", "fence_query", "execution_presets", "execution_check":
 		permission = "submit"
 	case "result_ack", "result_text":
 		permission = "query"
@@ -442,7 +447,11 @@ func (rm *RelayManager) handlePeer(ctx context.Context, c *relaypeer.Connection,
 	guard := func(fn func() error) error { return rm.peers.Guard(c, req.Source, req.Target, permission, fn) }
 	if op == "submit" {
 		guard = func(fn func() error) error {
-			return rm.peers.GuardExecution(c, req.Source, req.Target, req.Task.Preset, fn)
+			return rm.peers.GuardBindingExecution(c, req.Source, req.Target, req.Task.Preset, req.Task.BindingID, fn)
+		}
+	} else if op == "execution_check" {
+		guard = func(fn func() error) error {
+			return rm.peers.GuardBindingExecution(c, req.Source, req.Target, req.Preset, req.BindingID, fn)
 		}
 	}
 	var result any
@@ -451,7 +460,10 @@ func (rm *RelayManager) handlePeer(ctx context.Context, c *relaypeer.Connection,
 		case "execution_presets":
 			result = relayExecutionPresets(e.agent)
 			return nil
-		case "describe":
+		case "describe", "execution_check":
+			if op == "execution_check" && !slices.Contains(relayExecutionPresets(e.agent), req.Preset) {
+				return errors.New("relay: unsupported execution preset")
+			}
 			if !rm.LiveEnabled() {
 				return errors.New("relay: target live relay is off")
 			}
@@ -492,7 +504,9 @@ func (rm *RelayManager) handlePeer(ctx context.Context, c *relaypeer.Connection,
 			}
 			turn := &relayTurn{id: req.Task.ID, request: req.Task, rm: rm, done: make(chan relayOutcome, 1), engine: e}
 			if req.Task.Preset != "" {
-				turn.authorize = func() error { return rm.peers.CheckExecution(c.Node, req.Source, req.Target, req.Task.Preset) }
+				turn.authorize = func() error {
+					return rm.peers.CheckBindingExecution(c.Node, req.Source, req.Target, req.Task.Preset, req.Task.BindingID)
+				}
 			}
 			rm.tasksMu.Lock()
 			rm.turns[turn.id] = turn

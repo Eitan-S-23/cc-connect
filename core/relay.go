@@ -37,6 +37,7 @@ type RelayManager struct {
 	managedInstanceAdmins []RelayInstanceAdmin
 	endpointMu            sync.Mutex
 	managementMu          sync.Mutex
+	managementPollMu      sync.Mutex
 	management            relayManagementState
 	managementLoaded      bool
 	managementErr         error

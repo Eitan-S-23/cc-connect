@@ -41,14 +41,15 @@ type Invitation struct {
 }
 
 type Peer struct {
-	Generation   string  `json:"generation,omitempty"`
-	Paused       bool    `json:"paused,omitempty"`
-	Node         string  `json:"node"`
-	Alias        string  `json:"alias"`
-	URL          string  `json:"url"`
-	Dial         bool    `json:"dial"`
-	Grants       []Scope `json:"grants"`
-	RemoteGrants []Scope `json:"remote_grants,omitempty"`
+	PermissionVersion uint64  `json:"permission_version,omitempty"`
+	Generation        string  `json:"generation,omitempty"`
+	Paused            bool    `json:"paused,omitempty"`
+	Node              string  `json:"node"`
+	Alias             string  `json:"alias"`
+	URL               string  `json:"url"`
+	Dial              bool    `json:"dial"`
+	Grants            []Scope `json:"grants"`
+	RemoteGrants      []Scope `json:"remote_grants,omitempty"`
 	// Incoming grants govern access to this node only.
 }
 
@@ -308,6 +309,7 @@ func (s *Service) SetGrants(node string, grants []Scope, authorize func([]Scope)
 	}
 	next := s.cloneLocked()
 	p.Grants = grants
+	p.PermissionVersion++
 	next.Peers[node] = p
 	return s.saveLocked(next)
 }

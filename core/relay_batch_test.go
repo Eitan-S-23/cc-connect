@@ -138,4 +138,22 @@ func TestRelayCancelledBatchCannotBeApprovedByOldAction(t *testing.T) {
 	if err != nil || state.Edges[batch.Edges[0]].State != "cancelled" {
 		t.Fatal("terminal state revived")
 	}
+	if err := f.rm.applyManagedBinding(batch.Edges[0], nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.rm.liveTargets("a", owner.Session)) != 0 {
+		t.Fatal("stale network completion applied after cancellation")
+	}
+}
+
+func TestRelayManagementRejectsUnknownAndNonAdminRoutes(t *testing.T) {
+	f := newLiveFixture(t)
+	for _, owner := range []relaypeer.Owner{
+		{Project: "missing", Platform: "test", Session: "test:x:admin", User: "admin"},
+		{Project: "a", Platform: "test", Session: "test:a-chat:visitor", User: "visitor"},
+	} {
+		if err := f.rm.authorizeManagementRoute(owner); err == nil {
+			t.Fatal("unverified route accepted", owner.Project)
+		}
+	}
 }

@@ -145,6 +145,9 @@ func (rm *RelayManager) ManagePeer(ctx context.Context, req PeerManagementReques
 // Local OS access and an authorized project administrator explicitly select
 // an existing route. Chat commands retain their separate private-chat check.
 func (rm *RelayManager) authorizeManagementRoute(owner relaypeer.Owner) error {
+	if err := rm.authorizeLocalProject(owner.Platform, owner.User, owner.Project); err != nil {
+		return err
+	}
 	if owner.Session == "" || !strings.HasPrefix(owner.Session, owner.Platform+":") {
 		return errors.New("relay: existing platform session required")
 	}

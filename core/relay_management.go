@@ -59,6 +59,17 @@ func (rm *RelayManager) unpairManagedPeer(node string) error {
 	if err := rm.peers.PausePeer(node, true); err != nil {
 		return err
 	}
+	if err := rm.updateManagement(func(s *relayManagementState) error {
+		for id, edge := range s.Edges {
+			if edge.Origin == node || edge.Intent.Source.Node == node || edge.Intent.Target.Node == node {
+				edge.State, edge.CancelPending, edge.CommitPending = "unpaired", false, false
+				s.Edges[id] = edge
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
 	rm.requestPeerTaskStops(node)
 	if err := rm.peers.Unpair(node); err != nil {
 		return err
