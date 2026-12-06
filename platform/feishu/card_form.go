@@ -2,6 +2,9 @@ package feishu
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -9,6 +12,7 @@ import (
 
 	"github.com/chenhg5/cc-connect/core"
 	"github.com/larksuite/oapi-sdk-go/v3/event/dispatcher/callback"
+	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
 )
 
 func (*interactivePlatform) SupportsCardForms() bool { return true }
@@ -149,6 +153,9 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 				var err error
 				if result.card != nil {
 					err = p.patchFormCard(ctx, messageID, result.card, sessionKey)
+					if err != nil {
+						err = p.deliverFormFallback(ctx, rc, messageID, result.card)
+					}
 				} else {
 					err = p.Reply(ctx, rc, result.message)
 				}
@@ -161,6 +168,17 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 		}()
 		return &callback.CardActionTriggerResponse{Toast: &callback.Toast{Type: "info", Content: "⏳ …"}}, nil
 	}
+}
+
+// Feishu deduplicates the stable UUID server-side, including retry after a
+// process restart or a response lost after successful creation.
+func (p *Platform) deliverFormFallback(ctx context.Context, rc replyContext, messageID string, card *core.Card) error {
+	if messageID == "" || !rc.privateChat || !p.trustedPrivateChat(rc.chatID) || !strings.HasPrefix(rc.sessionKey, p.tag()+":"+rc.chatID+":") {
+		return fmt.Errorf("%s: original private form route is unavailable", p.tag())
+	}
+	content := renderCard(card, rc.sessionKey)
+	hash := sha256.Sum256([]byte(messageID + "\n" + rc.sessionKey + "\n" + content))
+	return p.createMessage(ctx, rc.chatID, larkim.MsgTypeInteractive, content, "send latest form state", hex.EncodeToString(hash[:16]))
 }
 
 func cardFormResponse(result cardFormResult, sessionKey string) *callback.CardActionTriggerResponse {
