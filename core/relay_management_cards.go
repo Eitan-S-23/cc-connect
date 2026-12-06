@@ -114,16 +114,18 @@ func (e *Engine) approvalsCard(owner relaypeer.Owner, selectedPage ...int) (*Car
 		return nil, err
 	}
 	cb := NewCard().Title(e.i18n.T("relay_approvals"), "blue")
+	var ids []string
+	invites := map[string]relaypeer.Invitation{}
 	for _, invite := range e.relayManager.peers.Pending() {
 		if invite.Owner == owner {
-			cb.Markdown(e.pairSummary(invite)).ButtonsEqual(PrimaryBtn(e.i18n.T("relay_pair_approve"), "cmd:/relay peer decide "+invite.ID+" approve"), DefaultBtn(e.i18n.T("relay_pair_reject"), "cmd:/relay peer decide "+invite.ID+" reject"))
+			invites[invite.ID] = invite
+			ids = append(ids, "pair:"+invite.ID)
 		}
 	}
-	var ids []string
 	for id, edge := range state.Edges {
 		ownRole := edge.Intent.Source.Node == e.relayManager.tasks.Node && e.relayManager.localProject(edge.Intent.Source.Project) == owner.Project || edge.Intent.Target.Node == e.relayManager.tasks.Node && e.relayManager.localProject(edge.Intent.Target.Project) == owner.Project
 		if ownRole && edge.State != "preview" && !managedEdgeTerminal(edge.State) {
-			ids = append(ids, id)
+			ids = append(ids, "edge:"+id)
 		}
 	}
 	sort.Strings(ids)
@@ -134,7 +136,13 @@ func (e *Engine) approvalsCard(owner relaypeer.Owner, selectedPage ...int) (*Car
 	if len(selectedPage) > 0 {
 		page = min(max(0, selectedPage[0]), pages-1)
 	}
-	for _, id := range ids[min(len(ids), page*10):min(len(ids), (page+1)*10)] {
+	for _, entry := range ids[min(len(ids), page*10):min(len(ids), (page+1)*10)] {
+		if id, pair := strings.CutPrefix(entry, "pair:"); pair {
+			invite := invites[id]
+			cb.Markdown(e.pairSummary(invite)).ButtonsEqual(PrimaryBtn(e.i18n.T("relay_pair_approve"), "cmd:/relay peer decide "+id+" approve"), DefaultBtn(e.i18n.T("relay_pair_reject"), "cmd:/relay peer decide "+id+" reject"))
+			continue
+		}
+		id := strings.TrimPrefix(entry, "edge:")
 		edge := state.Edges[id]
 		cb.Markdown(e.projectRefLabel(edge.Intent.Source) + " → " + e.projectRefLabel(edge.Intent.Target) + "\n" + e.i18n.T(MsgKey("relay_"+edge.Intent.Preset)))
 		if e.canApproveEdge(owner, edge) {
@@ -150,7 +158,7 @@ func (e *Engine) approvalsCard(owner relaypeer.Owner, selectedPage ...int) (*Car
 	if page+1 < pages {
 		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_next"), fmt.Sprintf("cmd:/relay manage approvals %d", page+1)))
 	}
-	return cb.Note(e.i18n.T("relay_batch_scope")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_refresh"), "cmd:/relay manage approvals")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build(), nil
+	return cb.Note(e.i18n.T("relay_batch_scope")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_refresh"), fmt.Sprintf("cmd:/relay manage approvals %d", page))).ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build(), nil
 }
 
 func (e *Engine) relayInstancesCard() *Card {

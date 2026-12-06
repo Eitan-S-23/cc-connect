@@ -236,7 +236,7 @@ func (rm *RelayManager) applyManagedBinding(id string, remote *remoteBinding) er
 					delete(next.Bindings[key], name)
 				}
 			}
-			next.Bindings[key][i.Target.Project+"@"+peer.Alias] = *remote
+			next.Bindings[key][i.Target.Project+"@"+peer.Node] = *remote
 			err := rm.saveRemoteLocked(next)
 			rm.peersMu.Unlock()
 			if err != nil {

@@ -49,6 +49,12 @@ An existing matching grant makes retry idempotent. Otherwise a changed
 permission version invalidates the approval, including remove/add ABA changes.
 Old connections and delayed messages cannot act on a newer pairing generation.
 
+Remote bindings are stored by stable project/node keys. Render the current peer
+alias separately; legacy alias keys remain readable by their stored identities.
+Alias reuse must not overwrite or select another peer's binding. Task forms
+snapshot the remote destination and binding value, so a rename cannot redirect
+an already opened form and a changed binding requires a new form.
+
 Selected permission is an execution constraint. Restricted tasks create a fresh
 adapter, private config and isolated session, then validate the backend policy.
 Their synthetic `relay-execution:<task>` session cannot inherit normal inbox

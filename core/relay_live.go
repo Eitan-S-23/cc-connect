@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -164,12 +165,16 @@ func (rm *RelayManager) liveTargets(project, sessionKey string) []string {
 	}
 	rm.mu.RUnlock()
 	rm.peersMu.Lock()
-	for name := range rm.remote.Bindings[relaySourceKey(project, sessionKey)] {
-		names = append(names, name)
+	var remote []remoteBinding
+	for _, binding := range rm.remote.Bindings[relaySourceKey(project, sessionKey)] {
+		remote = append(remote, binding)
 	}
 	rm.peersMu.Unlock()
+	for _, binding := range remote {
+		names = append(names, binding.Project+"@"+rm.peerDisplayName(binding.Node))
+	}
 	sort.Strings(names)
-	return names
+	return slices.Compact(names)
 }
 
 func (rm *RelayManager) sendLive(ctx context.Context, req RelayRequest) (*RelayResponse, error) {

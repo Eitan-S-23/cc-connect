@@ -221,8 +221,40 @@ func (rm *RelayManager) bindRemotePreset(ctx context.Context, project string, so
 	if next.Bindings[key] == nil {
 		next.Bindings[key] = map[string]remoteBinding{}
 	}
-	next.Bindings[key][target] = remoteBinding{SourceProject: sourceAlias, Node: p.Node, Project: parts[0], Inbox: desc.Inbox, Source: source, Preset: preset}
+	for name, binding := range next.Bindings[key] {
+		if binding.Node == p.Node && binding.Project == parts[0] {
+			delete(next.Bindings[key], name)
+		}
+	}
+	next.Bindings[key][parts[0]+"@"+p.Node] = remoteBinding{SourceProject: sourceAlias, Node: p.Node, Project: parts[0], Inbox: desc.Inbox, Source: source, Preset: preset}
 	return rm.saveRemoteLocked(next)
+}
+
+// Resolve the current display alias to a stable peer before consulting stored
+// bindings. A renamed alias must never select another peer's old map entry.
+func (rm *RelayManager) findRemoteBinding(project, session, target string) (string, remoteBinding, bool) {
+	parts := strings.Split(target, "@")
+	if len(parts) != 2 {
+		return "", remoteBinding{}, false
+	}
+	rm.peersMu.Lock()
+	peers := rm.peers
+	rm.peersMu.Unlock()
+	if peers == nil {
+		return "", remoteBinding{}, false
+	}
+	peer, ok := peers.Peer(parts[1])
+	if !ok {
+		return "", remoteBinding{}, false
+	}
+	rm.peersMu.Lock()
+	defer rm.peersMu.Unlock()
+	for key, binding := range rm.remote.Bindings[relaySourceKey(project, session)] {
+		if binding.Node == peer.Node && binding.Project == parts[0] {
+			return key, binding, true
+		}
+	}
+	return "", remoteBinding{}, false
 }
 
 func (rm *RelayManager) sendRemote(ctx context.Context, req RelayRequest) (*RelayResponse, error) {
@@ -235,12 +267,11 @@ func (rm *RelayManager) sendRemote(ctx context.Context, req RelayRequest) (*Rela
 	if err := rm.ensurePeers(); err != nil {
 		return nil, err
 	}
-	rm.peersMu.Lock()
-	binding, ok := rm.remote.Bindings[relaySourceKey(req.From, req.SessionKey)][req.To]
+	_, binding, ok := rm.findRemoteBinding(req.From, req.SessionKey, req.To)
 	if !ok {
-		rm.peersMu.Unlock()
 		return nil, errors.New("relay: remote target is not bound in this chat")
 	}
+	rm.peersMu.Lock()
 	lockKey := binding.Node + "\n" + binding.Project
 	lock := rm.submitLocks[lockKey]
 	if lock == nil {
@@ -679,8 +710,11 @@ func (rm *RelayManager) pollRemote() {
 }
 
 func (rm *RelayManager) peerDisplayName(node string) string {
-	if rm.peers != nil {
-		if peer, ok := rm.peers.Peer(node); ok && peer.Alias != "" {
+	rm.peersMu.Lock()
+	peers := rm.peers
+	rm.peersMu.Unlock()
+	if peers != nil {
+		if peer, ok := peers.Peer(node); ok && peer.Alias != "" {
 			return peer.Alias
 		}
 	}
@@ -728,14 +762,17 @@ func (rm *RelayManager) removeRemoteBinding(project, session, target string) err
 	if err := rm.ensurePeers(); err != nil {
 		return err
 	}
+	stored, expected, found := rm.findRemoteBinding(project, session, strings.TrimPrefix(target, "-"))
 	rm.peersMu.Lock()
 	defer rm.peersMu.Unlock()
 	next := rm.copyRemoteLocked()
 	key := relaySourceKey(project, session)
 	if target == "remove" {
 		delete(next.Bindings, key)
-	} else {
-		delete(next.Bindings[key], strings.TrimPrefix(target, "-"))
+	} else if found {
+		if current, ok := next.Bindings[key][stored]; ok && current == expected {
+			delete(next.Bindings[key], stored)
+		}
 	}
 	return rm.saveRemoteLocked(next)
 }

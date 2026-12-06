@@ -18,6 +18,12 @@ type relayComposeDraft struct {
 	State   string
 	Task    string
 	Created time.Time
+	Remote  map[string]relayComposedRemote
+}
+
+type relayComposedRemote struct {
+	Destination string
+	Snapshot    string
 }
 
 func (e *Engine) relayComposeCard(owner relaypeer.Owner) (*Card, error) {
@@ -30,6 +36,12 @@ func (e *Engine) relayComposeCard(owner relaypeer.Owner) (*Card, error) {
 		return NewCard().Title(e.i18n.T("relay_collaborate"), "blue").Note(e.i18n.T("relay_bind_first")).ButtonsEqual(PrimaryBtn(e.i18n.T("relay_projects"), "cmd:/relay manage select")).Build(), nil
 	}
 	draft := relayComposeDraft{ID: relaytask.NewID(), Owner: owner, Targets: targets, State: "draft", Created: time.Now()}
+	draft.Remote = map[string]relayComposedRemote{}
+	for _, target := range targets {
+		if _, binding, ok := rm.findRemoteBinding(owner.Project, owner.Session, target); ok {
+			draft.Remote[target] = relayComposedRemote{Destination: binding.Project + "@" + binding.Node, Snapshot: bindingValueSnapshot(binding)}
+		}
+	}
 	if err := rm.updateManagement(func(s *relayManagementState) error {
 		for id, old := range s.Compose {
 			if time.Since(old.Created) > 7*24*time.Hour {
@@ -68,6 +80,7 @@ func (rm *RelayManager) submitComposedTask(ctx context.Context, owner relaypeer.
 		return "", errors.New("relay: task message must contain 1-1000 characters")
 	}
 	claimed := false
+	destination := target
 	err := rm.updateManagement(func(s *relayManagementState) error {
 		d, ok := s.Compose[form.ID]
 		if !ok || d.Owner != owner {
@@ -76,7 +89,16 @@ func (rm *RelayManager) submitComposedTask(ctx context.Context, owner relaypeer.
 		if d.State != "draft" {
 			return nil
 		}
-		if time.Since(d.Created) > 30*time.Minute || !slices.Contains(d.Targets, target) || !slices.Contains(rm.liveTargets(owner.Project, owner.Session), target) {
+		if time.Since(d.Created) > 30*time.Minute || !slices.Contains(d.Targets, target) {
+			return errors.New("relay: binding changed; reopen task form")
+		}
+		if remote, ok := d.Remote[target]; ok {
+			_, binding, exists := rm.findRemoteBinding(owner.Project, owner.Session, remote.Destination)
+			if !exists || bindingValueSnapshot(binding) != remote.Snapshot {
+				return errors.New("relay: binding changed; reopen task form")
+			}
+			destination = remote.Destination
+		} else if !rm.HasEngine(target) && strings.Contains(target, "@") || !slices.Contains(rm.liveTargets(owner.Project, owner.Session), target) {
 			return errors.New("relay: binding changed; reopen task form")
 		}
 		d.State = "submitted"
@@ -88,7 +110,7 @@ func (rm *RelayManager) submitComposedTask(ctx context.Context, owner relaypeer.
 		return "", err
 	}
 	if claimed {
-		response, sendErr := rm.Send(ctx, RelayRequest{From: owner.Project, To: target, SessionKey: owner.Session, Message: message, composeID: form.ID})
+		response, sendErr := rm.Send(ctx, RelayRequest{From: owner.Project, To: destination, SessionKey: owner.Session, Message: message, composeID: form.ID})
 		if response != nil && response.TaskID != "" {
 			_ = rm.updateManagement(func(s *relayManagementState) error {
 				d := s.Compose[form.ID]

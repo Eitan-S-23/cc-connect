@@ -56,7 +56,7 @@ unverified commit.
 | M06 | Permission, inbox, unsupported boundary and connection errors | Original failing routes after release |
 | M07/M08 | Durable saved forms, explicit new drafts, stale callback rejection, concurrent-pair convergence | Unsaved native input and old-card interaction |
 | M09 | Pause blocks new work, requests cancellation; unpair invalidates generation | Offline target and reconnect with an active real task |
-| M10 | Unicode validation, stable node identity and readable notices | Rename display across all bound-target selectors |
+| M10 | Unicode validation, stable binding keys, renamed targets and form identity regressions | Native rename labels and notifications |
 | M11 | Existing-listener reuse; first-use environment-specific fields | Fresh Cloud Studio and first public CA issuance |
 | M12 | Durable dispatch, result paging, stop and continue receipts, artifact isolation | Source model continuation and real attachments |
 | M13 | Successful-content timestamps, rate-limit/final-frame tests; display/Parent regressions | Native rich-card layout and both streaming paths |

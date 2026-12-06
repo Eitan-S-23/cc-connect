@@ -260,9 +260,7 @@ func (s *APIServer) handleRelayFiles(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			break
 		}
-		rm.peersMu.Lock()
-		binding, ok := rm.remote.Bindings[relaySourceKey(req.Project, req.Session)][req.Target]
-		rm.peersMu.Unlock()
+		_, binding, ok := rm.findRemoteBinding(req.Project, req.Session, req.Target)
 		if !ok {
 			err = errors.New("relay: target not bound")
 			break
