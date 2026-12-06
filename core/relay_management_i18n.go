@@ -5,6 +5,7 @@ func relayWords(en, zh, tw, ja, es string) map[Language]string {
 }
 
 var relayManagementMessages = map[MsgKey]map[Language]string{
+	"relay_lifecycle_counts":              relayWords("Affected local projects: %s\nBindings: %d; running tasks: %d.", "受影响的本机项目：%s\n绑定 %d 条，在途任务 %d 个。", "受影響的本機專案：%s\n綁定 %d 條，執行中工作 %d 個。", "対象ローカルプロジェクト：%s\n関連付け %d 件、実行中 %d 件。", "Proyectos locales: %s\nVinculos: %d; tareas en curso: %d."),
 	"relay_operation_request":             relayWords("View project and request collaboration", "查看项目并申请协作", "檢視專案並申請協作", "プロジェクト表示と連携申請", "Ver proyecto y solicitar colaboracion"),
 	"relay_notice_pending":                relayWords("A collaboration request involving this project is pending. Review your approvals or open its current status.", "有涉及本项目的协作申请待处理，请查看待我审批或申请当前状态。", "有涉及本專案的協作申請待處理，請檢視待我核准或申請目前狀態。", "このプロジェクトに関連する申請があります。承認一覧または現在の状態を確認してください。", "Hay una solicitud pendiente para este proyecto. Revisa las aprobaciones o su estado."),
 	"relay_notice_done":                   relayWords("This project's binding requests have reached a final state. Open collaboration to inspect ready, cancelled and rejected relationships separately.", "本项目的绑定申请已到达最终状态。请打开协作查看各关系的就绪、取消或拒绝结果。", "本專案的綁定申請已達到最終狀態。請開啟協作檢視各關係的就緒、取消或拒絕結果。", "このプロジェクトの申請が終端状態になりました。完了・取消・拒否を個別に確認してください。", "Las solicitudes de este proyecto alcanzaron un estado final. Revisa por separado las relaciones listas, canceladas y rechazadas."),

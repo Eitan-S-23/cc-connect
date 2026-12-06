@@ -264,7 +264,13 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 			break
 		}
 		if action == "node-check" {
-			card = NewCard().Title(e.i18n.T(MsgKey("relay_"+args[1]))+" · "+peer.Alias, "orange").Markdown(e.i18n.T("relay_lifecycle_notice")).ButtonsEqual(PrimaryBtn(e.i18n.T("relay_confirm"), "cmd:/relay manage node-confirm "+strings.Join(args[1:], " "))).ButtonsEqual(DefaultBtn(e.i18n.T("relay_instances"), "cmd:/relay manage instances")).Build()
+			var projects []string
+			var bindings, running int
+			projects, bindings, running, err = rm.peerImpact(peer.Node)
+			if err != nil {
+				break
+			}
+			card = NewCard().Title(e.i18n.T(MsgKey("relay_"+args[1]))+" · "+peer.Alias, "orange").Markdown(e.i18n.Tf("relay_lifecycle_counts", strings.Join(projects, ", "), bindings, running)).Markdown(e.i18n.T("relay_lifecycle_notice")).ButtonsEqual(PrimaryBtn(e.i18n.T("relay_confirm"), "cmd:/relay manage node-confirm "+strings.Join(args[1:], " "))).ButtonsEqual(DefaultBtn(e.i18n.T("relay_instances"), "cmd:/relay manage instances")).Build()
 		} else {
 			_, err = rm.ManagePeer(ctx, PeerManagementRequest{Operation: args[1], Owner: owner, Node: peer.Node})
 			if err == nil {

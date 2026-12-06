@@ -203,16 +203,14 @@ func (rm *RelayManager) sendLive(ctx context.Context, req RelayRequest) (*RelayR
 		return nil, err
 	}
 	turn := &relayTurn{id: task.ID, request: task.Request, rm: rm, done: make(chan relayOutcome, 1), engine: target}
-	if link.Preset != "" {
-		turn.authorize = func() error {
-			rm.mu.RLock()
-			defer rm.mu.RUnlock()
-			current, ok := rm.live.Links[relaySourceKey(req.From, req.SessionKey)][req.To]
-			if !ok || current != link || !target.isAdmin(link.Target.UserID) || !source.isAdmin(link.Source.UserID) {
-				return fmt.Errorf("relay: execution authorization changed")
-			}
-			return nil
+	turn.authorize = func() error {
+		rm.mu.RLock()
+		defer rm.mu.RUnlock()
+		current, ok := rm.live.Links[relaySourceKey(req.From, req.SessionKey)][req.To]
+		if !ok || current != link || !target.isAdmin(link.Target.UserID) || !source.isAdmin(link.Source.UserID) || target.relayCommandDisabled("bind", link.Target.UserID) || source.relayCommandDisabled("bind", link.Source.UserID) {
+			return fmt.Errorf("relay: execution authorization changed")
 		}
+		return nil
 	}
 	rm.tasksMu.Lock()
 	rm.turns[task.ID] = turn

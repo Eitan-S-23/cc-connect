@@ -3,6 +3,8 @@ package core
 import (
 	"errors"
 	"slices"
+
+	"github.com/chenhg5/cc-connect/internal/relaytask"
 )
 
 const (
@@ -49,6 +51,36 @@ func (rm *RelayManager) enforceRelayExecution() {
 		turn.mu.Unlock()
 		if !turn.engine.stopInteractiveSessionTask(key, false, turn) {
 			turn.requestStop()
+		}
+	}
+	tasks, err := rm.tasks.List()
+	if err != nil {
+		return
+	}
+	for _, task := range tasks {
+		if task.SourceNode != rm.tasks.Node || task.TargetNode == rm.tasks.Node || task.SourceRoute.Session == "" || task.Terminal() || task.State == "stop_requested" {
+			continue
+		}
+		project := task.SourceRoute.Project
+		if project == "" {
+			project = task.SourceProject
+		}
+		valid := false
+		rm.peersMu.Lock()
+		for _, binding := range rm.remote.Bindings[relaySourceKey(project, task.SourceRoute.Session)] {
+			if binding.Node == task.TargetNode && binding.Project == task.TargetProject && binding.Preset == task.Preset && binding.BindingID == task.BindingID {
+				valid = true
+				break
+			}
+		}
+		rm.peersMu.Unlock()
+		if !valid {
+			_ = rm.tasks.Update(task.ID, func(current *relaytask.Task) error {
+				if !current.Terminal() {
+					current.State = "stop_requested"
+				}
+				return nil
+			})
 		}
 	}
 }

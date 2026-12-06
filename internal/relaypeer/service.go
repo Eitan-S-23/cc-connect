@@ -525,12 +525,13 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(16 << 10)
 	_ = ws.SetReadDeadline(time.Now().Add(10 * time.Second))
 	_ = ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
-	node, mode, err := s.serverHandshake(ws, releaseHandshake)
+	var generation string
+	node, mode, err := s.serverHandshake(ws, releaseHandshake, &generation)
 	if err != nil || mode != "connect" {
 		_ = ws.Close()
 		return
 	}
-	s.attach(ws, node)
+	s.attach(ws, node, generation)
 }
 
 func (s *Service) CertificateStatus() *relaycert.Status {

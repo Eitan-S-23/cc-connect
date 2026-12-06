@@ -246,10 +246,18 @@ func (rm *RelayManager) StopTask(from, session, id string) (*relaytask.Task, err
 			return nil, err
 		}
 		var result relayWireResult
+		if err := rm.tasks.Update(id, func(task *relaytask.Task) error {
+			if !task.Terminal() {
+				task.State = "stop_requested"
+			}
+			return nil
+		}); err != nil {
+			return t, err
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := rm.peers.Call(ctx, t.TargetNode, "stop", relayWireRequest{Source: t.SourceProject, Target: t.TargetProject, ID: id}, &result); err != nil {
-			return t, err
+			return rm.tasks.Get(id)
 		}
 		if err := rm.receiveRemoteResult(result); err != nil {
 			return t, err

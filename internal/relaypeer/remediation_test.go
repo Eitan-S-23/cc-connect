@@ -1,12 +1,51 @@
 package relaypeer
 
 import (
+	"context"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/chenhg5/cc-connect/internal/relaytask"
 )
+
+func TestRelayHandshakeFromRetiredPairCannotAttachAfterRepair(t *testing.T) {
+	a, b, invite, _ := pairFixture(t)
+	scopes := []Scope{{Source: "a", Target: "b", Operations: []string{"query"}}}
+	if _, err := a.Claim(context.Background(), invite, scopes); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Approve(invite.ID, "a", true, func(Owner, []Scope) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.CompletePair(context.Background(), invite, "b"); err != nil {
+		t.Fatal(err)
+	}
+	ws, _, err := a.clientHandshake(context.Background(), invite.URL, b.Node(), authentication{Mode: "connect"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Unpair(b.Node()); err != nil {
+		t.Fatal(err)
+	}
+	a.mu.Lock()
+	next := a.cloneLocked()
+	next.Peers[b.Node()] = Peer{Node: b.Node(), Alias: "b", Generation: "new-generation"}
+	err = a.saveLocked(next)
+	a.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := a.attach(ws, b.Node(), invite.ID)
+	select {
+	case <-c.done:
+	default:
+		t.Fatal("old handshake attached to a new pairing")
+	}
+	if a.Online(b.Node()) {
+		t.Fatal("retired handshake reported online")
+	}
+}
 
 func TestRelayBindingGrantPreservesExistingRulesAndCannotReviveAfterRevoke(t *testing.T) {
 	db, err := relaytask.Open(t.TempDir())

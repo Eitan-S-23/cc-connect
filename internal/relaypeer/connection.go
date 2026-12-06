@@ -86,11 +86,11 @@ func (c *Connection) Call(ctx context.Context, op string, input, out any) error 
 		return ctx.Err()
 	}
 }
-func (s *Service) attach(ws *websocket.Conn, node string) *Connection {
+func (s *Service) attach(ws *websocket.Conn, node, generation string) *Connection {
 	c := &Connection{Node: node, service: s, ws: ws, pending: map[string]chan frame{}, control: make(chan frame, 64), data: make(chan frame, 8), done: make(chan struct{})}
 	s.mu.Lock()
 	peer, paired := s.state.Peers[node]
-	if s.ctx.Err() != nil || !paired || peer.Paused {
+	if s.ctx.Err() != nil || !paired || peer.Paused || peer.Generation != generation {
 		s.mu.Unlock()
 		c.close()
 		return c
@@ -250,7 +250,16 @@ func (s *Service) StartDial(node string) {
 	s.mu.Unlock()
 	go func() {
 		defer s.wg.Done()
-		defer func() { s.mu.Lock(); delete(s.dialing, node); s.mu.Unlock() }()
+		defer func() {
+			s.mu.Lock()
+			delete(s.dialing, node)
+			peer, ok := s.state.Peers[node]
+			restart := s.ctx.Err() == nil && ok && peer.Dial && !peer.Paused && s.conns[node] == nil
+			s.mu.Unlock()
+			if restart {
+				s.StartDial(node)
+			}
+		}()
 		backoff := time.Second
 		for {
 			select {
@@ -272,12 +281,20 @@ func (s *Service) StartDial(node string) {
 					return
 				}
 			}
+			p, ok = s.Peer(node)
+			if !ok || !p.Dial || p.Paused {
+				return
+			}
 			ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
-			ws, _, err := s.clientHandshake(ctx, p.URL, node, authentication{Mode: "connect"}, "")
+			ws, result, err := s.clientHandshake(ctx, p.URL, node, authentication{Mode: "connect"}, "")
 			cancel()
+			if err == nil && result.PairGeneration != "" && result.PairGeneration != p.Generation {
+				_ = ws.Close()
+				err = errors.New("relay: pairing generation changed")
+			}
 			if err == nil {
 				backoff = time.Second
-				c := s.attach(ws, node)
+				c := s.attach(ws, node, p.Generation)
 				select {
 				case <-c.done:
 				case <-s.ctx.Done():

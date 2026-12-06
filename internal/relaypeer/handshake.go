@@ -35,16 +35,17 @@ type authentication struct {
 	AliasSignature string  `json:"alias_signature,omitempty"`
 }
 type handshakeResult struct {
-	State      string   `json:"state"`
-	Code       string   `json:"code,omitempty"`
-	Generation string   `json:"generation,omitempty"`
-	Alias      string   `json:"alias,omitempty"`
-	Watch      bool     `json:"watch,omitempty"`
-	Expires    int64    `json:"expires,omitempty"`
-	Reason     string   `json:"reason,omitempty"`
-	Scopes     []Scope  `json:"scopes,omitempty"`
-	Projects   []string `json:"projects,omitempty"`
-	Instances  bool     `json:"instances,omitempty"`
+	PairGeneration string   `json:"pair_generation,omitempty"`
+	State          string   `json:"state"`
+	Code           string   `json:"code,omitempty"`
+	Generation     string   `json:"generation,omitempty"`
+	Alias          string   `json:"alias,omitempty"`
+	Watch          bool     `json:"watch,omitempty"`
+	Expires        int64    `json:"expires,omitempty"`
+	Reason         string   `json:"reason,omitempty"`
+	Scopes         []Scope  `json:"scopes,omitempty"`
+	Projects       []string `json:"projects,omitempty"`
+	Instances      bool     `json:"instances,omitempty"`
 }
 
 func handshakeTranscript(h hello, c challenge) []byte {
@@ -54,7 +55,7 @@ func authTranscript(h hello, c challenge, a authentication) []byte {
 	return transcript(Protocol, "client", h.Node, c.Node, h.Nonce, c.Nonce, a.Mode, a.Invite, a.Scopes)
 }
 
-func (s *Service) serverHandshake(ws *websocket.Conn, releaseHandshake func()) (string, string, error) {
+func (s *Service) serverHandshake(ws *websocket.Conn, releaseHandshake func(), generation *string) (string, string, error) {
 	var h hello
 	if err := ws.ReadJSON(&h); err != nil {
 		return "", "", err
@@ -127,6 +128,7 @@ func (s *Service) serverHandshake(ws *websocket.Conn, releaseHandshake func()) (
 	if err != nil {
 		return "", "", err
 	}
+	*generation = result.PairGeneration
 	return h.Node, a.Mode, nil
 }
 
@@ -135,10 +137,11 @@ func (s *Service) authenticateLocked(h hello, c challenge, a authentication) (ha
 		return handshakeResult{}, nil, stateError("authorization_rejected")
 	}
 	if a.Mode == "connect" {
-		if peer, ok := s.state.Peers[h.Node]; !ok || peer.Paused {
+		peer, ok := s.state.Peers[h.Node]
+		if !ok || peer.Paused {
 			return fail()
 		}
-		return handshakeResult{State: "connected", Generation: s.store.Generation}, nil, nil
+		return handshakeResult{State: "connected", Generation: s.store.Generation, PairGeneration: peer.Generation}, nil, nil
 	}
 	i, ok := s.state.Invites[a.Invite]
 	if s.state.RetiredInvites[h.Node][a.Invite] {

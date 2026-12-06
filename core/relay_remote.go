@@ -507,10 +507,8 @@ func (rm *RelayManager) handlePeer(ctx context.Context, c *relaypeer.Connection,
 				prompt += fmt.Sprintf("\nInput %s: %s", req.Task.Inputs[i].Name, path)
 			}
 			turn := &relayTurn{id: req.Task.ID, request: req.Task, rm: rm, done: make(chan relayOutcome, 1), engine: e}
-			if req.Task.Preset != "" {
-				turn.authorize = func() error {
-					return rm.peers.CheckBindingExecution(c.Node, req.Source, req.Target, req.Task.Preset, req.Task.BindingID)
-				}
+			turn.authorize = func() error {
+				return rm.peers.CheckBindingExecution(c.Node, req.Source, req.Target, req.Task.Preset, req.Task.BindingID)
 			}
 			rm.tasksMu.Lock()
 			rm.turns[turn.id] = turn

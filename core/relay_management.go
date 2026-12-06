@@ -2,10 +2,47 @@ package core
 
 import (
 	"context"
+	"sort"
 	"time"
 
 	"github.com/chenhg5/cc-connect/internal/relaytask"
 )
+
+func (rm *RelayManager) peerImpact(node string) ([]string, int, int, error) {
+	projects := map[string]bool{}
+	bindings := 0
+	rm.peersMu.Lock()
+	for _, group := range rm.remote.Bindings {
+		for _, binding := range group {
+			if binding.Node == node {
+				bindings++
+				projects[binding.SourceProject] = true
+			}
+		}
+	}
+	rm.peersMu.Unlock()
+	tasks, err := rm.tasks.List()
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	running := 0
+	for _, task := range tasks {
+		if !task.Terminal() && (task.SourceNode == node || task.TargetNode == node) {
+			running++
+			if task.SourceNode == node {
+				projects[task.TargetProject] = true
+			} else {
+				projects[task.SourceProject] = true
+			}
+		}
+	}
+	var names []string
+	for name := range projects {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names, bindings, running, nil
+}
 
 func (rm *RelayManager) requestPeerTaskStops(node string) {
 	tasks, err := rm.tasks.List()
