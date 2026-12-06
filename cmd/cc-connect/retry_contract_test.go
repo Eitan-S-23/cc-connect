@@ -502,14 +502,6 @@ func newRetryContractAgent(t *testing.T, name string) (core.Agent, string) {
 	// Keep race instrumentation; omit its one-second exit grace for each CLI probe.
 	t.Setenv("GORACE", os.Getenv("GORACE")+" atexit_sleep_ms=0")
 	dir := t.TempDir()
-	if name == "antigravity" {
-		dir = filepath.Join(dir, "cc-retry-"+core.GenerateToken(16))
-		if err := os.Mkdir(dir, 0700); err != nil {
-			t.Fatal(err)
-		}
-		homeDir, _ := os.UserHomeDir()
-		t.Cleanup(func() { _ = os.RemoveAll(filepath.Join(homeDir, ".gemini", "tmp", filepath.Base(dir))) })
-	}
 	if name == "iflow" {
 		homeDir, _ := os.UserHomeDir()
 		key := strings.NewReplacer("\\", "-", "/", "-", ":", "-").Replace(dir)
@@ -694,16 +686,9 @@ func retryFixtureSuccess(name string) {
 		fmt.Println(`{"role":"meta","type":"session.resume_hint","session_id":"fixture-thread"}`)
 		fmt.Println(`{"role":"assistant","content":"fixture task completed"}`)
 	case "antigravity":
-		cwd, _ := os.Getwd()
-		homeDir, _ := os.UserHomeDir()
-		dir := filepath.Join(homeDir, ".gemini", "tmp", strings.ToLower(filepath.Base(cwd)), "chats")
-		if err := os.MkdirAll(dir, 0700); err != nil {
-			panic(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "fixture.jsonl"), []byte(`{"sessionId":"fixture-thread"}`+"\n"), 0600); err != nil {
-			panic(err)
-		}
-		fmt.Println("fixture task completed")
+		fmt.Println(`{"event":"init","conversation_id":"fixture-thread"}`)
+		fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"fixture-thread","step_type":"agent_response","text_delta":"fixture task completed"}}`)
+		fmt.Println(`{"event":"result","result":{"conversation_id":"fixture-thread","status":"SUCCESS","response":"fixture task completed"}}`)
 	case "iflow":
 		cwd, _ := os.Getwd()
 		homeDir, _ := os.UserHomeDir()

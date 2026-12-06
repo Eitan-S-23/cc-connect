@@ -753,7 +753,7 @@ func (rm *RelayManager) syncBindingCancellation(ctx context.Context, e relayMana
 	err := errors.New("relay: cancellation destination unavailable")
 	if ok && peer.Generation != e.SentGeneration {
 		err = nil // Old connection cannot mutate a later pairing generation.
-	} else if ok && node != rm.tasks.Node {
+	} else if ok && !peer.Paused && node != rm.tasks.Node {
 		err = rm.peers.Call(ctx, node, "binding_cancel", relayManagementWire{Generation: e.SentGeneration, ID: e.Intent.ID, Intent: e.Intent}, &receipt)
 	}
 	_ = rm.updateManagement(func(s *relayManagementState) error {

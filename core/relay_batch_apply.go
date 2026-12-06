@@ -325,7 +325,7 @@ func (rm *RelayManager) syncBindingCommit(ctx context.Context, edge relayManaged
 	peer, ok := rm.peers.Peer(i.Target.Node)
 	err := errors.New("relay: receiver unavailable")
 	var receipt relayManagementReceipt
-	if ok && peer.Generation == edge.SentGeneration {
+	if ok && !peer.Paused && peer.Generation == edge.SentGeneration {
 		err = rm.peers.Call(ctx, peer.Node, "binding_commit", relayManagementWire{ID: i.ID, Generation: peer.Generation}, &receipt)
 	}
 	_ = rm.updateManagement(func(s *relayManagementState) error {
