@@ -5,9 +5,105 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chenhg5/cc-connect/internal/relaypeer"
 )
+
+func TestRelayWorkflowRemoteMeshReusePreservesSixApprovedDirections(t *testing.T) {
+	fixtures, _ := newBatchNetwork(t, 3)
+	rm := fixtures[0].rm
+	owner := relaypeer.Owner{Project: "b", Platform: "test", Session: "test:b-chat:admin", User: "admin"}
+	selected := []relayProjectRef{{Node: fixtures[1].rm.tasks.Node, Project: "b"}, {Node: fixtures[2].rm.tasks.Node, Project: "b"}}
+	create := func() relayBindingBatch {
+		b, err := rm.createBindingBatch(owner, selected, "all", RelayFullAccess)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = rm.confirmBindingBatch(b.ID, owner, false); err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	first := create()
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, f := range fixtures {
+			f.rm.pollBindingEdges()
+			state, _ := f.rm.managementSnapshot()
+			for id, edge := range state.Edges {
+				if f.b.canApproveEdge(owner, edge) {
+					if err := f.rm.approveBindingEdge(id, owner, true); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+		}
+		state, _ := rm.managementSnapshot()
+		if state.Batches[first.ID].State == "ready" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	state, _ := rm.managementSnapshot()
+	if state.Batches[first.ID].State != "ready" {
+		t.Fatal("first mesh not ready")
+	}
+	before := make([]string, len(fixtures))
+	for i, f := range fixtures {
+		before[i] = bindingValueSnapshot(f.rm.selectionBindings(owner))
+		if len(f.rm.selectionBindings(owner)) != 2 {
+			t.Fatal("initial source lacks two directions")
+		}
+	}
+	second := create()
+	deadline = time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, f := range fixtures {
+			f.rm.pollBindingEdges()
+		}
+		state, _ = rm.managementSnapshot()
+		if state.Batches[second.ID].State == "ready" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if state.Batches[second.ID].State != "ready" {
+		t.Fatal("repeated mesh required another approval")
+	}
+	for i, f := range fixtures {
+		if before[i] != bindingValueSnapshot(f.rm.selectionBindings(owner)) {
+			t.Fatal("reused mesh replaced source binding")
+		}
+		state, _ := f.rm.managementSnapshot()
+		for _, edge := range state.Edges {
+			if edge.Intent.Batch == second.ID && f.b.canApproveEdge(owner, edge) {
+				t.Fatal("reused direction still requests approval")
+			}
+		}
+	}
+	// Removal of the exact target grant must prevent reuse even while connected.
+	source, target := fixtures[0].rm, fixtures[1].rm
+	for _, b := range source.selectionBindings(owner) {
+		if b.Remote != nil && b.Target.Node == target.tasks.Node {
+			peer, _ := target.peers.Peer(source.tasks.Node)
+			if err := target.peers.RemoveBindingGrant(source.tasks.Node, peer.Generation, b.Remote.BindingID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	third := create()
+	for _, f := range fixtures {
+		f.rm.pollBindingEdges()
+	}
+	state, _ = source.managementSnapshot()
+	for _, id := range third.Edges {
+		edge := state.Edges[id]
+		if edge.Intent.Source.Node == source.tasks.Node && edge.Intent.Target.Node == target.tasks.Node && edge.Reused {
+			t.Fatal("revoked grant was reused")
+		}
+	}
+}
 
 func workflowOwners(f *liveFixture) (relaypeer.Owner, relaypeer.Owner) {
 	a := relaypeer.Owner{Project: "a", Platform: "test", User: "admin", Session: "test:a-chat:admin"}
