@@ -59,6 +59,13 @@ func (rm *RelayManager) ensureTasks() error {
 // Close stops only this manager's local workers and journal, never a daemon or
 // an agent. The owner must stop its engines before closing the manager.
 func (rm *RelayManager) Close() error {
+	rm.mu.RLock()
+	creation := rm.creation
+	rm.mu.RUnlock()
+	if creation != nil {
+		creation.cancel()
+		<-creation.stopped
+	}
 	rm.tasksMu.Lock()
 	if rm.tasks == nil {
 		rm.tasksMu.Unlock()

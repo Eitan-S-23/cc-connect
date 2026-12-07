@@ -362,7 +362,7 @@ func (rm *RelayManager) refreshProviderSync(ctx context.Context, id string, owne
 	}
 	for i := range batch.Targets {
 		target := &batch.Targets[i]
-		if target.State != "unknown" && !(batch.State == "unknown" && target.State == "ready") {
+		if target.State != "unknown" && (batch.State != "unknown" || target.State != "ready") {
 			continue
 		}
 		if target.Node == rm.tasks.Node {

@@ -37,6 +37,7 @@ type RelayManager struct {
 	managedInstanceAdmins []RelayInstanceAdmin
 	access                relayAccessState
 	providerSyncMu        sync.Mutex
+	creation              *ProjectCreator
 	endpointMu            sync.Mutex
 	managementMu          sync.Mutex
 	managementPollMu      sync.Mutex

@@ -1348,6 +1348,7 @@ var privilegedCommands = map[string]bool{
 	"upgrade": true,
 	"web":     true,
 	"diff":    true,
+	"project": true,
 }
 
 // isPrivilegedCommandInvocation extends the privilegedCommands map to
@@ -7299,6 +7300,7 @@ var builtinCommands = []struct {
 	{[]string{"lang"}, "lang"},
 	{[]string{"quiet"}, "quiet"},
 	{[]string{"provider"}, "provider"},
+	{[]string{"project"}, "project"},
 	{[]string{"memory"}, "memory"},
 	{[]string{"cron"}, "cron"},
 	{[]string{"timer", "at", "remind"}, "timer"},
@@ -7535,6 +7537,8 @@ func (e *Engine) handleCommand(p Platform, msg *Message, raw string) bool {
 		e.cmdQuiet(p, msg, args)
 	case "provider":
 		e.cmdProvider(p, msg, args)
+	case "project":
+		e.cmdProject(p, msg, args)
 	case "memory":
 		e.cmdMemory(p, msg, args)
 	case "cron":
@@ -10475,6 +10479,7 @@ func helpCardGroups() []helpCardGroup {
 				{command: "/config", action: "nav:/config"},
 				{command: "/display", action: "nav:/display"},
 				{command: "/bind", action: "cmd:/bind"},
+				{command: "/project", action: "cmd:/project"},
 				{command: "/workspace", action: "cmd:/workspace"},
 				{command: "/dir", action: "nav:/dir"},
 				{command: "/version", action: "nav:/version"},

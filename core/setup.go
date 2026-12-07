@@ -223,13 +223,17 @@ func (m *ManagementServer) handleSetupFeishuSave(w http.ResponseWriter, r *http.
 }
 
 func feishuRegistrationCall(client *http.Client, baseURL, action string, params map[string]string) (map[string]any, error) {
+	return feishuRegistrationCallContext(context.Background(), client, baseURL, action, params)
+}
+
+func feishuRegistrationCallContext(ctx context.Context, client *http.Client, baseURL, action string, params map[string]string) (map[string]any, error) {
 	form := url.Values{}
 	form.Set("action", action)
 	for k, v := range params {
 		form.Set(k, v)
 	}
 
-	req, err := http.NewRequest(http.MethodPost, baseURL+"/oauth/v1/app/registration", strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/oauth/v1/app/registration", strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err
 	}

@@ -102,6 +102,7 @@ type Service struct {
 	ProjectList       func(Owner) []string
 	InstanceAuthority func(Owner) bool
 	certificates      *relaycert.Manager
+	projectCreation   http.Handler
 	wg                sync.WaitGroup
 }
 
@@ -509,7 +510,22 @@ func (s *Service) Close() error {
 	return nil
 }
 
+func (s *Service) SetProjectCreationHandler(handler http.Handler) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.projectCreation = handler
+}
+
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == Path && r.URL.RawQuery == "project_batch=1" {
+		s.mu.Lock()
+		handler := s.projectCreation
+		s.mu.Unlock()
+		if handler != nil {
+			handler.ServeHTTP(w, r)
+			return
+		}
+	}
 	if r.URL.Path != Path || r.Method != http.MethodGet || r.URL.RawQuery != "" {
 		http.NotFound(w, r)
 		return

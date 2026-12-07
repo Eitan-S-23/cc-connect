@@ -14,6 +14,8 @@ describe contracts, not permission to build, install, restart or write elsewhere
   recovery checkpoints, task isolation and native form navigation.
 - [Provider management](provider-management.md): native edit/delete forms,
   configuration revisions, secret handling and affected-session isolation.
+- [Project creation](project-creation.md): same-agent templates, sequential bot
+  authorization, durable recovery and activation checks.
 
 - [Release-first updates](release-first.md): tagged Actions artifacts, full-suite
   gates, unpublished-version ordering and updater-only deployment.

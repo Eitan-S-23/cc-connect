@@ -1365,6 +1365,13 @@ func main() {
 		if err := relayMgr.StartRemote(); err != nil {
 			slog.Error("relay: peer startup failed", "error", err)
 		}
+		managementPort := cfg.Management.Port
+		if managementPort <= 0 {
+			managementPort = 9820
+		}
+		if err := wireProjectCreation(relayMgr, cfg.DataDir, mgmtSrv, managementPort); err != nil {
+			slog.Error("project creation unavailable", "error", err)
+		}
 		apiSrv.Start()
 	}
 
