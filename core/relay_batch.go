@@ -74,6 +74,7 @@ type relayBindingBatch struct {
 	State    string
 	Created  time.Time
 	Removals []relayBindingRemoval
+	Retained []relayBindingRemoval
 }
 
 type relaySelectionDraft struct {
@@ -240,11 +241,12 @@ func relayBindingEdges(members []relayProjectRef, mode string) ([][2]relayProjec
 }
 
 func (rm *RelayManager) createBindingBatch(owner relaypeer.Owner, selected []relayProjectRef, mode, preset string, removals ...relayBindingRemoval) (relayBindingBatch, error) {
+	return rm.createBindingBatchRetaining(owner, selected, mode, preset, nil, removals)
+}
+
+func (rm *RelayManager) createBindingBatchRetaining(owner relaypeer.Owner, selected []relayProjectRef, mode, preset string, retained, removals []relayBindingRemoval) (relayBindingBatch, error) {
 	if err := rm.authorizeManagementRoute(owner); err != nil {
 		return relayBindingBatch{}, err
-	}
-	if preset != RelayReadOnly && preset != RelayWorkspace && preset != RelayFullAccess {
-		return relayBindingBatch{}, errors.New("relay: choose an execution preset")
 	}
 	project, err := rm.externalProject(owner.Project)
 	if err != nil {
@@ -255,8 +257,13 @@ func (rm *RelayManager) createBindingBatch(owner relaypeer.Owner, selected []rel
 	if err != nil {
 		return relayBindingBatch{}, err
 	}
+	edges = selectionNewEdges(edges, members[0], retained)
+	if len(edges) > 0 && preset != RelayReadOnly && preset != RelayWorkspace && preset != RelayFullAccess {
+		return relayBindingBatch{}, errors.New("relay: choose an execution preset")
+	}
 	batch := relayBindingBatch{ID: relaytask.NewID(), Owner: owner, Members: members, Mode: mode, Preset: preset, State: "preview", Created: time.Now()}
 	batch.Removals = removals
+	batch.Retained = retained
 	err = rm.updateManagement(func(s *relayManagementState) error {
 		if len(s.Batches) >= 256 || len(s.Edges)+len(edges) > 2048 {
 			return errors.New("relay: management history limit reached")
@@ -292,10 +299,16 @@ func (rm *RelayManager) confirmBindingBatch(id string, owner relaypeer.Owner, ca
 		if cancel {
 			b.State = "cancelled"
 		} else {
+			if err := rm.validateRetainedBindings(b); err != nil {
+				return err
+			}
 			if err := rm.applyBindingRemovals(&b); err != nil {
 				return err
 			}
 			b.State = "pending"
+			if len(b.Edges) == 0 {
+				b.State = "ready"
+			}
 		}
 		for _, id := range b.Edges {
 			e := s.Edges[id]

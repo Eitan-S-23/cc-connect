@@ -44,49 +44,80 @@ func (rm *RelayManager) selectionBindings(owner relaypeer.Owner) []relayBindingR
 
 func (rm *RelayManager) selectionPresets(d relaySelectionDraft) []string {
 	presets := []string{RelayReadOnly, RelayWorkspace, RelayFullAccess}
-	var targets []string
-	if d.Mode != "forward" {
-		targets = append(targets, d.Owner.Project)
+	if len(d.Selected) == 0 {
+		return presets
 	}
-	if d.Mode != "reverse" {
-		for _, ref := range d.Selected {
-			if ref.Node == rm.tasks.Node {
-				targets = append(targets, rm.localProject(ref.Project))
-			} else if supported, known := d.Capabilities[ref.key()]; known {
-				presets = slices.DeleteFunc(presets, func(preset string) bool { return !slices.Contains(supported, preset) })
+	self, err := rm.externalProject(d.Owner.Project)
+	if err != nil {
+		return nil
+	}
+	owner := relayProjectRef{Node: rm.tasks.Node, Project: self}
+	edges, err := relayBindingEdges(append([]relayProjectRef{owner}, d.Selected...), d.Mode)
+	if err != nil {
+		return nil
+	}
+	for _, pair := range selectionNewEdges(edges, owner, d.Initial) {
+		ref := pair[1]
+		supported := d.Capabilities[ref.key()]
+		if ref.Node == rm.tasks.Node {
+			project := rm.localProject(ref.Project)
+			rm.mu.RLock()
+			e := rm.engines[project]
+			rm.mu.RUnlock()
+			if e != nil {
+				supported = relayExecutionPresets(e.agent)
 			}
-		}
-	}
-	for _, project := range targets {
-		rm.mu.RLock()
-		e := rm.engines[project]
-		rm.mu.RUnlock()
-		var supported []string
-		if e != nil {
-			supported = relayExecutionPresets(e.agent)
 		}
 		presets = slices.DeleteFunc(presets, func(preset string) bool { return !slices.Contains(supported, preset) })
 	}
 	return presets
 }
 
+// Only the owner's existing outgoing relationships can be retained here. In a
+// mesh, reverse and third-party relationships still require their own approval.
+func selectionNewEdges(edges [][2]relayProjectRef, owner relayProjectRef, retained []relayBindingRemoval) [][2]relayProjectRef {
+	return slices.DeleteFunc(edges, func(pair [2]relayProjectRef) bool {
+		return pair[0] == owner && slices.ContainsFunc(retained, func(item relayBindingRemoval) bool { return item.Target == pair[1] })
+	})
+}
+
+func (rm *RelayManager) validateRetainedBindings(batch relayBindingBatch) error {
+	current := rm.selectionBindings(batch.Owner)
+	for _, item := range batch.Retained {
+		if !slices.ContainsFunc(current, func(now relayBindingRemoval) bool {
+			return now.Key == item.Key && now.Target == item.Target &&
+				(now.Local != nil && item.Local != nil && *now.Local == *item.Local ||
+					now.Remote != nil && item.Remote != nil && *now.Remote == *item.Remote)
+		}) {
+			return errors.New("relay: retained binding changed; reopen project selection")
+		}
+	}
+	return nil
+}
+
 func (rm *RelayManager) createSelectionBatch(d relaySelectionDraft) (relayBindingBatch, error) {
 	if err := rm.authorizeManagementRoute(d.Owner); err != nil {
 		return relayBindingBatch{}, err
 	}
-	var removals []relayBindingRemoval
+	var removals, retained []relayBindingRemoval
 	for _, initial := range d.Initial {
 		if !slices.Contains(d.Selected, initial.Target) || d.Preset == "blocked" && slices.Contains(d.Selected, initial.Target) {
 			removals = append(removals, initial)
+		} else {
+			retained = append(retained, initial)
 		}
 	}
 	var batch relayBindingBatch
 	var err error
 	if len(d.Selected) > 0 && d.Preset != "blocked" {
-		if !slices.Contains(rm.selectionPresets(d), d.Preset) {
+		presets := rm.selectionPresets(d)
+		if d.Preset == "auto" && len(presets) > 0 {
+			d.Preset = presets[0]
+		}
+		if !slices.Contains(presets, d.Preset) {
 			return batch, errors.New("relay: selected execution preset is unavailable")
 		}
-		return rm.createBindingBatch(d.Owner, d.Selected, d.Mode, d.Preset, removals...)
+		return rm.createBindingBatchRetaining(d.Owner, d.Selected, d.Mode, d.Preset, retained, removals)
 	} else {
 		if len(removals) == 0 {
 			return batch, errors.New("relay: no binding changes selected")

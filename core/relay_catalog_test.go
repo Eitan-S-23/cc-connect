@@ -3,12 +3,133 @@ package core
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/chenhg5/cc-connect/internal/relaypeer"
 )
+
+func TestRelaySelectionKeepsLegacyBindingWhileAddingSupportedTarget(t *testing.T) {
+	f := newLiveFixture(t)
+	f.setup()
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	owner := relaypeer.Owner{Project: "a", Platform: "test", Session: "test:a-chat:admin", User: "admin"}
+	f.a.sessions.GetOrCreateActive(owner.Session)
+	agent := &relayPresetTestAgent{liveTestAgent: f.agent, clones: make(chan *liveTestAgent, 1)}
+	c := NewEngine("c", agent, []Platform{f.pa}, "", LangEnglish)
+	c.SetAdminFrom("admin")
+	f.rm.RegisterEngine("c", c)
+	t.Cleanup(c.cancel)
+	d, err := f.rm.selectionDraft(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Selected = append(d.Selected, relayProjectRef{Node: f.rm.tasks.Node, Project: "c"})
+	d.Preset = RelayWorkspace
+	if !slices.Contains(f.rm.selectionPresets(d), RelayWorkspace) {
+		t.Fatal("legacy b binding blocked a new supported c binding")
+	}
+	batch, err := f.rm.createSelectionBatch(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(batch.Edges) != 1 || len(batch.Retained) != 1 {
+		t.Fatal("existing relationship was scheduled for permission migration", batch)
+	}
+	card, err := f.a.bindingBatchCard(batch.ID, owner)
+	if err != nil || !strings.Contains(card.RenderText(), "Keep binding and permissions") || !strings.Contains(card.RenderText(), "Workspace access") {
+		t.Fatal("preview hid retained binding or actual requested permission", err)
+	}
+	if err := f.rm.confirmBindingBatch(batch.ID, owner, false); err != nil {
+		t.Fatal(err)
+	}
+	current := f.rm.selectionBindings(owner)
+	if len(current) != 1 || *current[0].Local != *d.Initial[0].Local {
+		t.Fatal("confirming new c relationship modified existing b binding")
+	}
+	for _, mode := range []string{"both", "all"} {
+		d.Mode = mode
+		if _, err := f.rm.createSelectionBatch(d); err == nil {
+			t.Fatal("unsupported reverse/mesh directions were silently skipped", mode)
+		}
+	}
+}
+
+func TestRelaySelectionRetainsOnlyOwnersForwardEdgesInEveryDirection(t *testing.T) {
+	self := relayProjectRef{Node: "one", Project: "a"}
+	b := relayProjectRef{Node: "two", Project: "b"}
+	c := relayProjectRef{Node: "three", Project: "c"}
+	retained := []relayBindingRemoval{{Target: b}}
+	for mode, want := range map[string]int{"forward": 1, "reverse": 2, "both": 3, "all": 5} {
+		edges, err := relayBindingEdges([]relayProjectRef{self, b, c}, mode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fresh := selectionNewEdges(edges, self, retained)
+		if len(fresh) != want {
+			t.Fatalf("%s lost an unapproved reverse or third-party direction: %v", mode, fresh)
+		}
+		if mode == "all" && (!slices.Contains(fresh, [2]relayProjectRef{b, c}) || !slices.Contains(fresh, [2]relayProjectRef{c, b})) {
+			t.Fatal("mesh preview omitted third-party relationships")
+		}
+	}
+}
+
+func TestRelaySelectionRejectsChangedRetainedBinding(t *testing.T) {
+	f := newLiveFixture(t)
+	f.setup()
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	owner := relaypeer.Owner{Project: "a", Platform: "test", Session: "test:a-chat:admin", User: "admin"}
+	f.a.sessions.GetOrCreateActive(owner.Session)
+	d, err := f.rm.selectionDraft(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, err := f.rm.createSelectionBatch(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.rm.updateLive(func(state *relayLiveState) error {
+		delete(state.Links[relaySourceKey(owner.Project, owner.Session)], "b")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.rm.confirmBindingBatch(batch.ID, owner, false); err == nil {
+		t.Fatal("preview confirmed a retained relationship that no longer exists")
+	}
+}
+
+func TestRelaySelectionAutoPresetUsesAvailablePolicyAndNeverWidensExplicitChoice(t *testing.T) {
+	f := newLiveFixture(t)
+	f.setup()
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	owner := relaypeer.Owner{Project: "a", Platform: "test", Session: "test:a-chat:admin", User: "admin"}
+	f.a.sessions.GetOrCreateActive(owner.Session)
+	d, err := f.rm.selectionDraft(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := relayProjectRef{Node: "remote", Project: "claude"}
+	d.Selected = append(d.Selected, remote)
+	d.Capabilities = map[string][]string{remote.key(): {RelayFullAccess}}
+	batch, err := f.rm.createSelectionBatch(d)
+	if err != nil || batch.Preset != RelayFullAccess || batch.State != "preview" {
+		t.Fatal("auto policy did not produce a full-access preview for a full-only receiver", batch, err)
+	}
+	d.Preset = RelayReadOnly
+	if _, err := f.rm.createSelectionBatch(d); err == nil {
+		t.Fatal("explicit readonly choice was silently widened")
+	}
+}
 
 func TestRelayBindOpensNativeProjectSelection(t *testing.T) {
 	f := newLiveFixture(t)
@@ -140,6 +261,39 @@ func TestRelayBindingsCardUsesCurrentChatAndShowsLegacyPermissions(t *testing.T)
 	owner.Session = "test:other-chat:admin"
 	if text := f.a.relayBindingsCard(owner, 0).RenderText(); strings.Contains(text, "a → b@") {
 		t.Fatal("bindings from another chat leaked into this view")
+	}
+}
+
+func TestRelayCatalogDirectoryGrantDoesNotAuthorizeExecution(t *testing.T) {
+	left, right := newLiveFixture(t), newLiveFixture(t)
+	connectFixtures(t, left, right)
+	owner := relaypeer.Owner{Project: "b", Platform: "test", Session: "test:b-chat:admin", User: "admin"}
+	before, err := left.rm.projectCatalog(context.Background(), owner, right.rm.tasks.Node)
+	if err != nil || len(before) != 1 {
+		t.Fatal("unexpected starting catalog", before, err)
+	}
+	right.rm.SetInstanceAdmins([]RelayInstanceAdmin{{Project: "b", Platform: "test", User: "admin"}})
+	scope := relaypeer.Scope{Source: "*", Target: "*", Instance: true, Future: true, Operations: []string{"request"}}
+	if _, err := right.rm.ManagePeer(context.Background(), PeerManagementRequest{Operation: "grant", Owner: owner, Node: left.rm.tasks.Node, Scopes: []relaypeer.Scope{scope}}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := left.rm.projectCatalog(context.Background(), owner, right.rm.tasks.Node)
+	if err != nil || len(after) != 2 {
+		t.Fatal("directory sharing did not expose the complete catalog", after, err)
+	}
+	for _, project := range after {
+		if project.Project == "a" && project.Authorized {
+			t.Fatal("directory sharing granted execution")
+		}
+	}
+	var desc remoteDescription
+	if err := left.rm.peers.Call(context.Background(), right.rm.tasks.Node, "describe", relayWireRequest{Source: "b", Target: "a"}, &desc); err == nil {
+		t.Fatal("directory-only target could be bound without execution approval")
+	}
+	guest := owner
+	guest.User = "guest"
+	if _, err := right.rm.ManagePeer(context.Background(), PeerManagementRequest{Operation: "grant", Owner: guest, Node: left.rm.tasks.Node, Scopes: []relaypeer.Scope{scope}}); err == nil {
+		t.Fatal("non-admin could expose the instance directory")
 	}
 }
 

@@ -30,6 +30,7 @@ func init() {
 //   - "yolo":      auto-approve all tools (--dangerously-skip-permissions)
 //   - "plan":      read-only plan mode with terminal sandbox constraints (--sandbox)
 type Agent struct {
+	relayClone     bool
 	workDir        string
 	model          string
 	modelOverride  string
@@ -232,6 +233,9 @@ func (a *Agent) SetSessionEnv(env []string) {
 
 func (a *Agent) StartSession(ctx context.Context, sessionID string) (core.AgentSession, error) {
 	a.mu.Lock()
+	if a.relayClone {
+		sessionID = ""
+	}
 	model := a.effectiveModelLocked()
 	mode := a.mode
 	cmd := a.cmd

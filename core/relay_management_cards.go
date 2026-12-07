@@ -74,6 +74,12 @@ func (e *Engine) bindingBatchCard(id string, owner relaypeer.Owner, selectedPage
 		reconciling = reconciling || edge.CancelPending || edge.CommitPending || edge.GrantCleanupPending || edge.SourceCleanupPending
 	}
 	cb := NewCard().Title(e.i18n.T("relay_batch"), "blue").Markdown(e.i18n.Tf("relay_batch_summary", len(b.Members), len(b.Edges), ready)).Note(e.i18n.T("relay_batch_scope"))
+	for _, retained := range b.Retained {
+		cb.Markdown(e.i18n.T("relay_retain_binding") + " · " + e.projectRefLabel(retained.Target))
+	}
+	if len(b.Edges) > 0 {
+		cb.Markdown(e.i18n.T("relay_execution") + ": " + e.i18n.T(MsgKey("relay_"+b.Preset)))
+	}
 	for _, removal := range b.Removals {
 		cb.Markdown(e.i18n.T("relay_remove_binding") + " · " + e.projectRefLabel(removal.Target))
 	}
@@ -213,6 +219,7 @@ func (e *Engine) relayNodeCard(owner relaypeer.Owner, node string) (*Card, error
 		if generation == "" {
 			generation = "legacy"
 		}
+		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_directory_share"), "cmd:/relay manage directory-check "+node+" "+generation))
 		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_"+MsgKey(action)), "cmd:/relay manage node-check "+action+" "+node+" "+generation)).ButtonsEqual(DefaultBtn(e.i18n.T("relay_unpair"), "cmd:/relay manage node-check unpair "+node+" "+generation)).ButtonsEqual(DefaultBtn(e.i18n.T("relay_rename"), "cmd:/relay peer peer_rename"))
 	}
 	return cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_refresh"), "cmd:/relay manage node "+node)).ButtonsEqual(DefaultBtn(e.i18n.T("relay_instances"), "cmd:/relay manage instances")).Build(), nil
@@ -355,6 +362,32 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 			err = errors.New("relay: instance required")
 		} else {
 			card, err = e.relayNodeCard(owner, args[1])
+		}
+	case "directory-check", "directory-confirm":
+		if len(args) != 3 || !rm.instanceAuthority(owner) {
+			err = errors.New(e.i18n.T("relay_error_instance_authority"))
+			break
+		}
+		peer, exists := rm.peers.Peer(args[1])
+		generation := peer.Generation
+		if generation == "" {
+			generation = "legacy"
+		}
+		if !exists || generation != args[2] {
+			err = errors.New("relay: old instance action; refresh first")
+			break
+		}
+		if action == "directory-check" {
+			card = NewCard().Title(e.i18n.T("relay_directory_share"), "blue").
+				Markdown(peer.Alias + "\n" + e.i18n.T("relay_directory_share_help")).
+				ButtonsEqual(PrimaryBtn(e.i18n.T("relay_confirm"), "cmd:/relay manage directory-confirm "+peer.Node+" "+generation)).
+				ButtonsEqual(DefaultBtn(e.i18n.T("relay_back"), "cmd:/relay manage node "+peer.Node)).Build()
+		} else {
+			_, err = rm.ManagePeer(ctx, PeerManagementRequest{Operation: "grant", Owner: owner, Node: peer.Node,
+				Scopes: []relaypeer.Scope{{Source: "*", Target: "*", Instance: true, Future: true, Operations: []string{"request"}}}})
+			if err == nil {
+				card, err = e.relayNodeCard(owner, peer.Node)
+			}
 		}
 	case "node-check", "node-confirm":
 		if len(args) != 4 || !rm.instanceAuthority(owner) {

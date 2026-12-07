@@ -6021,6 +6021,9 @@ func (i *I18n) T(key MsgKey) string {
 		msg, ok = nativeFormMessages[key]
 	}
 	if !ok {
+		msg, ok = providerManageMessages[key]
+	}
+	if !ok {
 		msg, ok = relayManagementMessages[key]
 	}
 	if ok {

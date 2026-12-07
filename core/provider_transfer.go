@@ -17,7 +17,7 @@ type providerImportScope struct {
 }
 
 var providerSubcommands = []string{
-	"list", "add", "remove", "switch", "current", "clear", "reset", "none", "export", "import", "new",
+	"list", "add", "remove", "switch", "current", "clear", "reset", "none", "export", "import", "new", "manage",
 }
 
 type ProviderImportResult struct {
@@ -38,6 +38,7 @@ func (e *Engine) SetProviderTransferFuncs(export func() ([]byte, int, error), im
 }
 
 func (e *Engine) addProviderTransferButtons(cb *CardBuilder) {
+	cb.ButtonsEqual(DefaultBtn(e.i18n.T(MsgProviderManageButton), "cmd:/provider manage"))
 	// Use command dispatch so file delivery and actor authorization follow the
 	// same path as explicitly typing these commands, including workspace menus.
 	cb.ButtonsEqual(

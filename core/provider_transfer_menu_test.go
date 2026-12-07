@@ -67,6 +67,7 @@ func TestProviderMenuIncludesTransferButtonsWithAndWithoutProviders(t *testing.T
 				}
 			}
 			wantRows := [][]string{
+				{"cmd:/provider manage"},
 				{"cmd:/provider import", "cmd:/provider export"},
 				{"cmd:/provider new", "cmd:/provider import --force"},
 				{"nav:/provider/add"}, {"nav:/help"},
@@ -78,7 +79,7 @@ func TestProviderMenuIncludesTransferButtonsWithAndWithoutProviders(t *testing.T
 				}
 			}
 			if len(rows) != len(wantRows) {
-				t.Fatalf("Provider menu has %d rows, want 4", len(rows))
+				t.Fatalf("Provider menu has %d rows, want %d", len(rows), len(wantRows))
 			}
 			for i, want := range wantRows {
 				if rows[i].Layout != CardActionLayoutEqualColumns || len(rows[i].Buttons) != len(want) {

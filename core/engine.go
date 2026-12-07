@@ -436,6 +436,8 @@ type Engine struct {
 	providerReplaceFunc     func([][]byte) (*ProviderImportResult, error)
 	providerForceImports    map[providerImportScope]time.Time         // guarded by providerTransferMu
 	providerForms           map[providerImportScope]providerFormState // guarded by providerTransferMu
+	providerManage          *providerManageCallbacks
+	providerManageForms     map[providerImportScope]providerManageFormState // guarded by providerTransferMu
 	modelSaveFunc           func(model string) error
 
 	ttsSaveFunc func(mode string) error
@@ -1372,7 +1374,7 @@ func isPrivilegedCommandInvocation(cmdID string, args []string) bool {
 	switch cmdID {
 	case "provider":
 		sub = matchSubCommand(sub, providerSubcommands)
-		return sub == "export" || sub == "import" || sub == "new"
+		return sub == "export" || sub == "import" || sub == "new" || sub == "manage"
 	case "notify", "autoretry", "relay":
 		return sub == "on" || sub == "off"
 	case "display":
@@ -7490,7 +7492,7 @@ func (e *Engine) handleCommand(p Platform, msg *Message, raw string) bool {
 			e.cancelAutoRetry(msg.SessionKey)
 		}
 	case "provider":
-		if len(args) > 0 && matchSubCommand(strings.ToLower(args[0]), providerSubcommands) != "new" {
+		if len(args) > 0 && matchSubCommand(strings.ToLower(args[0]), providerSubcommands) != "new" && matchSubCommand(strings.ToLower(args[0]), providerSubcommands) != "manage" {
 			e.cancelAutoRetry(msg.SessionKey)
 		}
 	case "model":
@@ -11677,6 +11679,9 @@ func (e *Engine) cmdAllow(p Platform, msg *Message, args []string) {
 func (e *Engine) cmdProvider(p Platform, msg *Message, args []string) {
 	if len(args) > 0 {
 		switch matchSubCommand(strings.ToLower(args[0]), providerSubcommands) {
+		case "manage":
+			e.cmdProviderManage(p, msg, args[1:])
+			return
 		case "export":
 			e.cmdProviderExport(p, msg)
 			return

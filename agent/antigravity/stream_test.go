@@ -102,3 +102,75 @@ func TestAgyStreamRejectsTruncationAndWrongConversation(t *testing.T) {
 	default:
 	}
 }
+
+func TestAgyNativeToolStepsReachRichCardsWithoutDuplicateEvents(t *testing.T) {
+	s, err := newAntigravitySession(context.Background(), "unused", nil, t.TempDir(), "", "plan", "fixture", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	stream := agyTurnStream{session: s}
+	// Shape captured from the native CLI against a synthetic model endpoint.
+	active := `{"event":"step_update","step_update":{"conversation_id":"fixture","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"list_dir","tool_info":{"name":"list_dir","parameters":{"DirectoryPath":"fixture"}}}}`
+	failed := `{"event":"step_update","step_update":{"conversation_id":"fixture","step_index":2,"state":"ERROR","step_type":"tool","tool_name":"list_dir","tool_info":{"name":"list_dir","parameters":{"DirectoryPath":"fixture"},"error":{"type":"TOOL_ERROR","message":"unknown tool"}}}}`
+	for _, line := range []string{active, active, failed, failed, active} {
+		if err := stream.line([]byte(line)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := func() core.Event {
+		t.Helper()
+		select {
+		case event := <-s.Events():
+			return event
+		case <-time.After(time.Second):
+			t.Fatal("native tool event was discarded")
+			return core.Event{}
+		}
+	}
+	use, result := next(), next()
+	if use.Type != core.EventToolUse || use.ToolName != "list_dir" || !strings.Contains(use.ToolInput, "DirectoryPath") {
+		t.Fatal("tool start was not forwarded", use)
+	}
+	if result.Type != core.EventToolResult || result.ToolSuccess == nil || *result.ToolSuccess || result.ToolStatus != "failed" || result.ToolResult != "unknown tool" {
+		t.Fatal("native tool failure was not forwarded", result)
+	}
+	select {
+	case extra := <-s.Events():
+		t.Fatal("repeated step update duplicated a tool", extra)
+	default:
+	}
+	if err := stream.line([]byte(`{"event":"step_update","step_update":{"conversation_id":"fixture","step_index":3,"state":"DONE","step_type":"tool","tool_name":"read_file","tool_info":{"output":"public fixture"}}}`)); err != nil {
+		t.Fatal(err)
+	}
+	use, result = next(), next()
+	if use.ToolName != "read_file" || result.ToolSuccess == nil || !*result.ToolSuccess || result.ToolResult != "public fixture" {
+		t.Fatal("terminal-only tool update lost its outcome", use, result)
+	}
+}
+
+func TestAgyNativeUsageRemainsAvailableToFinalCardWithZeroCache(t *testing.T) {
+	s, err := newAntigravitySession(context.Background(), "unused", nil, t.TempDir(), "", "plan", "fixture", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if s.GetContextUsage() != nil {
+		t.Fatal("usage was invented before a native report")
+	}
+	stream := agyTurnStream{session: s}
+	if err := stream.line([]byte(`{"event":"result","result":{"conversation_id":"fixture","status":"SUCCESS","usage":{"input_tokens":4,"output_tokens":6,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":10}}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if event := stream.terminal(); event.Type != core.EventResult {
+		t.Fatal("native turn did not finish", event)
+	}
+	usage := s.GetContextUsage()
+	if usage == nil || usage.InputTokens != 4 || usage.OutputTokens != 6 || usage.CachedInputTokens != 0 || usage.ContextWindow != 0 {
+		t.Fatal("footer lost usage or invented context capacity", usage)
+	}
+	usage.InputTokens = 999
+	if s.GetContextUsage().InputTokens != 4 {
+		t.Fatal("caller mutated the stored usage snapshot")
+	}
+}

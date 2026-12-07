@@ -13,6 +13,9 @@ for the default regressions.
   with verified choices for the effective model and provider.
 - `Send(...)` streams `core.EventText`; its reader emits at most one terminal
   event on the same `Events()` channel after the process has been reaped.
+- `GetContextUsage()` returns a locked copy of actual reported usage or nil.
+- `RelayExecutionPresets()` advertises full access only without wrapper args;
+  `NewRelayExecutionAgent(full)` creates a separate adapter and fresh conversation.
 
 ## Contracts
 
@@ -42,6 +45,14 @@ for the default regressions.
   structured ERROR, truncated stream or mismatched conversation cannot become
   success just because the exit status is zero. Preserve identity on errors so
   user and relay retries both resume the same conversation.
+- Native `step_update` tool frames carry `step_index`, `state`, `tool_name`, and
+  `tool_info`. Emit one ToolUse and one terminal ToolResult per index, including
+  terminal-only frames. Retain failures/output; do not fabricate thinking text.
+- Usage is optional. Preserve reported zero cache counts, but never invent a
+  context-window size or convert an absent report into zero usage.
+- Full-access relay clones retain provider/model/effort and reject resume wrapper
+  arguments; StartSession ignores the normal inbox's conversation ID. Daily mode
+  stays unchanged. Plan mode is not advertised as an enforced readonly sandbox.
 
 | Condition | Required result |
 | --- | --- |
@@ -50,6 +61,10 @@ for the default regressions.
 | Clean turn completion | One `EventResult` with `Done: true` and the conversation ID |
 | Nonzero exit | One `EventError` with stderr or exit detail, no `EventResult` |
 | Unexpected stdout read failure | Cancel/reap the child, emit only the read error |
+| Repeated tool step frame | No duplicate tool activity |
+| Tool ERROR before ACTIVE | One start plus the actual failed result |
+| Reported usage lacks context capacity | Show usage without an invented capacity |
+| Relay requests readonly/workspace | Reject unsupported policy |
 
 ## Regression Points
 

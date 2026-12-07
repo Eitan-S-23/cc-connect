@@ -5,6 +5,12 @@ func relayWords(en, zh, tw, ja, es string) map[Language]string {
 }
 
 var relayManagementMessages = map[MsgKey]map[Language]string{
+	"relay_preset_auto":                   relayWords("Lowest supported (preview first)", "最低可用权限（先预览）", "最低可用權限（先預覽）", "対応する最小権限（確認後）", "Minimo compatible (revisar primero)"),
+	"relay_selection_retain":              relayWords("Selected existing bindings keep their permissions. The preset applies to new directions only; the preview shows the exact permission before confirmation.", "已勾选的旧绑定保留原权限。权限选项仅用于新增方向，预览会显示实际权限，确认后才申请。", "已勾選的舊綁定保留原權限。權限選項僅用於新增方向，預覽顯示實際權限，確認後才申請。", "既存の関連付けは権限を保持します。新しい方向の権限は確認画面に表示されます。", "Los vinculos existentes conservan sus permisos. Solo las nuevas direcciones usan el permiso mostrado antes de confirmar."),
+	"relay_retain_binding":                relayWords("Keep binding and permissions", "保留绑定及原权限", "保留綁定及原權限", "既存の関連付けと権限を保持", "Conservar vinculo y permisos"),
+	"relay_project_unavailable":           relayWords("Unavailable", "不可用", "無法使用", "利用不可", "No disponible"),
+	"relay_directory_share":               relayWords("Share project directory", "开放项目目录", "開放專案目錄", "一覧を公開", "Compartir catalogo"),
+	"relay_directory_share_help":          relayWords("Allow this peer to list and request collaboration with all current and future projects. This does not grant task execution, file access or automatic bindings. Requests still require the receiving project's approval. Revoke the directory rule here to stop sharing.", "允许此实例查看本机现有及未来新增的项目，并申请协作。此操作不授予任务执行、文件访问或自动绑定；协作仍需接收项目批准。可在本页撤销此目录规则。", "允許此實例查看本機現有及未來新增專案並申請協作。此操作不授予執行、檔案存取或自動綁定；仍需接收專案批准。可在本頁撤銷目錄規則。", "現在と将来のプロジェクト一覧と連携申請を許可します。実行・ファイル権限や自動関連付けは付与しません。受信側の承認が必要です。この画面で取消できます。", "Permite ver proyectos actuales y futuros y solicitar colaboracion. No concede ejecucion, archivos ni vinculos automaticos. El receptor debe aprobar; puedes revocar esta regla aqui."),
 	"relay_bindings":                      relayWords("Project bindings", "项目绑定", "專案綁定", "プロジェクトの関連付け", "Vinculos del proyecto"),
 	"relay_bindings_scope":                relayWords("%s can call %d projects from this chat. Reverse access is approved separately.", "%s 在当前会话可调用 %d 个已绑定项目；反向调用需分别授权。", "%s 在目前會話可呼叫 %d 個已綁定專案；反向呼叫需另行授權。", "%s のこの会話から %d 件を呼び出せます。逆方向は別途承認します。", "%s tiene %d destinos en este chat. El acceso inverso requiere autorizacion independiente."),
 	"relay_binding_saved":                 relayWords("Bound; execution checks current permissions", "已绑定，执行时核验当前权限", "已綁定，執行時核驗目前權限", "関連付け済み・実行時に権限確認", "Vinculado; permisos comprobados al ejecutar"),

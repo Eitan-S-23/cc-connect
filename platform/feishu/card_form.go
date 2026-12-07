@@ -129,6 +129,29 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 			values[name], _ = event.Event.Action.FormValue[name].(string)
 		}
 	}
+	if action == "cmd:/provider manage edit-submit" {
+		for _, name := range []string{"base_url", "api_key"} {
+			values[name], _ = event.Event.Action.FormValue[name].(string)
+		}
+	}
+	if action == "cmd:/provider manage edit-select" {
+		values["provider"], _ = event.Event.Action.FormValue["provider"].(string)
+	}
+	if action == "cmd:/provider manage delete-preview" {
+		selected, ok := event.Event.Action.FormValue["providers"].([]any)
+		if !ok {
+			return invalid()
+		}
+		var tokens []string
+		for _, value := range selected {
+			token, ok := value.(string)
+			if !ok {
+				return invalid()
+			}
+			tokens = append(tokens, token)
+		}
+		values["providers"] = strings.Join(tokens, ",")
+	}
 	if action == "cmd:/relay peer submit" || strings.HasPrefix(action, "cmd:/relay manage select-") || action == "cmd:/relay manage compose-submit" {
 		for name, v := range event.Event.Action.FormValue {
 			if text, ok := v.(string); ok {

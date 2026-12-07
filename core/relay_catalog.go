@@ -35,7 +35,7 @@ func (rm *RelayManager) selectionDraft(owner relaypeer.Owner, newDraft ...bool) 
 	if draft.ID != "" && !createNew {
 		return draft, nil
 	}
-	draft = relaySelectionDraft{ID: relaytask.NewID(), Owner: owner, Revision: 1, Node: rm.tasks.Node, Mode: "forward", Preset: RelayReadOnly, Updated: time.Now()}
+	draft = relaySelectionDraft{ID: relaytask.NewID(), Owner: owner, Revision: 1, Node: rm.tasks.Node, Mode: "forward", Preset: "auto", Updated: time.Now()}
 	draft.Initial = rm.selectionBindings(owner)
 	for _, item := range draft.Initial {
 		draft.Selected = append(draft.Selected, item.Target)
@@ -75,6 +75,13 @@ func (e *Engine) selectionCard(ctx context.Context, d relaySelectionDraft) (*Car
 		refs = append(refs, ref)
 		d.Capabilities[ref.key()] = project.Presets
 	}
+	unavailable := map[string]bool{}
+	for _, ref := range d.Selected {
+		if ref.Node == d.Node && !slices.Contains(refs, ref) {
+			refs = append(refs, ref)
+			unavailable[ref.key()] = true
+		}
+	}
 	sort.Slice(refs, func(i, j int) bool { return refs[i].Project < refs[j].Project })
 	if d.Search != "" {
 		var found []relayProjectRef
@@ -105,7 +112,11 @@ func (e *Engine) selectionCard(ctx context.Context, d relaySelectionDraft) (*Car
 	var selected []string
 	for _, r := range d.Offered {
 		key := projectChoiceID(r)
-		options = append(options, CardSelectOption{Text: r.Project, Value: key})
+		label := r.Project
+		if unavailable[r.key()] {
+			label += " · " + e.i18n.T("relay_project_unavailable")
+		}
+		options = append(options, CardSelectOption{Text: label, Value: key})
 		if slices.Contains(d.Selected, r) {
 			selected = append(selected, key)
 		}
@@ -119,7 +130,7 @@ func (e *Engine) selectionCard(ctx context.Context, d relaySelectionDraft) (*Car
 		form.Fields = append(form.Fields, CardFormField{Name: "search", Label: e.i18n.T("relay_search"), Placeholder: e.i18n.T("relay_filter_hint"), DefaultValue: d.Search, MaxLength: 128})
 	}
 	form.Fields = append(form.Fields, CardFormField{Name: "direction", Label: e.i18n.T("relay_direction"), Options: []CardSelectOption{{Text: e.i18n.T("relay_forward"), Value: "forward"}, {Text: e.i18n.T("relay_reverse"), Value: "reverse"}, {Text: e.i18n.T("relay_both"), Value: "both"}, {Text: e.i18n.T("relay_all"), Value: "all"}}, DefaultValue: d.Mode, Required: true})
-	presetOptions := []CardSelectOption{{Text: e.i18n.T("relay_blocked"), Value: "blocked"}}
+	presetOptions := []CardSelectOption{{Text: e.i18n.T("relay_preset_auto"), Value: "auto"}, {Text: e.i18n.T("relay_blocked"), Value: "blocked"}}
 	for _, preset := range rm.selectionPresets(d) {
 		presetOptions = append(presetOptions, CardSelectOption{Text: e.i18n.T(MsgKey("relay_" + preset)), Value: preset})
 	}
@@ -156,7 +167,7 @@ func (e *Engine) selectionCard(ctx context.Context, d relaySelectionDraft) (*Car
 	} else if len(refs) == 0 {
 		cb.Markdown(e.i18n.T("relay_catalog_empty_help"))
 	}
-	return cb.Form(form).Note(e.i18n.T("relay_selection_scope")).Build(), nil
+	return cb.Form(form).Note(e.i18n.T("relay_selection_retain")).Note(e.i18n.T("relay_selection_scope")).Build(), nil
 }
 
 func (rm *RelayManager) saveSelection(owner relaypeer.Owner, submission *CardFormSubmission, action string) (relaySelectionDraft, error) {
@@ -232,7 +243,7 @@ func (rm *RelayManager) saveSelection(owner relaypeer.Owner, submission *CardFor
 			d.Mode = value
 		}
 		if value := submission.Values["preset"]; value != "" {
-			if !slices.Contains([]string{"blocked", RelayReadOnly, RelayWorkspace, RelayFullAccess}, value) {
+			if !slices.Contains([]string{"auto", "blocked", RelayReadOnly, RelayWorkspace, RelayFullAccess}, value) {
 				return errors.New("relay: invalid preset")
 			}
 			d.Preset = value

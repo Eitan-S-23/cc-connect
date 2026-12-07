@@ -37,6 +37,18 @@ type antigravitySession struct {
 	wg               sync.WaitGroup
 	alive            atomic.Bool
 	permissionBridge *agyPermissionBridge
+	usageMu          sync.Mutex
+	usage            *core.ContextUsage
+}
+
+func (as *antigravitySession) GetContextUsage() *core.ContextUsage {
+	as.usageMu.Lock()
+	defer as.usageMu.Unlock()
+	if as.usage == nil {
+		return nil
+	}
+	usage := *as.usage
+	return &usage
 }
 
 func newAntigravitySession(ctx context.Context, cmd string, extraArgs []string, workDir, model, mode, resumeID string, extraEnv []string, timeout time.Duration) (*antigravitySession, error) {

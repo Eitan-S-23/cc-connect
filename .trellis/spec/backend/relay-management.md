@@ -89,6 +89,29 @@ page. Owner and revision are verified again. Sensitive values are excluded from
 ordinary drafts. Failed original-card updates may only resend to the verified
 original route, with a stable delivery identifier and bounded retries.
 
+`IsNativeFormCommand` is the shared exact command classifier in both Engine and
+Feishu. Unknown form submissions produce visible rejection and never enter a
+model turn. Test through rendered card -> Feishu callback -> ReceiveMessage;
+testing the handler alone cannot catch a discarded Engine form.
+
+The instance selector precedes the project multiselect. Refresh/filter/paging
+submit the current page before fetching; filtering covers the whole catalog.
+Standalone instance changes cannot submit unsaved form values, so the card must
+explain saving through Refresh first. Empty lists remain disabled selectors with
+a visible cause. Selected missing projects remain removable unavailable options.
+The native selector's built-in search is client-dependent and unverified; the
+optional Filter action provides explicit server-side search without a permanent
+empty search box masquerading as the project list.
+
+`createBindingBatchRetaining` excludes only the initiating chat's unchanged
+outgoing bindings, saved in `Retained`, from new approval edges. It never skips
+reverse or third-party mesh edges. Confirmation validates retained snapshots.
+Existing unsupported/legacy targets do not constrain new forward permissions;
+new incoming directions still check receiver capability. The `auto` preset picks
+the least supported common permission and shows it in preview before any effect.
+An explicit readonly/workspace choice must never widen to full. Directory sharing
+is a separate instance-admin `request` grant, not task/file permission.
+
 ## 4. Validation Matrix
 
 | Event | Required behavior |

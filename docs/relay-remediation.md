@@ -30,6 +30,7 @@ does not constitute implementation, native-client acceptance or deployment.
 | Codex with project config | Full | Restricted options are unavailable when a project or ancestor supplies `.codex/config.toml`. |
 | Codex with a profile, extra arguments or remote app-server | None | The adapter cannot promise the selected boundary. Existing legacy bindings retain their original mode. |
 | Claude Code | Full | A fresh adapter/session retains configured tool restrictions and run-as policy. Plan mode is not an OS sandbox. |
+| Antigravity (Agy) | Full | A fresh adapter/conversation; no wrapper arguments that could resume another session. Readonly/workspace enforcement is not advertised. |
 | Other adapters / older peers | None | New explicit presets fail closed; existing legacy collaboration stays labelled as legacy. |
 
 Read-only and workspace tasks disable network and temporary-directory write
@@ -104,6 +105,24 @@ proof of model failure. The stream keeps one terminal event, rejects mismatched
 conversation IDs and does not duplicate the final response after text deltas.
 
 ## Verification record
+
+The first native-form repair, commit `56c6b78300e3d12dc9ed37252ecada042b1ae0ef`,
+passed focused run `47768686891` and full run `47768686997`, including Windows and
+all six build targets. The regression restores the discarded-form dispatcher and
+requires the real callback journey to fail before testing the fixed dispatcher.
+This was a branch verification, not publication or installation.
+
+The next native UI batch adds Provider edit/batch deletion, Agy tool/usage events,
+directory sharing, retained-binding previews and explicit permission selection.
+It requires new exact-commit CI and published runtime evidence. Current acceptance
+allowlist is local Windows, Tencent container1, Tencent container2 and Huawei1.
+Huawei2 is excluded from testing, configuration changes, upgrades and restarts.
+
+The instance selector is first, projects use a multiselect and optional whole-
+catalog filtering. Refresh saves selections. Standalone instance changes cannot
+capture unsaved form input; the card explains Refresh before changing instances.
+Native selector search and mobile appearance still require actual client evidence.
+Callback automation must not be reported as proof of client rendering.
 
 Before the recovery fixes, commit `cb312d14e8598ff0d65fb2b29fa238ab97d4d2cd`
 passed the [focused relay workflow](https://github.com/Eitan-S-23/cc-connect/actions/runs/47649135285),
