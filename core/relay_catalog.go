@@ -130,8 +130,12 @@ func (e *Engine) selectionCard(ctx context.Context, d relaySelectionDraft) (*Car
 		form.Fields = append(form.Fields, CardFormField{Name: "search", Label: e.i18n.T("relay_search"), Placeholder: e.i18n.T("relay_filter_hint"), DefaultValue: d.Search, MaxLength: 128})
 	}
 	form.Fields = append(form.Fields, CardFormField{Name: "direction", Label: e.i18n.T("relay_direction"), Options: []CardSelectOption{{Text: e.i18n.T("relay_forward"), Value: "forward"}, {Text: e.i18n.T("relay_reverse"), Value: "reverse"}, {Text: e.i18n.T("relay_both"), Value: "both"}, {Text: e.i18n.T("relay_all"), Value: "all"}}, DefaultValue: d.Mode, Required: true})
-	presetOptions := []CardSelectOption{{Text: e.i18n.T("relay_preset_auto"), Value: "auto"}, {Text: e.i18n.T("relay_blocked"), Value: "blocked"}}
-	for _, preset := range rm.selectionPresets(d) {
+	availablePresets := rm.selectionPresets(d)
+	presetOptions := []CardSelectOption{{Text: e.i18n.T("relay_blocked"), Value: "blocked"}}
+	if len(availablePresets) > 0 {
+		presetOptions = append([]CardSelectOption{{Text: e.i18n.T("relay_preset_auto"), Value: "auto"}}, presetOptions...)
+	}
+	for _, preset := range availablePresets {
 		presetOptions = append(presetOptions, CardSelectOption{Text: e.i18n.T(MsgKey("relay_" + preset)), Value: preset})
 	}
 	initialPreset := ""
