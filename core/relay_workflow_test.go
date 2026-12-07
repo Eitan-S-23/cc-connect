@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"slices"
 	"strconv"
 	"strings"
@@ -295,6 +296,22 @@ func TestRelayWorkflowDirectoryAndAdminRequestsUseEachAppIdentity(t *testing.T) 
 	if got := f.rm.peerProjectList(b); len(got) != 1 || got[0] != "b" {
 		t.Fatal("unapproved project got directory access", got)
 	}
+	catalog := func(owner relaypeer.Owner) []relayCatalogProject {
+		t.Helper()
+		value, err := f.rm.ManagePeer(context.Background(), PeerManagementRequest{Operation: "catalog", Owner: owner})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value.([]relayCatalogProject)
+	}
+	if got := catalog(b); len(got) != 1 || got[0].Project != "b" {
+		t.Fatal("management catalog bypassed directory authority", got)
+	}
+	forgedOwner := b
+	forgedOwner.User = "admin"
+	if _, err := f.rm.ManagePeer(context.Background(), PeerManagementRequest{Operation: "catalog", Owner: forgedOwner}); err == nil {
+		t.Fatal("management catalog accepted another App's administrator")
+	}
 	for _, role := range []string{"directory", "administrator"} {
 		if err := f.rm.requestInstanceAccess(b, role); err != nil {
 			t.Fatal(err)
@@ -323,6 +340,9 @@ func TestRelayWorkflowDirectoryAndAdminRequestsUseEachAppIdentity(t *testing.T) 
 		}
 		if !slices.Contains(f.rm.peerProjectList(b), "a") {
 			t.Fatal("approved directory does not list other projects")
+		}
+		if got := catalog(b); len(got) != 2 {
+			t.Fatal("approved management catalog omitted projects", got)
 		}
 		if f.rm.instanceAuthority(b) != (role == "administrator") {
 			t.Fatal("directory and administrator roles confused")

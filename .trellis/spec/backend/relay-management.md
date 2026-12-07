@@ -42,6 +42,11 @@ authority are distinct. Bootstrap remains local-OS-only; delegated role edits
 require a current instance administrator. Each candidate is an exact configured
 project/platform/user identity. No App ID substitution or wildcard promotion.
 
+The protected local management `catalog` operation uses the same `projectCatalog`
+as selection cards. It requires the exact project administrator, preserves local
+directory roles and remote request/execute visibility, and defaults to this node.
+It does not grant access or simulate a native client rendering result.
+
 The real source of a repeated direction may reuse an effective earlier binding
 from the same coordinator only after checking preset, exact owner route, inbox,
 connection generation and receiver execution grant. Coordinators never inspect

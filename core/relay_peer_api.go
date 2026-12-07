@@ -39,6 +39,12 @@ func (rm *RelayManager) ManagePeer(ctx context.Context, req PeerManagementReques
 		return nil, err
 	}
 	switch req.Operation {
+	case "catalog":
+		node := req.Node
+		if node == "" {
+			node = rm.tasks.Node
+		}
+		return rm.projectCatalog(ctx, req.Owner, node)
 	case "pause", "resume", "unpair", "rename":
 		if !rm.instanceAuthority(req.Owner) {
 			return nil, errors.New("relay: instance administrator required")
