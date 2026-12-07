@@ -440,7 +440,18 @@ func (p *ProjectCreator) token(batch projectCreationBatch) string {
 func (p *ProjectCreator) pageURL(batch projectCreationBatch) string {
 	base := p.rm.peers.Listener().URL
 	if base != "" {
-		return strings.TrimSuffix(base, "/") + relaypeer.Path + "?project_batch=1#" + batch.ID + "." + p.token(batch)
+		endpoint, err := relaypeer.Endpoint(base)
+		if err != nil {
+			return ""
+		}
+		u, err := url.Parse(endpoint)
+		if err != nil {
+			return ""
+		}
+		u.Scheme = "https"
+		u.RawQuery = "project_batch=1"
+		u.Fragment = batch.ID + "." + p.token(batch)
+		return u.String()
 	}
 	if p.localURL != "" {
 		return p.localURL + "#" + batch.ID + "." + p.token(batch)

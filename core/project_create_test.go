@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -226,5 +227,25 @@ func TestProjectCreationBatchNamingAndAuthorizationURL(t *testing.T) {
 		if validProjectAuthorizationURL(link) {
 			t.Fatal("unsafe authorization URL accepted")
 		}
+	}
+}
+
+func TestProjectCreationBatchLinkNormalizesWebSocketAndDedicatedPath(t *testing.T) {
+	for _, entrance := range []string{"https://instance.invalid", "https://instance.invalid" + relaypeer.Path, "wss://instance.invalid" + relaypeer.Path} {
+		t.Run(entrance, func(t *testing.T) {
+			f := newLiveFixture(t)
+			if err := f.rm.ensurePeers(); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.rm.peers.StartListener(relaypeer.ListenerConfig{Listen: "127.0.0.1:0", URL: entrance, TrustedProxy: true}); err != nil {
+				t.Fatal(err)
+			}
+			p := &ProjectCreator{rm: f.rm}
+			batch := projectCreationBatch{ID: strings.Repeat("a", 48), Expires: time.Now().Add(time.Hour)}
+			link, err := url.Parse(p.pageURL(batch))
+			if err != nil || link.Scheme != "https" || link.Path != relaypeer.Path || link.RawQuery != "project_batch=1" || link.Fragment != batch.ID+"."+p.token(batch) {
+				t.Fatal("batch link does not reach the browser HTTP handler", link, err)
+			}
+		})
 	}
 }
