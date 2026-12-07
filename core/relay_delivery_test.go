@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 type relayDelayedListener struct {
@@ -124,15 +126,18 @@ func TestRelaySlowBulkTransferKeepsResultsAndStopResponsive(t *testing.T) {
 
 type relayAttachmentPlatform struct {
 	*liveTestPlatform
-	files    []FileAttachment
-	failName string
+	files       []FileAttachment
+	failName    string
+	holdFailure bool
 }
 
 func (p *relayAttachmentPlatform) SendFile(_ context.Context, _ any, f FileAttachment) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if f.FileName == p.failName {
-		p.failName = ""
+		if !p.holdFailure {
+			p.failName = ""
+		}
 		return errors.New("temporary attachment failure")
 	}
 	p.files = append(p.files, f)
@@ -141,7 +146,7 @@ func (p *relayAttachmentPlatform) SendFile(_ context.Context, _ any, f FileAttac
 
 func TestRelayAttachmentRetryPreservesSnapshotsAndPerFileReceipts(t *testing.T) {
 	left, right := newLiveFixture(t), newLiveFixture(t)
-	sender := &relayAttachmentPlatform{liveTestPlatform: left.pb, failName: "second.txt"}
+	sender := &relayAttachmentPlatform{liveTestPlatform: left.pb, failName: "second.txt", holdFailure: true}
 	left.b.platforms = []Platform{sender}
 	left.b.platformReady[sender] = true
 	connectFixtures(t, left, right)
@@ -164,13 +169,18 @@ func TestRelayAttachmentRetryPreservesSnapshotsAndPerFileReceipts(t *testing.T) 
 		}
 	}
 	right.as.events <- Event{Type: EventResult, Content: "files ready", Done: true}
-	liveWait(t, func() bool {
+	// Chat delivery and file delivery have independent one-second polling loops.
+	// Hold the fixture failure until its durable receipt has actually been seen.
+	require.Eventually(t, func() bool {
 		task, err := left.rm.QueryTask("b", "test:b-chat:admin", r.TaskID)
 		return err == nil && task.SourceChat == "delivered" && task.AttachmentChat == "failed" && len(task.DeliveredArtifacts) == 1
-	})
+	}, 15*time.Second, 25*time.Millisecond)
+	sender.mu.Lock()
+	sender.failName = ""
+	sender.mu.Unlock()
 	// The real worker retries the failed file while the first file's receipt
 	// remains durable. No model acknowledgement is synthesized by delivery.
-	deadline := time.NewTimer(5 * time.Second)
+	deadline := time.NewTimer(15 * time.Second)
 	defer deadline.Stop()
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
