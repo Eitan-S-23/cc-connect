@@ -373,7 +373,7 @@ func TestRelayDeselectionRemovesOnlyPreviewedChatBinding(t *testing.T) {
 	}
 }
 
-func TestRelaySelectionOmitsUnsupportedLocalExecutionPresets(t *testing.T) {
+func TestRelaySelectionOffersOnlyCurrentSessionAndBlocked(t *testing.T) {
 	f := newLiveFixture(t)
 	if err := f.rm.ensurePeers(); err != nil {
 		t.Fatal(err)
@@ -392,7 +392,7 @@ func TestRelaySelectionOmitsUnsupportedLocalExecutionPresets(t *testing.T) {
 	for _, field := range form.Fields {
 		if field.Name == "preset" {
 			for _, option := range field.Options {
-				if option.Value != "blocked" {
+				if option.Value != "blocked" && option.Value != RelayFullAccess {
 					t.Fatal("unsupported boundary offered", option.Value)
 				}
 			}

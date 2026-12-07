@@ -1,5 +1,27 @@
 # Relay remediation implementation
 
+## Current workflow correction (2026-12-07)
+
+The user's current requirement supersedes the earlier fresh-full-session design:
+ordinary card collaboration continues the verified receiver's active model
+conversation, context and tool policy. Full tasks use that path; older restricted
+presets remain isolated and are refused by the card dispatcher until explicitly
+changed. The inbox `/stop` resolves the exact task without clearing its stored
+conversation identity. Five-instance acceptance includes Huawei2 by the user's
+renewed authorization. Older exclusion statements below are historical only.
+
+Native multiselect management applies one execution-permission change or unbind
+to selected outgoing targets. Blocking retains the relationship and requests
+task cancellation; it is not proof of process termination. Batch approval never
+grants another project's role. Repeated unchanged directions are verified at the
+actual source and reused without replacing their original binding identity.
+
+Instance access grants and requests use exact per-App identities. Directory
+access exposes local project names without task execution or administrator power.
+Instance administrators can manage roles through native forms; the first one
+still requires the protected local management bootstrap. All mutations check the
+actor, form revision and current role/relationship state before publishing.
+
 This work implements the jointly reviewed 2026-12-06 v3 proposal. Design agreement
 does not constitute implementation, native-client acceptance or deployment.
 

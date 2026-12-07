@@ -35,6 +35,7 @@ type RelayBinding struct {
 type RelayManager struct {
 	instanceAdmins        []RelayInstanceAdmin
 	managedInstanceAdmins []RelayInstanceAdmin
+	access                relayAccessState
 	endpointMu            sync.Mutex
 	managementMu          sync.Mutex
 	managementPollMu      sync.Mutex

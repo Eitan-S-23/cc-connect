@@ -61,7 +61,8 @@ func (e *Engine) relayComposeCard(owner relaypeer.Owner) (*Card, error) {
 		options = append(options, CardSelectOption{Text: target, Value: target})
 	}
 	form := CardForm{ID: draft.ID, Fields: []CardFormField{{Name: "target", Label: e.i18n.T("relay_projects"), Options: options, Required: true}, {Name: "message", Label: e.i18n.T("relay_task_message"), Required: true, MaxLength: 1000}}, Submit: PrimaryBtn(e.i18n.T("relay_dispatch"), "cmd:/relay manage compose-submit"), Cancel: DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")}
-	return NewCard().Title(e.i18n.T("relay_collaborate"), "blue").Form(form).ButtonsEqual(DefaultBtn(e.i18n.T("relay_projects"), "cmd:/relay manage select")).Build(), nil
+	form.StackButtons = true
+	return NewCard().Title(e.i18n.T("relay_collaborate"), "blue").Note(e.i18n.T("relay_resume_policy")).Form(form).ButtonsEqual(DefaultBtn(e.i18n.T("relay_projects"), "cmd:/relay manage select")).Build(), nil
 }
 
 func (rm *RelayManager) submitComposedTask(ctx context.Context, owner relaypeer.Owner, form *CardFormSubmission) (string, error) {
@@ -100,6 +101,20 @@ func (rm *RelayManager) submitComposedTask(ctx context.Context, owner relaypeer.
 			destination = remote.Destination
 		} else if !rm.HasEngine(target) && strings.Contains(target, "@") || !slices.Contains(rm.liveTargets(owner.Project, owner.Session), target) {
 			return errors.New("relay: binding changed; reopen task form")
+		}
+		for _, binding := range rm.selectionBindings(owner) {
+			preset := ""
+			matches := binding.Key == target
+			if binding.Local != nil {
+				preset = binding.Local.Preset
+			}
+			if binding.Remote != nil {
+				preset = binding.Remote.Preset
+				matches = destination == binding.Remote.Project+"@"+binding.Remote.Node
+			}
+			if matches && preset != "" && preset != RelayFullAccess {
+				return errors.New("relay: this binding requires an isolated session; change its execution permission to current session before dispatch")
+			}
 		}
 		d.State = "submitted"
 		s.Compose[d.ID] = d

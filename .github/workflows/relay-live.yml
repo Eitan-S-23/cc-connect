@@ -56,6 +56,8 @@ jobs:
         run: bash .github/ci-command.sh relay-contracts go test -race -tags 'goolm,no_web' -count=1 -timeout 5m ./core ./platform/feishu ./config ./internal/relaypeer ./internal/relaytask ./agent/codex ./agent/claudecode -run 'Test(Relay|CUJ_Relay|PrivateChat|ConfigRelay|Update|Rich|Display|Pairing)'
       - name: Prove native form regression fails before the fix
         run: bash .github/native-form-regression.sh
+      - name: Prove conversation continuity regression and verify management workflows
+        run: bash .github/relay-workflow-regression.sh
       - name: Verify provider editing and batch removal through native callbacks
         run: bash .github/ci-command.sh provider-management go test -race -tags 'goolm,no_web' -count=1 -timeout 2m ./core ./config ./platform/feishu -run 'Test(Provider|EditProjectProvider|DeleteProjectProviders|InspectProjectProviders|EditAgyProvider)'
       - name: Verify real Codex filesystem restrictions

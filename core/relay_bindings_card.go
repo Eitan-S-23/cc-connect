@@ -23,6 +23,9 @@ func (e *Engine) relayBindingsCard(owner relaypeer.Owner, page int) *Card {
 		status := e.i18n.T("relay_binding_saved")
 		if binding.Local != nil {
 			preset = binding.Local.Preset
+			if binding.Local.Disabled {
+				status = e.i18n.T("relay_blocked")
+			}
 		}
 		if binding.Remote != nil {
 			preset = binding.Remote.Preset
@@ -32,6 +35,9 @@ func (e *Engine) relayBindingsCard(owner relaypeer.Owner, page int) *Card {
 				status = e.i18n.T("relay_pause")
 			} else if !rm.peers.Online(peer.Node) {
 				status = e.i18n.T(MsgRelayPeerOffline)
+			}
+			if binding.Remote.Disabled {
+				status = e.i18n.T("relay_blocked")
 			}
 		}
 		permission := e.i18n.T("relay_legacy")
@@ -46,7 +52,27 @@ func (e *Engine) relayBindingsCard(owner relaypeer.Owner, page int) *Card {
 	if page+1 < pages {
 		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_next"), fmt.Sprintf("cmd:/relay manage bindings %d", page+1)))
 	}
-	return cb.ButtonsEqual(PrimaryBtn(e.i18n.T("relay_projects"), "cmd:/relay manage select")).
+	return cb.ButtonsEqual(PrimaryBtn(e.i18n.T("relay_bulk_bindings"), "cmd:/relay manage bindings-edit")).
+		ButtonsEqual(DefaultBtn(e.i18n.T("relay_projects"), "cmd:/relay manage select")).
 		ButtonsEqual(DefaultBtn(e.i18n.T("relay_refresh"), fmt.Sprintf("cmd:/relay manage bindings %d", page))).
 		ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build()
+}
+
+func (e *Engine) bindingEditCard(owner relaypeer.Owner) (*Card, error) {
+	var items []relayBulkItem
+	for _, binding := range e.relayManager.selectionBindings(owner) {
+		b := binding
+		preset := ""
+		if b.Local != nil {
+			preset = b.Local.Preset
+		} else {
+			preset = b.Remote.Preset
+		}
+		if preset == "" {
+			preset = "legacy"
+		}
+		items = append(items, relayBulkItem{ID: projectChoiceID(b.Target), Label: e.projectRefLabel(b.Target) + " · " + e.i18n.T(MsgKey("relay_"+preset)), Snapshot: bindingValueSnapshot(b), Binding: &b})
+	}
+	f, err := e.relayManager.newBulkForm(owner, "bindings", "", items)
+	return e.bulkCard(f), err
 }

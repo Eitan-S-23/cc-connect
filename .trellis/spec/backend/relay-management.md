@@ -22,6 +22,32 @@ transport contracts and the release-first gate continue to apply.
 
 ## 3. Contracts
 
+Current user-approved workflow (2026-12-07) supersedes the older full-session and
+forward-only reuse rules below. Full collaboration resumes the receiver's active
+conversation and keeps its tool policy. Only readonly/workspace retain isolated
+execution; ordinary card dispatch rejects those old bindings until explicitly
+changed. `/stop` in the verified receiver inbox resolves its active task, including
+an isolated legacy task, without reaching another chat or clearing conversation ID.
+
+`relayBulkForm` snapshots owner, revision, offered IDs and binding/intent values.
+Native multiselect pagination saves choices; confirmation rechecks authority and
+saved state. Bindings modify one permission across selected targets or unbind
+only those outgoing targets. Full/legacy enable preserves existing authorization;
+restricted-to-full requests new approval. Blocking persists `Disabled` and a
+change ID for recovery and requests cancellation through normal enforcement.
+
+`instance_access` stores role grants, explicit revocations, requests and applied
+form IDs in one copy/persist/publish record. Directory access and administrator
+authority are distinct. Bootstrap remains local-OS-only; delegated role edits
+require a current instance administrator. Each candidate is an exact configured
+project/platform/user identity. No App ID substitution or wildcard promotion.
+
+The real source of a repeated direction may reuse an effective earlier binding
+from the same coordinator only after checking preset, exact owner route, inbox,
+connection generation and receiver execution grant. Coordinators never inspect
+private third-party routes. Source approval notices wait for this check. Reuse
+does not replace binding IDs or infer authority for changed permissions.
+
 Each directed edge requires the source's verified chat and the receiver's
 independent approval or pre-existing compatible grant. The coordinator cannot
 assign other projects' routes or see their private topology. All-to-all creates

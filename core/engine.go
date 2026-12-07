@@ -11234,6 +11234,19 @@ func (e *Engine) cmdTTS(p Platform, msg *Message, args []string) {
 }
 
 func (e *Engine) cmdStop(p Platform, msg *Message) {
+	// The inbox is the user's control surface, including tasks with an isolated
+	// execution key. Resolve the exact admitted task, never another chat's work.
+	if e.relayManager != nil {
+		stopped, err := e.relayManager.stopReceivingTask(e, p.Name(), msg.SessionKey, msg.UserID)
+		if err != nil {
+			e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgAdminRequired, "/stop"))
+			return
+		}
+		if stopped {
+			e.reply(p, msg.ReplyCtx, e.i18n.T("relay_stop_requested"))
+			return
+		}
+	}
 	// /stop only tears down the live agent process; it preserves the stored
 	// AgentSessionID so the next message can --resume the conversation. This
 	// matches the card-button stop path (see executeCardAction "/stop"). The

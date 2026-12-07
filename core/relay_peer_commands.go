@@ -334,6 +334,7 @@ func (e *Engine) openPeerForm(p Platform, msg *Message, kind string, invite *rel
 	}
 	rm.peersMu.Unlock()
 	native := CardForm{ID: form.ID, Submit: PrimaryBtn(e.i18n.T(MsgRelayPeerConfirm), "cmd:/relay peer submit"), Cancel: DefaultBtn(e.i18n.T(MsgRelayPeerCancel), "cmd:/relay peer cancel")}
+	native.StackButtons = true
 	defaults := map[string]string{}
 	if strings.HasPrefix(kind, "listen") {
 		defaults["alias"] = rm.peers.Alias()

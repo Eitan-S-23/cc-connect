@@ -29,10 +29,20 @@ func relayExecutionAgent(agent Agent, preset string) (Agent, error) {
 }
 
 func relayExecutionPresets(agent Agent) []string {
+	// Continuing a normal session uses its existing permission policy. Only
+	// narrower, isolated execution requires an adapter capability contract.
+	var presets []string
 	if capable, ok := agent.(RelayExecutionAgent); ok {
-		return append([]string(nil), capable.RelayExecutionPresets()...)
+		for _, preset := range capable.RelayExecutionPresets() {
+			if !slices.Contains(presets, preset) {
+				presets = append(presets, preset)
+			}
+		}
 	}
-	return nil
+	if !slices.Contains(presets, RelayFullAccess) {
+		presets = append(presets, RelayFullAccess)
+	}
+	return presets
 }
 
 func (rm *RelayManager) enforceRelayExecution() {
@@ -68,7 +78,7 @@ func (rm *RelayManager) enforceRelayExecution() {
 		valid := false
 		rm.peersMu.Lock()
 		for _, binding := range rm.remote.Bindings[relaySourceKey(project, task.SourceRoute.Session)] {
-			if binding.Node == task.TargetNode && binding.Project == task.TargetProject && binding.Preset == task.Preset && binding.BindingID == task.BindingID {
+			if !binding.Disabled && binding.Node == task.TargetNode && binding.Project == task.TargetProject && binding.Preset == task.Preset && binding.BindingID == task.BindingID {
 				valid = true
 				break
 			}

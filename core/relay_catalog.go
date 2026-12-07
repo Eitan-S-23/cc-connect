@@ -35,7 +35,7 @@ func (rm *RelayManager) selectionDraft(owner relaypeer.Owner, newDraft ...bool) 
 	if draft.ID != "" && !createNew {
 		return draft, nil
 	}
-	draft = relaySelectionDraft{ID: relaytask.NewID(), Owner: owner, Revision: 1, Node: rm.tasks.Node, Mode: "forward", Preset: "auto", Updated: time.Now()}
+	draft = relaySelectionDraft{ID: relaytask.NewID(), Owner: owner, Revision: 1, Node: rm.tasks.Node, Mode: "forward", Preset: RelayFullAccess, Updated: time.Now()}
 	draft.Initial = rm.selectionBindings(owner)
 	for _, item := range draft.Initial {
 		draft.Selected = append(draft.Selected, item.Target)
@@ -130,11 +130,8 @@ func (e *Engine) selectionCard(ctx context.Context, d relaySelectionDraft) (*Car
 		form.Fields = append(form.Fields, CardFormField{Name: "search", Label: e.i18n.T("relay_search"), Placeholder: e.i18n.T("relay_filter_hint"), DefaultValue: d.Search, MaxLength: 128})
 	}
 	form.Fields = append(form.Fields, CardFormField{Name: "direction", Label: e.i18n.T("relay_direction"), Options: []CardSelectOption{{Text: e.i18n.T("relay_forward"), Value: "forward"}, {Text: e.i18n.T("relay_reverse"), Value: "reverse"}, {Text: e.i18n.T("relay_both"), Value: "both"}, {Text: e.i18n.T("relay_all"), Value: "all"}}, DefaultValue: d.Mode, Required: true})
-	availablePresets := rm.selectionPresets(d)
+	availablePresets := []string{RelayFullAccess}
 	presetOptions := []CardSelectOption{{Text: e.i18n.T("relay_blocked"), Value: "blocked"}}
-	if len(availablePresets) > 0 {
-		presetOptions = append([]CardSelectOption{{Text: e.i18n.T("relay_preset_auto"), Value: "auto"}}, presetOptions...)
-	}
 	for _, preset := range availablePresets {
 		presetOptions = append(presetOptions, CardSelectOption{Text: e.i18n.T(MsgKey("relay_" + preset)), Value: preset})
 	}
@@ -170,8 +167,9 @@ func (e *Engine) selectionCard(ctx context.Context, d relaySelectionDraft) (*Car
 		cb.Markdown(e.i18n.T("relay_catalog_failed") + "\n" + e.relayPairError(catalogErr))
 	} else if len(refs) == 0 {
 		cb.Markdown(e.i18n.T("relay_catalog_empty_help"))
+		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_access"), "cmd:/relay manage access"))
 	}
-	return cb.Form(form).Note(e.i18n.T("relay_selection_retain")).Note(e.i18n.T("relay_selection_scope")).Build(), nil
+	return cb.Form(form).Note(e.i18n.T("relay_resume_policy")).Note(e.i18n.T("relay_selection_retain")).Note(e.i18n.T("relay_selection_scope")).Build(), nil
 }
 
 func (rm *RelayManager) saveSelection(owner relaypeer.Owner, submission *CardFormSubmission, action string) (relaySelectionDraft, error) {

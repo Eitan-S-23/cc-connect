@@ -286,6 +286,36 @@ func (rm *RelayManager) StopTask(from, session, id string) (*relaytask.Task, err
 	return rm.tasks.Get(id)
 }
 
+func (rm *RelayManager) stopReceivingTask(engine *Engine, platform, session, user string) (bool, error) {
+	rm.tasksMu.Lock()
+	var turns []*relayTurn
+	for _, turn := range rm.turns {
+		if turn.engine == engine {
+			turns = append(turns, turn)
+		}
+	}
+	rm.tasksMu.Unlock()
+	stopped := false
+	for _, turn := range turns {
+		task, err := rm.tasks.Get(turn.id)
+		if err != nil || task.Terminal() || task.TargetRoute.Platform != platform || task.TargetRoute.Session != session {
+			continue
+		}
+		if task.TargetRoute.User != user || !engine.isAdmin(user) || engine.relayCommandDisabled("bind", user) {
+			return false, errors.New("relay: receiving task administrator required")
+		}
+		turn.mu.Lock()
+		key := turn.key
+		turn.mu.Unlock()
+		if !engine.stopInteractiveSessionTask(key, false, turn) {
+			stopped = turn.requestStop() || stopped
+		} else {
+			stopped = true
+		}
+	}
+	return stopped, nil
+}
+
 func (rm *RelayManager) PendingTasks(from, session string) ([]relaytask.Task, error) {
 	if err := rm.ensureTasks(); err != nil {
 		return nil, err
@@ -318,7 +348,7 @@ func (rm *RelayManager) taskDeliveryLoop() {
 	var workers sync.WaitGroup
 	// Remote recovery, file delivery and pairing have independent budgets; a slow
 	// remote or file transfer cannot suppress an already durable chat notice.
-	for _, fn := range []func(){rm.pollPairRequests, rm.pollRemote, rm.deliverTaskFiles, rm.enforceRelayExecution, rm.pollBindingEdges, rm.deliverBindingNotices} {
+	for _, fn := range []func(){rm.pollPairRequests, rm.pollRemote, rm.deliverTaskFiles, rm.enforceRelayExecution, rm.pollBindingEdges, rm.deliverBindingNotices, rm.deliverAccessNotices} {
 		workers.Add(1)
 		go func(fn func()) {
 			defer workers.Done()

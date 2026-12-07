@@ -21,7 +21,14 @@ func (rm *RelayManager) SetInstanceAdmins(admins []RelayInstanceAdmin) {
 func (rm *RelayManager) instanceAuthority(owner relaypeer.Owner) bool {
 	rm.mu.RLock()
 	defer rm.mu.RUnlock()
+	return rm.instanceAuthorityLocked(owner)
+}
+
+func (rm *RelayManager) instanceAuthorityLocked(owner relaypeer.Owner) bool {
 	for _, admin := range append(append([]RelayInstanceAdmin{}, rm.instanceAdmins...), rm.managedInstanceAdmins...) {
+		if slices.Contains(rm.access.Revoked, admin) {
+			continue
+		}
 		if admin.Project == owner.Project && admin.Platform == owner.Platform && admin.User != "" && admin.User != "*" && admin.User == owner.User {
 			e := rm.engines[admin.Project]
 			return e != nil && e.platformForName(admin.Platform) != nil && e.isAdmin(admin.User) && !e.relayCommandDisabled("relay", admin.User) && !e.relayCommandDisabled("bind", admin.User)
@@ -36,26 +43,14 @@ func (rm *RelayManager) setManagedInstanceAdmin(owner relaypeer.Owner, enabled b
 	if owner.User == "" || owner.User == "*" {
 		return errors.New("relay: exact administrator identity required")
 	}
-	rm.mu.Lock()
-	defer rm.mu.Unlock()
-	var next []RelayInstanceAdmin
-	for _, admin := range rm.managedInstanceAdmins {
-		if admin.Project != owner.Project || admin.Platform != owner.Platform || admin.User != owner.User {
-			next = append(next, admin)
-		}
-	}
-	if enabled {
-		next = append(next, RelayInstanceAdmin{Project: owner.Project, Platform: owner.Platform, User: owner.User})
-	}
-	if err := rm.tasks.SetMeta("instance_administrators", next); err != nil {
-		return err
-	}
-	rm.managedInstanceAdmins = next
-	return nil
+	return rm.updateAccess(func(s *relayAccessState) error {
+		setAccessRole(s, RelayInstanceAdmin{Project: owner.Project, Platform: owner.Platform, User: owner.User}, "administrator", enabled)
+		return nil
+	})
 }
 
 func (rm *RelayManager) peerProjectList(owner relaypeer.Owner) []string {
-	all := rm.instanceAuthority(owner)
+	all := rm.directoryAuthority(owner)
 	rm.mu.RLock()
 	var projects []string
 	for name, e := range rm.engines {

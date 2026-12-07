@@ -22,6 +22,7 @@ func TestRelayBindingNotificationsDeduplicateAndNeverGuessInbox(t *testing.T) {
 	if err = f.rm.confirmBindingBatch(batch.ID, owner, false); err != nil {
 		t.Fatal(err)
 	}
+	f.rm.pollBindingEdges()
 	for range 3 {
 		f.rm.deliverBindingNotices()
 	}

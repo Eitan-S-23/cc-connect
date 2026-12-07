@@ -65,6 +65,11 @@ func (rm *RelayManager) ManagePeer(ctx context.Context, req PeerManagementReques
 		return nil, rm.bindRemote(ctx, req.Owner.Project, route, req.Project)
 	case "instance-admin-add", "instance-admin-remove":
 		return nil, rm.setManagedInstanceAdmin(req.Owner, req.Operation == "instance-admin-add")
+	case "directory-access-add", "directory-access-remove":
+		return nil, rm.updateAccess(func(s *relayAccessState) error {
+			setAccessRole(s, RelayInstanceAdmin{Project: req.Owner.Project, Platform: req.Owner.Platform, User: req.Owner.User}, "directory", req.Operation == "directory-access-add")
+			return nil
+		})
 	case "discover":
 		return relaycert.Discover(ctx, req.URL, req.Cloud == "tencent-cvm")
 	case "status":

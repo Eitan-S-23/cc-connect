@@ -189,7 +189,7 @@ func (rm *RelayManager) ExportArtifact(project, session, id, path string) (relay
 		localTarget = task.TargetProject
 	}
 	sessionMatches := task.TargetRoute.Session == session
-	if task.Preset != "" {
+	if task.Preset != "" && task.Preset != RelayFullAccess {
 		sessionMatches = session == "relay-execution:"+task.ID
 	}
 	if localTarget != project || !sessionMatches || !turn.active() {

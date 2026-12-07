@@ -1,0 +1,340 @@
+package core
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/chenhg5/cc-connect/internal/relaypeer"
+	"github.com/chenhg5/cc-connect/internal/relaytask"
+)
+
+type relayBulkItem struct {
+	ID        string
+	Label     string
+	Snapshot  string
+	Binding   *relayBindingRemoval
+	Principal *RelayInstanceAdmin
+}
+
+type relayBulkForm struct {
+	ID, Kind, Batch, State, Action, Value, Result string
+	Owner                                         relaypeer.Owner
+	Revision, Page                                int
+	Created                                       time.Time
+	Items                                         []relayBulkItem
+	Selected                                      []string
+	Toggles                                       []relayBindingToggle
+}
+
+type relayBindingToggle struct {
+	Before   relayBindingRemoval
+	Disabled bool
+	Applied  bool
+}
+
+const relayBulkPageSize = 40
+
+func (rm *RelayManager) newBulkForm(owner relaypeer.Owner, kind, batch string, items []relayBulkItem) (relayBulkForm, error) {
+	f := relayBulkForm{ID: relaytask.NewID(), Kind: kind, Batch: batch, Owner: owner, Items: items, Revision: 1, State: "draft", Created: time.Now()}
+	err := rm.updateManagement(func(s *relayManagementState) error {
+		for id, old := range s.Forms {
+			if time.Since(old.Created) > 24*time.Hour {
+				delete(s.Forms, id)
+			}
+		}
+		if len(items) > 256 || len(s.Forms) >= 256 {
+			return errors.New("relay: management form limit reached")
+		}
+		s.Forms[f.ID] = f
+		return nil
+	})
+	return f, err
+}
+
+func (f relayBulkForm) pageItems() []relayBulkItem {
+	start := min(max(0, f.Page)*relayBulkPageSize, len(f.Items))
+	return f.Items[start:min(start+relayBulkPageSize, len(f.Items))]
+}
+
+func (e *Engine) bulkCard(f relayBulkForm) *Card {
+	cb := NewCard().Title(e.i18n.T(MsgKey("relay_bulk_"+f.Kind)), "blue")
+	if f.State == "applied" {
+		return cb.Note(e.i18n.T("relay_bulk_applied")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build()
+	}
+	if f.State == "preview" {
+		cb.Note(e.i18n.T(MsgKey("relay_action_" + f.Action)))
+		if f.Value != "" {
+			cb.Note(e.i18n.T(MsgKey("relay_" + f.Value)))
+		}
+		for _, item := range f.Items {
+			if slices.Contains(f.Selected, item.ID) {
+				cb.Markdown(item.Label)
+			}
+		}
+		return cb.ButtonsEqual(PrimaryBtn(e.i18n.T("relay_confirm"), "cmd:/relay manage bulk-confirm "+f.ID)).ButtonsEqual(DefaultBtn(e.i18n.T("relay_back"), "cmd:/relay manage home")).Build()
+	}
+	if len(f.Items) == 0 {
+		return cb.Note(e.i18n.T("relay_empty")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build()
+	}
+	var options []CardSelectOption
+	var defaults []string
+	for _, item := range f.pageItems() {
+		options = append(options, CardSelectOption{Text: item.Label, Value: item.ID})
+		if slices.Contains(f.Selected, item.ID) {
+			defaults = append(defaults, item.ID)
+		}
+	}
+	form := CardForm{ID: f.ID + ":" + strconv.Itoa(f.Revision), StackButtons: true,
+		Fields: []CardFormField{{Name: "items", Label: e.i18n.T("relay_projects"), Multi: true, Options: options, DefaultValue: strings.Join(defaults, ",")}},
+		Submit: PrimaryBtn(e.i18n.T("relay_preview"), "cmd:/relay manage bulk-preview"), Cancel: DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")}
+	var actions, values []string
+	switch f.Kind {
+	case "bindings":
+		actions, values = []string{"permission", "unbind"}, []string{RelayFullAccess, "blocked"}
+		cb.Note(e.i18n.T("relay_bulk_bindings_help"))
+	case "approvals", "requests":
+		actions = []string{"approve", "reject"}
+		if f.Kind == "approvals" {
+			form.ExtraSubmits = append(form.ExtraSubmits, PrimaryBtn(e.i18n.T("relay_approve_batch"), "cmd:/relay manage bulk-all"))
+		}
+	case "access":
+		actions, values = []string{"grant", "revoke"}, []string{"directory", "administrator"}
+		cb.Note(e.i18n.T("relay_access_help"))
+	}
+	actionField := CardFormField{Name: "action", Label: e.i18n.T("relay_bulk_action"), Required: true, DefaultValue: f.Action}
+	for _, action := range actions {
+		actionField.Options = append(actionField.Options, CardSelectOption{Text: e.i18n.T(MsgKey("relay_action_" + action)), Value: action})
+	}
+	if actionField.DefaultValue == "" && len(actions) > 0 {
+		actionField.DefaultValue = actions[0]
+	}
+	form.Fields = append(form.Fields, actionField)
+	if len(values) > 0 {
+		field := CardFormField{Name: "value", Label: e.i18n.T("relay_field_preset"), DefaultValue: f.Value, Required: true}
+		for _, value := range values {
+			field.Options = append(field.Options, CardSelectOption{Text: e.i18n.T(MsgKey("relay_" + value)), Value: value})
+		}
+		if field.DefaultValue == "" {
+			field.DefaultValue = values[0]
+		}
+		form.Fields = append(form.Fields, field)
+	}
+	if f.Page > 0 {
+		form.ExtraSubmits = append(form.ExtraSubmits, DefaultBtn(e.i18n.T("relay_save_previous"), "cmd:/relay manage bulk-previous"))
+	}
+	if (f.Page+1)*relayBulkPageSize < len(f.Items) {
+		form.ExtraSubmits = append(form.ExtraSubmits, DefaultBtn(e.i18n.T("relay_save_next"), "cmd:/relay manage bulk-next"))
+	}
+	cb.Note(e.i18n.Tf("relay_selection_summary", len(f.Selected), f.Page+1, max(1, (len(f.Items)+relayBulkPageSize-1)/relayBulkPageSize)))
+	return cb.Form(form).Build()
+}
+
+func (rm *RelayManager) saveBulkForm(owner relaypeer.Owner, sub *CardFormSubmission, action string) (relayBulkForm, error) {
+	var saved relayBulkForm
+	if sub == nil {
+		return saved, errors.New("relay: management form required")
+	}
+	parts := strings.Split(sub.ID, ":")
+	if len(parts) != 2 {
+		return saved, errors.New("relay: invalid management form")
+	}
+	revision, err := strconv.Atoi(parts[1])
+	if err != nil {
+		return saved, err
+	}
+	err = rm.updateManagement(func(s *relayManagementState) error {
+		f, ok := s.Forms[parts[0]]
+		if !ok || f.Owner != owner || f.Revision != revision || f.State != "draft" || time.Since(f.Created) > 30*time.Minute {
+			return errors.New("relay: stale management form")
+		}
+		offered := f.pageItems()
+		f.Selected = slices.DeleteFunc(f.Selected, func(id string) bool {
+			return slices.ContainsFunc(offered, func(i relayBulkItem) bool { return i.ID == id })
+		})
+		for _, id := range strings.Split(sub.Values["items"], ",") {
+			if id == "" {
+				continue
+			}
+			if !slices.ContainsFunc(offered, func(i relayBulkItem) bool { return i.ID == id }) {
+				return errors.New("relay: selected item was not offered")
+			}
+			if !slices.Contains(f.Selected, id) {
+				f.Selected = append(f.Selected, id)
+			}
+		}
+		f.Action, f.Value = sub.Values["action"], sub.Values["value"]
+		valid := f.Kind == "bindings" && slices.Contains([]string{"permission", "unbind"}, f.Action) && slices.Contains([]string{RelayFullAccess, "blocked"}, f.Value) ||
+			(f.Kind == "approvals" || f.Kind == "requests") && slices.Contains([]string{"approve", "reject"}, f.Action) ||
+			f.Kind == "access" && slices.Contains([]string{"grant", "revoke"}, f.Action) && slices.Contains([]string{"directory", "administrator"}, f.Value)
+		if !valid {
+			return errors.New("relay: invalid management action")
+		}
+		switch action {
+		case "bulk-next":
+			f.Page = min(f.Page+1, max(0, (len(f.Items)-1)/relayBulkPageSize))
+		case "bulk-previous":
+			f.Page = max(0, f.Page-1)
+		case "bulk-all":
+			if f.Kind != "approvals" {
+				return errors.New("relay: batch approval form required")
+			}
+			f.Selected, f.Action = nil, "approve"
+			for _, item := range f.Items {
+				f.Selected = append(f.Selected, item.ID)
+			}
+			f.State = "preview"
+		case "bulk-preview":
+			f.State = "preview"
+		default:
+			return errors.New("relay: unknown management form action")
+		}
+		if f.State == "preview" && len(f.Selected) == 0 {
+			return errors.New("relay: select at least one project")
+		}
+		f.Revision++
+		s.Forms[f.ID], saved = f, f
+		return nil
+	})
+	return saved, err
+}
+
+func (rm *RelayManager) bulkBindingBatch(f relayBulkForm) (relayBindingBatch, error) {
+	current := rm.selectionBindings(f.Owner)
+	var selected []relayProjectRef
+	var removals []relayBindingRemoval
+	for _, item := range f.Items {
+		if !slices.Contains(f.Selected, item.ID) {
+			continue
+		}
+		if item.Binding == nil || !slices.ContainsFunc(current, func(b relayBindingRemoval) bool { return bindingValueSnapshot(b) == item.Snapshot }) {
+			return relayBindingBatch{}, errors.New("relay: binding changed; reopen project bindings")
+		}
+		b := *item.Binding
+		if f.Action == "unbind" {
+			removals = append(removals, b)
+			continue
+		}
+		preset := ""
+		if b.Local != nil {
+			preset = b.Local.Preset
+		} else {
+			preset = b.Remote.Preset
+		}
+		if f.Value == "blocked" || preset == RelayFullAccess || preset == "" {
+			f.Toggles = append(f.Toggles, relayBindingToggle{Before: b, Disabled: f.Value == "blocked"})
+		} else {
+			selected = append(selected, b.Target)
+		}
+	}
+	if len(selected) == 0 && len(removals) == 0 && len(f.Toggles) == 0 {
+		return relayBindingBatch{}, errors.New("relay: no selected bindings")
+	}
+	return rm.createBindingBatchRetaining(f.Owner, selected, "forward", RelayFullAccess, nil, removals, nil, f)
+}
+
+func (rm *RelayManager) applyBindingToggles(batch *relayBindingBatch) error {
+	key := relaySourceKey(batch.Owner.Project, batch.Owner.Session)
+	for i, toggle := range batch.Toggles {
+		if toggle.Applied {
+			continue
+		}
+		b := toggle.Before
+		var err error
+		if b.Local != nil {
+			err = rm.updateLive(func(s *relayLiveState) error {
+				current, ok := s.Links[key][b.Key]
+				if !ok || current != *b.Local && current.ChangeID != batch.ID {
+					return errors.New("relay: binding changed after preview")
+				}
+				current.Disabled, current.ChangeID = toggle.Disabled, batch.ID
+				s.Links[key][b.Key] = current
+				return nil
+			})
+		} else {
+			rm.peersMu.Lock()
+			next := rm.copyRemoteLocked()
+			current, ok := next.Bindings[key][b.Key]
+			if !ok || current != *b.Remote && current.ChangeID != batch.ID {
+				err = errors.New("relay: binding changed after preview")
+			} else {
+				current.Disabled, current.ChangeID = toggle.Disabled, batch.ID
+				next.Bindings[key][b.Key] = current
+				err = rm.saveRemoteLocked(next)
+			}
+			rm.peersMu.Unlock()
+		}
+		if err != nil {
+			return err
+		}
+		batch.Toggles[i].Applied = true
+	}
+	return nil
+}
+
+func (e *Engine) approvalBatchForm(owner relaypeer.Owner, batch string) (*Card, error) {
+	state, err := e.relayManager.managementSnapshot()
+	if err != nil {
+		return nil, err
+	}
+	var items []relayBulkItem
+	for id, edge := range state.Edges {
+		if edge.Intent.Batch == batch && e.canApproveEdge(owner, edge) {
+			items = append(items, relayBulkItem{ID: id, Label: e.projectRefLabel(edge.Intent.Source) + " -> " + e.projectRefLabel(edge.Intent.Target) + " · " + e.i18n.T(MsgKey("relay_"+edge.Intent.Preset)), Snapshot: bindingValueSnapshot(edge.Intent)})
+		}
+	}
+	slices.SortFunc(items, func(a, b relayBulkItem) int { return strings.Compare(a.Label, b.Label) })
+	f, err := e.relayManager.newBulkForm(owner, "approvals", batch, items)
+	return e.bulkCard(f), err
+}
+
+func (e *Engine) confirmBulk(owner relaypeer.Owner, id string) (*Card, error) {
+	rm := e.relayManager
+	if err := rm.authorizeManagementRoute(owner); err != nil {
+		return nil, err
+	}
+	state, err := rm.managementSnapshot()
+	if err != nil {
+		return nil, err
+	}
+	f, ok := state.Forms[id]
+	if !ok || f.Owner != owner || time.Since(f.Created) > 30*time.Minute {
+		return nil, errors.New("relay: stale management form")
+	}
+	if f.State == "applied" {
+		return e.bulkCard(f), nil
+	}
+	if f.State != "preview" {
+		return nil, errors.New("relay: preview before confirming")
+	}
+	if f.Kind == "access" || f.Kind == "requests" {
+		err = rm.applyAccessForm(f)
+	} else if f.Kind == "approvals" {
+		for _, item := range f.Items {
+			if !slices.Contains(f.Selected, item.ID) {
+				continue
+			}
+			edge, exists := state.Edges[item.ID]
+			if !exists || edge.Intent.Batch != f.Batch || bindingValueSnapshot(edge.Intent) != item.Snapshot {
+				return nil, errors.New("relay: approval changed; reopen the batch")
+			}
+			if managedEdgeTerminal(edge.State) {
+				continue
+			}
+			if err = rm.approveBindingEdge(item.ID, owner, f.Action == "approve"); err != nil {
+				return nil, fmt.Errorf("relay: batch partially processed; remaining approvals are preserved: %w", err)
+			}
+		}
+	} else {
+		return nil, errors.New("relay: invalid confirmation kind")
+	}
+	if err != nil {
+		return nil, err
+	}
+	f.State = "applied"
+	err = rm.updateManagement(func(s *relayManagementState) error { s.Forms[id] = f; return nil })
+	return e.bulkCard(f), err
+}

@@ -51,6 +51,9 @@ func (rm *RelayManager) deliverBindingNotices() {
 			ref   relayProjectRef
 			owner *relaypeer.Owner
 		}{{edge.Intent.Source, edge.SourceOwner}, {edge.Intent.Target, edge.TargetOwner}} {
+			if !managedEdgeTerminal(edge.State) && (edge.Intent.Source.Node == rm.tasks.Node && !edge.ReuseChecked || role.ref == edge.Intent.Target && edge.Intent.Source.Node != rm.tasks.Node && edge.Origin == rm.tasks.Node && !edge.TargetRequested) {
+				continue
+			}
 			owner, ok := rm.bindingNoticeOwner(role.ref, role.owner)
 			if !ok {
 				continue
@@ -123,7 +126,7 @@ func (rm *RelayManager) deliverBindingNotices() {
 			continue
 		}
 		count++
-		card := NewCard().Title(engine.i18n.T("relay_batch"), "blue").Note(engine.i18n.T(MsgKey("relay_notice_"+phase))).ButtonsEqual(DefaultBtn(engine.i18n.T("relay_approvals"), "cmd:/relay manage approvals"), DefaultBtn(engine.i18n.T("relay_drafts"), "cmd:/relay manage drafts")).Build()
+		card := NewCard().Title(engine.i18n.T("relay_batch"), "blue").Note(engine.i18n.T(MsgKey("relay_notice_" + phase))).ButtonsEqual(DefaultBtn(engine.i18n.T("relay_approvals"), "cmd:/relay manage approvals")).ButtonsEqual(DefaultBtn(engine.i18n.T("relay_drafts"), "cmd:/relay manage drafts")).Build()
 		sendCtx, stop := context.WithTimeout(ctx, 2*time.Second)
 		if sender, ok := platform.(CardSender); ok {
 			err = sender.SendCard(sendCtx, reply, card)

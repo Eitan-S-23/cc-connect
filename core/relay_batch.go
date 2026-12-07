@@ -62,9 +62,12 @@ type relayManagedEdge struct {
 	Attempts                int
 	Next                    time.Time
 	Problem                 string
+	ReuseChecked            bool
+	Reused                  bool
 }
 
 type relayBindingBatch struct {
+	FormID   string
 	ID       string
 	Owner    relaypeer.Owner
 	Members  []relayProjectRef
@@ -75,6 +78,7 @@ type relayBindingBatch struct {
 	Created  time.Time
 	Removals []relayBindingRemoval
 	Retained []relayBindingRemoval
+	Toggles  []relayBindingToggle
 }
 
 type relaySelectionDraft struct {
@@ -95,6 +99,7 @@ type relaySelectionDraft struct {
 }
 
 type relayManagementState struct {
+	Forms   map[string]relayBulkForm
 	Compose map[string]relayComposeDraft
 	Version int
 	Batches map[string]relayBindingBatch
@@ -129,6 +134,9 @@ func (rm *RelayManager) loadManagementLocked() error {
 	}
 	if rm.management.Compose == nil {
 		rm.management.Compose = map[string]relayComposeDraft{}
+	}
+	if rm.management.Forms == nil {
+		rm.management.Forms = map[string]relayBulkForm{}
 	}
 	return rm.managementErr
 }
@@ -203,7 +211,11 @@ func bindingIntentID(i relayBindingIntent) string {
 }
 
 func relayBindingEdges(members []relayProjectRef, mode string) ([][2]relayProjectRef, error) {
-	if len(members) < 2 || len(members) > relayBatchProjectLimit {
+	limit := relayBatchProjectLimit
+	if mode == "forward" {
+		limit = 101
+	}
+	if len(members) < 2 || len(members) > limit {
 		return nil, errors.New("relay: select 2-12 projects including the current project")
 	}
 	seen := map[string]bool{}
@@ -244,7 +256,7 @@ func (rm *RelayManager) createBindingBatch(owner relaypeer.Owner, selected []rel
 	return rm.createBindingBatchRetaining(owner, selected, mode, preset, nil, removals, nil)
 }
 
-func (rm *RelayManager) createBindingBatchRetaining(owner relaypeer.Owner, selected []relayProjectRef, mode, preset string, retained, removals []relayBindingRemoval, draft *relaySelectionDraft) (relayBindingBatch, error) {
+func (rm *RelayManager) createBindingBatchRetaining(owner relaypeer.Owner, selected []relayProjectRef, mode, preset string, retained, removals []relayBindingRemoval, draft *relaySelectionDraft, forms ...relayBulkForm) (relayBindingBatch, error) {
 	if err := rm.authorizeManagementRoute(owner); err != nil {
 		return relayBindingBatch{}, err
 	}
@@ -254,6 +266,9 @@ func (rm *RelayManager) createBindingBatchRetaining(owner relaypeer.Owner, selec
 	}
 	members := append([]relayProjectRef{{Node: rm.tasks.Node, Project: project}}, selected...)
 	edges, err := relayBindingEdges(members, mode)
+	if len(selected) == 0 && (len(removals) > 0 || len(forms) > 0) {
+		edges, err = nil, nil
+	}
 	if err != nil {
 		return relayBindingBatch{}, err
 	}
@@ -265,6 +280,23 @@ func (rm *RelayManager) createBindingBatchRetaining(owner relaypeer.Owner, selec
 	batch.Removals = removals
 	batch.Retained = retained
 	err = rm.updateManagement(func(s *relayManagementState) error {
+		if len(forms) > 0 {
+			f := forms[0]
+			current, ok := s.Forms[f.ID]
+			if !ok || current.Owner != owner || current.Revision != f.Revision || current.State != "preview" {
+				return errors.New("relay: stale management form")
+			}
+			for _, previous := range s.Batches {
+				if previous.FormID == f.ID && previous.Owner == owner {
+					batch = previous
+					return nil
+				}
+			}
+			batch.FormID = f.ID
+			batch.Toggles = f.Toggles
+			current.State, current.Result = "applied", batch.ID
+			s.Forms[f.ID] = current
+		}
 		if len(s.Batches) >= 256 || len(s.Edges)+len(edges) > 2048 {
 			return errors.New("relay: management history limit reached")
 		}
@@ -302,6 +334,9 @@ func (rm *RelayManager) confirmBindingBatch(id string, owner relaypeer.Owner, ca
 		if cancel {
 			b.State = "cancelled"
 		} else {
+			if err := rm.applyBindingToggles(&b); err != nil {
+				return err
+			}
 			if err := rm.validateRetainedBindings(b); err != nil {
 				return err
 			}
@@ -654,6 +689,15 @@ func (rm *RelayManager) advanceBindingEdge(ctx context.Context, e relayManagedEd
 	}
 	e = current
 	i := e.Intent
+	if i.Source.Node == rm.tasks.Node && !e.ReuseChecked {
+		reused, reuseErr := rm.tryReuseBinding(ctx, e)
+		if reuseErr != nil {
+			return reuseErr
+		}
+		if reused {
+			return nil
+		}
+	}
 	if e.Origin != rm.tasks.Node {
 		peer, ok := rm.peers.Peer(e.Origin)
 		if !ok || peer.Generation != e.OriginGeneration {

@@ -21,6 +21,8 @@ import (
 )
 
 type remoteBinding struct {
+	Disabled       bool
+	ChangeID       string
 	ManagedID      string
 	PeerGeneration string
 	BindingID      string
@@ -133,6 +135,18 @@ func (rm *RelayManager) ensurePeers() error {
 	}
 	rm.mu.Lock()
 	rm.managedInstanceAdmins = managed
+	rm.mu.Unlock()
+	var access relayAccessState
+	if err = rm.tasks.Meta("instance_access", &access); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		_ = peers.Close()
+		rm.peers = nil
+		return err
+	}
+	rm.mu.Lock()
+	rm.access = access
+	if access.Revision > 0 {
+		rm.managedInstanceAdmins = access.Admins
+	}
 	rm.mu.Unlock()
 	rm.submitLocks = map[string]*sync.Mutex{}
 	peers.OnPair = rm.notifyPair
@@ -268,6 +282,9 @@ func (rm *RelayManager) sendRemote(ctx context.Context, req RelayRequest) (*Rela
 		return nil, err
 	}
 	_, binding, ok := rm.findRemoteBinding(req.From, req.SessionKey, req.To)
+	if binding.Disabled {
+		return nil, errors.New("relay: outgoing collaboration is blocked for this binding")
+	}
 	if !ok {
 		return nil, errors.New("relay: remote target is not bound in this chat")
 	}

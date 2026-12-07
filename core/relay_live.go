@@ -22,6 +22,8 @@ type relayInbox struct {
 }
 
 type relayLiveLink struct {
+	Disabled  bool       `json:"disabled,omitempty"`
+	ChangeID  string     `json:"change_id,omitempty"`
 	BindingID string     `json:"binding_id,omitempty"`
 	Source    relayInbox `json:"source"`
 	Target    relayInbox `json:"target"`
@@ -160,8 +162,10 @@ func (rm *RelayManager) bindLive(project string, source relayInbox, target strin
 func (rm *RelayManager) liveTargets(project, sessionKey string) []string {
 	rm.mu.RLock()
 	var names []string
-	for name := range rm.live.Links[relaySourceKey(project, sessionKey)] {
-		names = append(names, name)
+	for name, binding := range rm.live.Links[relaySourceKey(project, sessionKey)] {
+		if !binding.Disabled {
+			names = append(names, name)
+		}
 	}
 	rm.mu.RUnlock()
 	rm.peersMu.Lock()
@@ -171,7 +175,9 @@ func (rm *RelayManager) liveTargets(project, sessionKey string) []string {
 	}
 	rm.peersMu.Unlock()
 	for _, binding := range remote {
-		names = append(names, binding.Project+"@"+rm.peerDisplayName(binding.Node))
+		if !binding.Disabled {
+			names = append(names, binding.Project+"@"+rm.peerDisplayName(binding.Node))
+		}
 	}
 	sort.Strings(names)
 	return slices.Compact(names)
@@ -186,7 +192,7 @@ func (rm *RelayManager) sendLive(ctx context.Context, req RelayRequest) (*RelayR
 	if source == nil {
 		return nil, fmt.Errorf("relay: source project is unavailable")
 	}
-	if !bound || !registered || inbox != link.Target || req.From == req.To {
+	if !bound || link.Disabled || !registered || inbox != link.Target || req.From == req.To {
 		return nil, fmt.Errorf("%s", source.i18n.Tf(MsgRelayLiveNotBound, strings.Join(rm.liveTargets(req.From, req.SessionKey), ", ")))
 	}
 	if target == nil || target.ctx.Err() != nil {
@@ -316,7 +322,8 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *rel
 			}
 		}
 	}()
-	if turn.request.Preset != "" {
+	isolated := turn.request.Preset != "" && turn.request.Preset != RelayFullAccess
+	if isolated {
 		agent, err = relayExecutionAgent(agent, turn.request.Preset)
 		if err != nil {
 			return nil, err
@@ -365,7 +372,7 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *rel
 	reservationOwned = false
 	cleanupAgent = false
 	go func() {
-		if turn.request.Preset != "" {
+		if isolated {
 			defer func() {
 				e.stopInteractiveSessionTask(key, false, nil, true)
 				if !e.awaitSessionClose(key) {
@@ -413,7 +420,7 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *rel
 		turn.mu.Unlock()
 		e.ensureInteractiveStateForQueueing(key, p, replyCtx)
 		ccKey := inbox.SessionKey
-		if turn.request.Preset != "" {
+		if isolated {
 			ccKey = key
 		}
 		e.processInteractiveMessageWith(p, msg, session, agent, sessions, key, workspace, ccKey, lockGen)

@@ -1,0 +1,281 @@
+package core
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/chenhg5/cc-connect/internal/relaypeer"
+)
+
+func workflowOwners(f *liveFixture) (relaypeer.Owner, relaypeer.Owner) {
+	a := relaypeer.Owner{Project: "a", Platform: "test", User: "admin", Session: "test:a-chat:admin"}
+	b := relaypeer.Owner{Project: "b", Platform: "test", User: "admin", Session: "test:b-chat:admin"}
+	f.a.sessions.GetOrCreateActive(a.Session)
+	f.b.sessions.GetOrCreateActive(b.Session)
+	return a, b
+}
+
+func TestCUJ_RelayWorkflowFullTaskResumesAndStopsFromReceivingChat(t *testing.T) {
+	f := newLiveFixture(t)
+	f.setup()
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	a, b := workflowOwners(f)
+	session := f.b.sessions.GetOrCreateActive(b.Session)
+	session.SetAgentSessionID("existing-conversation", "stub")
+	session.AddHistory("user", "remember the existing context")
+	capable := &relayPresetTestAgent{liveTestAgent: f.agent, clones: make(chan *liveTestAgent, 1)}
+	f.b.agent = capable
+	if err := f.rm.updateLive(func(s *relayLiveState) error {
+		key := relaySourceKey(a.Project, a.Session)
+		link := s.Links[key]["b"]
+		link.Preset = RelayFullAccess
+		s.Links[key]["b"] = link
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	done := f.send()
+	liveAwaitPrompt(t, f.as)
+	if f.agent.resume != "existing-conversation" || f.agent.starts.Load() != 1 || len(capable.clones) != 0 {
+		t.Fatal("full relay did not resume the daily conversation")
+	}
+	if !strings.Contains(strings.Join(f.agent.env, "\n"), "CC_SESSION_KEY="+b.Session) {
+		t.Fatal("relay replaced the normal chat route")
+	}
+	f.b.ReceiveMessage(f.pb, &Message{SessionKey: b.Session, Platform: "test", UserID: "guest", Content: "/stop", ReplyCtx: liveTestContext{b.Session, true}})
+	if f.as.closed.Load() {
+		t.Fatal("another actor stopped the task")
+	}
+	f.command(f.b, f.pb, "b-chat", "/stop")
+	if result := liveAwaitResult(t, done); result.err == nil {
+		t.Fatal("stopped collaboration reported success")
+	}
+	liveWait(t, f.as.closed.Load)
+	if !strings.Contains(strings.Join(f.pb.getSent(), "\n"), "Stop requested") {
+		t.Fatal("receiving chat hid the stop result")
+	}
+	if session.GetAgentSessionID() == "" {
+		t.Fatal("stop erased conversation identity")
+	}
+}
+
+func TestRelayWorkflowReuseBothDirectionsWithoutRepeatingApproval(t *testing.T) {
+	f := newLiveFixture(t)
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	a, b := workflowOwners(f)
+	create := func() relayBindingBatch {
+		batch, err := f.rm.createBindingBatch(a, []relayProjectRef{{Node: f.rm.tasks.Node, Project: "b"}}, "both", RelayFullAccess)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = f.rm.confirmBindingBatch(batch.ID, a, false); err != nil {
+			t.Fatal(err)
+		}
+		return batch
+	}
+	first := create()
+	f.rm.pollBindingEdges()
+	for _, id := range first.Edges {
+		if err := f.rm.approveBindingEdge(id, a, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.rm.approveBindingEdge(id, b, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.rm.pollBindingEdges()
+	state, _ := f.rm.managementSnapshot()
+	if state.Batches[first.ID].State != "ready" {
+		t.Fatal("initial relationships not ready")
+	}
+	beforeA, beforeB := f.rm.selectionBindings(a), f.rm.selectionBindings(b)
+	second := create()
+	f.rm.pollBindingEdges()
+	state, _ = f.rm.managementSnapshot()
+	for _, id := range second.Edges {
+		if edge := state.Edges[id]; edge.State != "ready" || !edge.Reused || f.a.canApproveEdge(a, edge) || f.b.canApproveEdge(b, edge) {
+			t.Fatal("existing direction requested approval again", edge.State)
+		}
+	}
+	if bindingValueSnapshot(beforeA) != bindingValueSnapshot(f.rm.selectionBindings(a)) || bindingValueSnapshot(beforeB) != bindingValueSnapshot(f.rm.selectionBindings(b)) {
+		t.Fatal("reuse replaced the original bindings")
+	}
+	// A changed permission is a new request, never borrowed old consent.
+	changed, err := f.rm.createBindingBatch(a, []relayProjectRef{{Node: f.rm.tasks.Node, Project: "b"}}, "both", RelayReadOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.rm.confirmBindingBatch(changed.ID, a, false); err != nil {
+		t.Fatal(err)
+	}
+	f.rm.pollBindingEdges()
+	state, _ = f.rm.managementSnapshot()
+	for _, id := range changed.Edges {
+		if state.Edges[id].Reused {
+			t.Fatal("old consent authorized changed permission")
+		}
+	}
+}
+
+func TestRelayWorkflowBulkBindingsOnlyChangeSelectedProjects(t *testing.T) {
+	f := newLiveFixture(t)
+	f.setup()
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := workflowOwners(f)
+	if err := f.rm.updateLive(func(s *relayLiveState) error {
+		key := relaySourceKey(a.Project, a.Session)
+		s.Links[key]["c"], s.Links[key]["d"] = s.Links[key]["b"], s.Links[key]["b"]
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before := f.rm.selectionBindings(a)
+	for _, action := range []string{"permission", "unbind"} {
+		var items []relayBulkItem
+		for _, binding := range f.rm.selectionBindings(a) {
+			b := binding
+			items = append(items, relayBulkItem{ID: b.Key, Snapshot: bindingValueSnapshot(b), Binding: &b})
+		}
+		form, err := f.rm.newBulkForm(a, "bindings", "", items)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sub := &CardFormSubmission{ID: form.ID + ":1", Values: map[string]string{"items": "b,c", "action": action, "value": "blocked"}}
+		saved, err := f.rm.saveBulkForm(a, sub, "bulk-preview")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = f.rm.saveBulkForm(a, sub, "bulk-preview"); err == nil {
+			t.Fatal("duplicate form accepted")
+		}
+		batch, err := f.rm.bulkBindingBatch(saved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = f.rm.confirmBindingBatch(batch.ID, a, false); err != nil {
+			t.Fatal(err)
+		}
+		if err = f.rm.confirmBindingBatch(batch.ID, a, false); err != nil {
+			t.Fatal(err)
+		}
+		current := f.rm.selectionBindings(a)
+		if action == "permission" && len(current) != 3 {
+			t.Fatal("block erased bindings")
+		}
+		if action == "unbind" && (len(current) != 1 || current[0].Key != "d") {
+			t.Fatal("bulk unbind affected wrong projects")
+		}
+		if len(f.rm.liveTargets(a.Project, a.Session)) != 1 {
+			t.Fatal("blocked bindings remained dispatchable")
+		}
+		for _, b := range current {
+			if b.Key == "d" && bindingValueSnapshot(b) != bindingValueSnapshot(before[2]) {
+				t.Fatal("unselected binding changed")
+			}
+		}
+	}
+}
+
+func TestRelayWorkflowDirectoryAndAdminRequestsUseEachAppIdentity(t *testing.T) {
+	f := newLiveFixture(t)
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	a, b := workflowOwners(f)
+	f.b.SetAdminFrom("admin-b")
+	b.User, b.Session = "admin-b", "test:b-chat:admin-b"
+	f.b.sessions.GetOrCreateActive(b.Session)
+	if err := f.rm.setManagedInstanceAdmin(a, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.rm.peerProjectList(b); len(got) != 1 || got[0] != "b" {
+		t.Fatal("unapproved project got directory access", got)
+	}
+	for _, role := range []string{"directory", "administrator"} {
+		if err := f.rm.requestInstanceAccess(b, role); err != nil {
+			t.Fatal(err)
+		}
+		f.rm.mu.RLock()
+		var request relayAccessRequest
+		for _, r := range f.rm.access.Requests {
+			if r.Owner == b && r.Role == role && r.State == "pending" {
+				request = r
+			}
+		}
+		revision := strconv.FormatUint(f.rm.access.Revision, 10)
+		f.rm.mu.RUnlock()
+		principal := RelayInstanceAdmin{Project: b.Project, Platform: b.Platform, User: b.User}
+		form := relayBulkForm{ID: "request-" + role, Kind: "requests", Owner: a, Batch: revision, Action: "approve", Selected: []string{request.ID}, Items: []relayBulkItem{{ID: request.ID, Principal: &principal, Snapshot: bindingValueSnapshot(request)}}}
+		forged := form
+		forged.Owner = b
+		if err := f.rm.applyAccessForm(forged); err == nil {
+			t.Fatal("applicant promoted itself")
+		}
+		if err := f.rm.applyAccessForm(form); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.rm.applyAccessForm(form); err != nil {
+			t.Fatal("repeated approval not idempotent", err)
+		}
+		if !slices.Contains(f.rm.peerProjectList(b), "a") {
+			t.Fatal("approved directory does not list other projects")
+		}
+		if f.rm.instanceAuthority(b) != (role == "administrator") {
+			t.Fatal("directory and administrator roles confused")
+		}
+		if len(f.rm.selectionBindings(b)) != 0 {
+			t.Fatal("role grant copied bindings")
+		}
+	}
+}
+
+func TestRelayWorkflowBulkApprovalCannotApproveAnotherProject(t *testing.T) {
+	f := newLiveFixture(t)
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	a, b := workflowOwners(f)
+	batch, err := f.rm.createBindingBatch(a, []relayProjectRef{{Node: f.rm.tasks.Node, Project: "b"}}, "both", RelayFullAccess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.rm.confirmBindingBatch(batch.ID, a, false); err != nil {
+		t.Fatal(err)
+	}
+	f.rm.pollBindingEdges()
+	card, err := f.b.approvalBatchForm(b, batch.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := providerFormFromCard(t, card)
+	sub := &CardFormSubmission{ID: form.ID, Values: map[string]string{"action": "approve"}}
+	if _, err = f.rm.saveBulkForm(a, sub, "bulk-all"); err == nil {
+		t.Fatal("foreign approval form accepted")
+	}
+	saved, err := f.rm.saveBulkForm(b, sub, "bulk-all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(saved.Selected) != 2 {
+		t.Fatal("batch did not include both authorized roles")
+	}
+	if _, err = f.b.confirmBulk(b, saved.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.rm.pollBindingEdges()
+	state, _ := f.rm.managementSnapshot()
+	for _, id := range batch.Edges {
+		edge := state.Edges[id]
+		if edge.Intent.Source.Project == "b" && edge.TargetOwner != nil {
+			t.Fatal("bulk source approval invented receiver consent")
+		}
+	}
+}
