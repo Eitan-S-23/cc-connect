@@ -130,7 +130,7 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 		}
 	}
 	if action == "cmd:/provider manage edit-submit" {
-		for _, name := range []string{"base_url", "api_key"} {
+		for _, name := range []string{"base_url", "api_key", "sync"} {
 			values[name], _ = event.Event.Action.FormValue[name].(string)
 		}
 	}

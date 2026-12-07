@@ -134,8 +134,11 @@ func TestProviderManageEditPreservesBlankKeyNeverEchoesSecretAndProtectsSharedSc
 
 	editCard := p.repliedCards[len(p.repliedCards)-1]
 	editForm := providerFormFromCard(t, editCard)
-	if editForm.ID == selectForm.ID || !editForm.StackButtons || len(editForm.Fields) != 2 {
+	if editForm.ID == selectForm.ID || !editForm.StackButtons || len(editForm.Fields) != 3 {
 		t.Fatalf("unexpected edit form: %+v", editForm)
+	}
+	if editForm.Fields[2].Name != "sync" || editForm.Fields[2].DefaultValue != "local" {
+		t.Fatal("cross-instance editing must be explicit opt-in")
 	}
 	urlField, keyField := editForm.Fields[0], editForm.Fields[1]
 	if urlField.Name != "base_url" || urlField.DefaultValue != "https://shared-b.invalid/v1" || !urlField.Required {

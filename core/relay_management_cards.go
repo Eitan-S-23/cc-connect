@@ -243,6 +243,7 @@ func (e *Engine) relayNodeCard(owner relaypeer.Owner, node string) (*Card, error
 			generation = "legacy"
 		}
 		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_directory_share"), "cmd:/relay manage directory-check "+node+" "+generation))
+		cb.ButtonsEqual(DefaultBtn(e.i18n.T("provider_sync_grant"), "cmd:/relay manage provider-sync-check "+node+" "+generation))
 		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_"+MsgKey(action)), "cmd:/relay manage node-check "+action+" "+node+" "+generation)).ButtonsEqual(DefaultBtn(e.i18n.T("relay_unpair"), "cmd:/relay manage node-check unpair "+node+" "+generation)).ButtonsEqual(DefaultBtn(e.i18n.T("relay_rename"), "cmd:/relay peer peer_rename"))
 	}
 	return cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_refresh"), "cmd:/relay manage node "+node)).ButtonsEqual(DefaultBtn(e.i18n.T("relay_instances"), "cmd:/relay manage instances")).Build(), nil
@@ -425,7 +426,7 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 		} else {
 			card, err = e.relayNodeCard(owner, args[1])
 		}
-	case "directory-check", "directory-confirm":
+	case "directory-check", "directory-confirm", "provider-sync-check", "provider-sync-confirm":
 		if len(args) != 3 || !rm.instanceAuthority(owner) {
 			err = errors.New(e.i18n.T("relay_error_instance_authority"))
 			break
@@ -439,14 +440,21 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 			err = errors.New("relay: old instance action; refresh first")
 			break
 		}
-		if action == "directory-check" {
-			card = NewCard().Title(e.i18n.T("relay_directory_share"), "blue").
-				Markdown(peer.Alias + "\n" + e.i18n.T("relay_directory_share_help")).
-				ButtonsEqual(PrimaryBtn(e.i18n.T("relay_confirm"), "cmd:/relay manage directory-confirm "+peer.Node+" "+generation)).
+		providerSync := strings.HasPrefix(action, "provider-sync-")
+		title, help, confirm := MsgKey("relay_directory_share"), MsgKey("relay_directory_share_help"), "directory-confirm"
+		scope := relaypeer.Scope{Source: "*", Target: "*", Instance: true, Future: true, Operations: []string{"request"}}
+		if providerSync {
+			title, help, confirm = "provider_sync_grant", "provider_sync_grant_help", "provider-sync-confirm"
+			scope.BindingID, scope.Operations = "provider-sync", []string{"provider_sync"}
+		}
+		if strings.HasSuffix(action, "-check") {
+			card = NewCard().Title(e.i18n.T(title), "blue").
+				Markdown(peer.Alias + "\n" + e.i18n.T(help)).
+				ButtonsEqual(PrimaryBtn(e.i18n.T("relay_confirm"), "cmd:/relay manage "+confirm+" "+peer.Node+" "+generation)).
 				ButtonsEqual(DefaultBtn(e.i18n.T("relay_back"), "cmd:/relay manage node "+peer.Node)).Build()
 		} else {
 			_, err = rm.ManagePeer(ctx, PeerManagementRequest{Operation: "grant", Owner: owner, Node: peer.Node,
-				Scopes: []relaypeer.Scope{{Source: "*", Target: "*", Instance: true, Future: true, Operations: []string{"request"}}}})
+				Scopes: []relaypeer.Scope{scope}})
 			if err == nil {
 				card, err = e.relayNodeCard(owner, peer.Node)
 			}

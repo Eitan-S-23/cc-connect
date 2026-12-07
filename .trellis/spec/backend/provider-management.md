@@ -5,6 +5,13 @@
 Project-local editing and batch removal through `/provider manage`. Shared global
 definitions and other projects must remain unchanged.
 
+The explicit all-instance sync option extends this contract: match both the
+original effective URL and key across current/paired instances, independent of
+Provider name. It retains names, models and unrelated options. Ordinary edits
+remain project-local. Remote sync requires its own instance grant, distinct from
+pairing, directory access and task execution. Local initiation requires verified
+instance authority and a private chat.
+
 ## 2. Signatures
 
 - `InspectProjectProviders(project) (*ProviderManageSnapshot, error)`
@@ -13,7 +20,11 @@ definitions and other projects must remain unchanged.
 - `Engine.SetProviderManageFuncs(inspect, edit, deleteBatch)`; delete takes names
   and the server-side expected revision.
 - Exact native form actions: `edit-select`, `edit-submit`, `delete-preview`,
-  `delete-confirm`, `cancel` under `/provider manage`.
+  `delete-confirm`, `sync-confirm`, `cancel` under `/provider manage`.
+- `PrepareProviderSync`, `InspectProviderSync`, `ApplyProviderSync`: credential
+  matching and per-project atomic CAS, wired by `SetProviderSyncFuncs`.
+- Peer `provider_sync_prepare/apply/status`: authenticated connection generation
+  and explicit `provider-sync` instance permission, rechecked at commit.
 
 ## 3. Contracts
 
@@ -21,6 +32,17 @@ Use single/multi-select fields, not one button per provider. Forms bind to actor
 session, project, ID, step and expiry. Keys are accepted only on edit-submit,
 never re-rendered, persisted as drafts or sent with cancel. Blank means retain.
 Delete previews names, shared references and active-provider impact first.
+
+Sync previews use a random one-use keyed credential proof; never send the old
+key to peers. The new key remains only in the expiring owner form until confirm
+and travels over authenticated WSS only to previewed authorized destinations.
+Persist only secret-free receipts. Write an unknown-outcome receipt before config
+effects, making retries query-only after an interruption. Never claim rollback
+after an uncertain save or RPC. Permission revoke/regrant invalidates previews.
+Match effective env credentials; ambiguous/cloud auth is not a URL/key match.
+The complete matched provider list and config revision are checked inside the
+same lock as the per-project save. Global definitions stay unchanged; matched
+project references become local overrides. Partial outcomes are shown per target.
 
 The config lock covers read, revision validation, mutation and atomic save.
 Revision includes credentials, provider order, active selection, refs and related
@@ -45,6 +67,10 @@ supports env_key and auth headers. Reject unsupported overrides before save.
 | Shared delete | Other projects/global definition unchanged |
 | Save failure | Runtime and retry state unchanged |
 | Unrelated workspace uses another API | Keep its process, ID and retry |
+| Only URL or only key matches | Do not modify |
+| Permission revoked/regranted after preview | Reject old preview |
+| Repeated sync confirmation or uncertain response | Query same receipt, no second write |
+| Offline/unsupported peer | Report separately; never mark all applied |
 
 ## 5. Cases
 

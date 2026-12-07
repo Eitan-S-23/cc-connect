@@ -223,6 +223,18 @@ func EditProjectProvider(projectName string, req ProviderEditRequest) (*Provider
 		}
 	}
 
+	result, err := editManagedProvider(cfg, project, name, baseURL, apiKey)
+	if err != nil {
+		return nil, err
+	}
+	if err := saveConfig(cfg); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// The caller owns configMu and performs the single durable save.
+func editManagedProvider(cfg *Config, project *ProjectConfig, name, baseURL, apiKey string) (*ProviderManageResult, error) {
 	inlineIdx := -1
 	for i := range project.Agent.Providers {
 		if project.Agent.Providers[i].Name == name {
@@ -273,11 +285,8 @@ func EditProjectProvider(projectName string, req ProviderEditRequest) (*Provider
 		createdLocalOverride = true
 	}
 
-	resolved, err := effectiveProjectProviders(cfg, projectName)
+	resolved, err := effectiveProjectProviders(cfg, project.Name)
 	if err != nil {
-		return nil, err
-	}
-	if err := saveConfig(cfg); err != nil {
 		return nil, err
 	}
 

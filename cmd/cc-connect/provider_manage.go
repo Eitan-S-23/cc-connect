@@ -3,9 +3,22 @@ package main
 import (
 	"github.com/chenhg5/cc-connect/config"
 	"github.com/chenhg5/cc-connect/core"
+	"github.com/chenhg5/cc-connect/internal/providersync"
 )
 
 func wireProviderManage(engine *core.Engine, project string) {
+	engine.SetProviderSyncFuncs(&core.ProviderSyncCallbacks{
+		Prepare: func(req core.ProviderEditRequest, salt string) (providersync.Query, error) {
+			return config.PrepareProviderSync(project, config.ProviderEditRequest{Name: req.Name, BaseURL: req.BaseURL, APIKey: req.APIKey, ExpectedRevision: req.ExpectedRevision}, salt)
+		},
+		Inspect: func(query providersync.Query) (*providersync.Match, error) {
+			return config.InspectProviderSync(project, query)
+		},
+		Apply: func(query providersync.Query, match providersync.Match, key string) (*core.ProviderManageResult, error) {
+			result, err := config.ApplyProviderSync(project, query, match, key)
+			return providerManageResultToCore(result, err)
+		},
+	})
 	engine.SetProviderManageFuncs(func() (*core.ProviderManageSnapshot, error) {
 		snapshot, err := config.InspectProjectProviders(project)
 		if err != nil {

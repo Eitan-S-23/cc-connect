@@ -437,6 +437,9 @@ func (rm *RelayManager) reconcileRemote(ctx context.Context, node, target string
 }
 
 func (rm *RelayManager) handlePeer(ctx context.Context, c *relaypeer.Connection, op string, data json.RawMessage) (any, error) {
+	if strings.HasPrefix(op, "provider_sync_") {
+		return rm.handleProviderSync(c, op, data)
+	}
 	if op == "binding_propose" || op == "binding_status" || op == "binding_cancel" || op == "binding_commit" {
 		return rm.handleBindingControl(c, op, data)
 	}

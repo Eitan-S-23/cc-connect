@@ -328,6 +328,21 @@ func (s *Service) Guard(c *Connection, source, target, op string, fn func() erro
 	return s.guardOperationLocked(c, source, target, op, "", false, fn)
 }
 
+// GuardProviderSync keeps revocation, pairing generation and permission-version
+// checks under the same lock as the bounded configuration commit.
+func (s *Service) GuardProviderSync(c *Connection, generation string, version uint64, fn func() error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c == nil {
+		return errors.New("relay: stale connection")
+	}
+	p, ok := s.state.Peers[c.Node]
+	if !ok || p.Generation != generation || p.PermissionVersion != version {
+		return errors.New("relay: provider sync authority changed")
+	}
+	return s.guardOperationLocked(c, "*", "*", "provider_sync", "provider-sync", true, fn)
+}
+
 // Task and transfer operations retain the identity of their approved binding.
 // A different binding for the same project pair cannot replace a revoked one.
 func (s *Service) GuardBindingOperation(c *Connection, source, target, op, bindingID string, fn func() error) error {

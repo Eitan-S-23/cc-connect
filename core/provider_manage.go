@@ -95,6 +95,8 @@ type providerManageFormState struct {
 	options  map[string]string // option token ("0", "1", ...) -> provider Name
 	target   string            // selected provider Name for edit-form
 	selected []string          // selected provider Names for delete-confirm
+	syncID   string
+	syncKey  string // memory only; cleared on confirmation, cancellation or expiry
 }
 
 // SetProviderManageFuncs registers project-scoped persistence callbacks used by
@@ -234,6 +236,10 @@ func (e *Engine) cmdProviderManage(p Platform, msg *Message, args []string) {
 		e.submitProviderManageEditSelect(p, msg, scope, cb)
 	case "edit-submit":
 		e.submitProviderManageEditSave(p, msg, scope, cb)
+	case "sync-confirm":
+		e.confirmProviderSync(p, msg, scope)
+	case "sync-preview", "sync-status":
+		e.showProviderSync(p, msg, scope, args)
 	case "delete":
 		e.openProviderManageDeleteSelect(p, msg, scope, cb)
 	case "delete-preview":
@@ -330,6 +336,14 @@ func (e *Engine) submitProviderManageEditSelect(p Platform, msg *Message, scope 
 }
 
 func (e *Engine) submitProviderManageEditSave(p Platform, msg *Message, scope providerImportScope, cb *providerManageCallbacks) {
+	if msg.Form != nil && msg.Form.Values["sync"] == "all" {
+		e.previewProviderSync(p, msg, scope)
+		return
+	}
+	if msg.Form != nil && msg.Form.Values["sync"] != "" && msg.Form.Values["sync"] != "local" {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgNativeFormInvalid))
+		return
+	}
 	req, result, reconnected, errKey := e.applyProviderManageEdit(scope, msg.Form, cb)
 	if errKey != "" {
 		e.reply(p, msg.ReplyCtx, e.providerManageT(errKey))
@@ -815,6 +829,7 @@ func (e *Engine) renderProviderManageEditForm(id string, snap *ProviderManageSna
 			cb.Markdown(e.providerManageTf(MsgProviderManageEditSharedOthers, strings.Join(item.OtherProjects, ", ")))
 		}
 	}
+	cb.Markdown(e.i18n.T("provider_sync_help"))
 
 	return cb.Form(CardForm{
 		ID:           id,
@@ -836,6 +851,13 @@ func (e *Engine) renderProviderManageEditForm(id string, snap *ProviderManageSna
 				Required:     false,
 				Secret:       true,
 				MaxLength:    1000,
+			},
+			{
+				Name: "sync", Label: e.i18n.T("provider_sync_scope"), DefaultValue: "local",
+				Options: []CardSelectOption{
+					{Text: e.i18n.T("provider_sync_local"), Value: "local"},
+					{Text: e.i18n.T("provider_sync_all"), Value: "all"},
+				},
 			},
 		},
 		Submit: PrimaryBtn(e.providerManageT(MsgProviderManageSaveButton), "cmd:/provider manage edit-submit"),

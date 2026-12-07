@@ -437,6 +437,7 @@ type Engine struct {
 	providerForceImports    map[providerImportScope]time.Time         // guarded by providerTransferMu
 	providerForms           map[providerImportScope]providerFormState // guarded by providerTransferMu
 	providerManage          *providerManageCallbacks
+	providerSync            *ProviderSyncCallbacks
 	providerManageForms     map[providerImportScope]providerManageFormState // guarded by providerTransferMu
 	modelSaveFunc           func(model string) error
 
