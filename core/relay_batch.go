@@ -83,6 +83,7 @@ type relaySelectionDraft struct {
 	Node         string
 	Page         int
 	Search       string
+	ShowSearch   bool
 	Selected     []relayProjectRef
 	Initial      []relayBindingRemoval
 	Capabilities map[string][]string

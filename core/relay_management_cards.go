@@ -14,6 +14,7 @@ import (
 
 func (e *Engine) relayHomeCard(owner relaypeer.Owner) *Card {
 	cb := NewCard().Title(e.i18n.T("relay_home"), "blue").ButtonsEqual(PrimaryBtn(e.i18n.T("relay_collaborate"), "cmd:/relay manage compose")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_tasks"), "cmd:/relay manage tasks")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_instances"), "cmd:/relay manage instances"))
+	cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_bindings"), "cmd:/relay manage bindings"))
 	state, err := e.relayManager.managementSnapshot()
 	if err != nil {
 		return cb.Note(e.relayPairError(err)).Build()
@@ -251,6 +252,12 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 		card = e.relayHomeCard(owner)
 	case "instances":
 		card = e.relayInstancesCard()
+	case "bindings":
+		page := 0
+		if len(args) > 1 {
+			page, _ = strconv.Atoi(args[1])
+		}
+		card = e.relayBindingsCard(owner, page)
 	case "compose":
 		card, err = e.relayComposeCard(owner)
 	case "compose-submit":
@@ -264,10 +271,25 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 	case "select", "select-instance", "select-new":
 		var draft relaySelectionDraft
 		draft, err = rm.selectionDraft(owner, action == "select-new")
-		if err == nil && action == "select-instance" && len(args) == 2 {
+		if err == nil && action == "select-instance" {
+			if len(args) != 2 && len(args) != 4 {
+				err = errors.New("relay: instance selection required")
+				break
+			}
+			if len(args) == 4 && (args[2] != draft.ID || args[3] != strconv.Itoa(draft.Revision)) {
+				err = errors.New("relay: stale selection form")
+				break
+			}
+			if args[1] != rm.tasks.Node {
+				if _, exists := rm.peers.Peer(args[1]); !exists {
+					err = errors.New("relay: unknown instance selection")
+					break
+				}
+			}
 			oldRevision := draft.Revision
 			draft.Node = args[1]
 			draft.Page = 0
+			draft.Search = ""
 			draft.Revision++
 			err = rm.updateManagement(func(s *relayManagementState) error {
 				if s.Drafts[draft.ID].Revision != oldRevision {
@@ -280,7 +302,7 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 		if err == nil {
 			card, err = e.selectionCard(ctx, draft)
 		}
-	case "select-preview", "select-refresh", "select-previous", "select-next":
+	case "select-preview", "select-refresh", "select-previous", "select-next", "select-filter":
 		var draft relaySelectionDraft
 		draft, err = rm.saveSelection(owner, msg.Form, action)
 		if err == nil && action == "select-preview" {

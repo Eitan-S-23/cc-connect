@@ -27,15 +27,23 @@ func isProviderNewCardCommand(action string) bool {
 	return strings.HasPrefix(action, "cmd:") && len(args) >= 2 && args[0] == "/provider" && args[1] == "new"
 }
 
-func renderInputForm(form core.CardForm, sessionKey string) map[string]any {
+func renderInputForm(form core.CardForm, sessionKey string, languages ...core.Language) map[string]any {
+	lang := core.LangEnglish
+	if len(languages) > 0 {
+		lang = languages[0]
+	}
 	var elements []map[string]any
 	for _, field := range form.Fields {
-		if len(field.Options) > 0 {
+		if len(field.Options) > 0 || field.Multi {
 			options := make([]map[string]any, 0, len(field.Options))
 			for _, option := range field.Options {
 				options = append(options, map[string]any{"text": plainText(option.Text), "value": option.Value})
 			}
 			selectField := map[string]any{"tag": "select_static", "name": field.Name, "label": plainText(field.Label), "label_position": "top", "placeholder": plainText(field.Label), "width": "fill", "required": field.Required, "options": options}
+			selectField["disabled"] = field.Disabled
+			if field.Placeholder != "" {
+				selectField["placeholder"] = plainText(field.Placeholder)
+			}
 			if field.Multi {
 				selectField["tag"] = "multi_select_static"
 				if field.DefaultValue != "" {
@@ -74,7 +82,10 @@ func renderInputForm(form core.CardForm, sessionKey string) map[string]any {
 		button := map[string]any{
 			"tag": "button", "name": "provider_form_cancel", "text": plainText(btn.Text),
 			"type": btn.Type, "width": "fill", "action_type": "request",
-			"value": map[string]string{"action": btn.Value, "form_id": form.ID, "session_key": sessionKey},
+			"value": map[string]string{"action": btn.Value, "form_id": form.ID, "session_key": sessionKey, "language": string(lang)},
+		}
+		if btn.Disabled {
+			button["disabled"] = true
 		}
 		if i < len(buttons)-1 {
 			button["name"] = "provider_form_submit"
@@ -90,8 +101,12 @@ func renderInputForm(form core.CardForm, sessionKey string) map[string]any {
 			"elements": []map[string]any{button},
 		})
 	}
-	for start := 0; start < len(columns); start += 2 {
-		elements = append(elements, map[string]any{"tag": "column_set", "flex_mode": "bisect", "columns": columns[start:min(len(columns), start+2)]})
+	width := 2
+	if form.StackButtons {
+		width = 1
+	}
+	for start := 0; start < len(columns); start += width {
+		elements = append(elements, map[string]any{"tag": "column_set", "flex_mode": "none", "columns": columns[start:min(len(columns), start+width)]})
 	}
 	return map[string]any{"tag": "form", "name": form.ID, "elements": elements}
 }
@@ -100,6 +115,11 @@ func renderInputForm(form core.CardForm, sessionKey string) map[string]any {
 // A successful submit/cancel replaces the form with the updated Provider menu.
 func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, action, sessionKey, userID, chatID, messageID string) (*callback.CardActionTriggerResponse, error) {
 	id, _ := event.Event.Action.Value["form_id"].(string)
+	language, _ := event.Event.Action.Value["language"].(string)
+	i18n := core.NewI18n(core.Language(language))
+	invalid := func() (*callback.CardActionTriggerResponse, error) {
+		return cardFormResponse(cardFormResult{message: i18n.T(core.MsgNativeFormInvalid)}, sessionKey), nil
+	}
 	values := make(map[string]string)
 	if action == "cmd:/upgrade auth submit" {
 		values["token"], _ = event.Event.Action.FormValue["token"].(string)
@@ -118,20 +138,20 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 				for _, value := range selected {
 					s, ok := value.(string)
 					if !ok {
-						return nil, nil
+						return invalid()
 					}
 					text = append(text, s)
 				}
 				values[name] = strings.Join(text, ",")
 			} else {
-				return nil, nil
+				return invalid()
 			}
 		}
 	}
 	done := make(chan cardFormResult, 1)
 	rc := replyContext{privateChat: p.trustedPrivateChat(chatID), messageID: messageID, chatID: chatID, sessionKey: sessionKey, formResult: done}
 	var submission *core.CardFormSubmission
-	if action == "cmd:/provider new submit" || action == "cmd:/provider new cancel" || action == "cmd:/relay peer submit" || action == "cmd:/relay peer cancel" || action == "cmd:/upgrade auth submit" || action == "cmd:/upgrade auth cancel" || strings.HasPrefix(action, "cmd:/relay manage select-") || action == "cmd:/relay manage compose-submit" {
+	if core.IsNativeFormCommand(strings.TrimPrefix(action, "cmd:")) {
 		submission = &core.CardFormSubmission{ID: id, Values: values}
 	}
 	go p.dispatchCoreMessage(&core.Message{
@@ -164,9 +184,15 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 				}
 			case <-time.After(2 * time.Minute):
 				slog.Warn(p.tag() + ": form submission timed out")
+				rc.formResult = nil
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				if err := p.Reply(ctx, rc, i18n.T(core.MsgNativeFormTimeout)); err != nil {
+					slog.Warn(p.tag() + ": form timeout feedback delivery failed")
+				}
 			}
 		}()
-		return &callback.CardActionTriggerResponse{Toast: &callback.Toast{Type: "info", Content: "⏳ …"}}, nil
+		return &callback.CardActionTriggerResponse{Toast: &callback.Toast{Type: "info", Content: i18n.T(core.MsgNativeFormPending)}}, nil
 	}
 }
 

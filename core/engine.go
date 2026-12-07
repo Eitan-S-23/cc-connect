@@ -3056,8 +3056,10 @@ func (e *Engine) handleMessage(p Platform, msg *Message) {
 	// Native form submissions are configuration, never conversation content.
 	// Dispatch through the regular command policy before workspace or prompt handling.
 	if msg.Form != nil {
-		if msg.Content == "/provider new submit" || msg.Content == "/provider new cancel" || msg.Content == "/relay peer submit" || msg.Content == "/relay peer cancel" || msg.Content == "/upgrade auth submit" || msg.Content == "/upgrade auth cancel" {
+		if IsNativeFormCommand(msg.Content) {
 			e.handleCommand(p, msg, msg.Content)
+		} else {
+			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgRelayPeerFormExpired))
 		}
 		return
 	}
@@ -12948,7 +12950,7 @@ func (e *Engine) renderCardForPlatformWorkspace(p Platform, card *Card, workspac
 	if card == nil {
 		return nil
 	}
-	out := &Card{}
+	out := &Card{Language: e.i18n.CurrentLang()}
 	if card.Header != nil {
 		h := *card.Header
 		out.Header = &h

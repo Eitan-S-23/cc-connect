@@ -124,7 +124,7 @@ func renderCardMap(card *core.Card, sessionKey string) map[string]any {
 	for _, elem := range card.Elements {
 		switch e := elem.(type) {
 		case core.CardForm:
-			elements = append(elements, renderInputForm(e, sessionKey))
+			elements = append(elements, renderInputForm(e, sessionKey, card.Language))
 		case core.CardMarkdown:
 			elements = append(elements, map[string]any{
 				"tag":     "markdown",
@@ -245,6 +245,7 @@ func renderCardMap(card *core.Card, sessionKey string) map[string]any {
 			}
 			selectElem := map[string]any{
 				"tag":         "select_static",
+				"width":       "fill",
 				"placeholder": plainText(e.Placeholder),
 				"options":     options,
 			}

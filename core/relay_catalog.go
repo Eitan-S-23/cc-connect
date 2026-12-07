@@ -56,10 +56,7 @@ func (rm *RelayManager) selectionDraft(owner relaypeer.Owner, newDraft ...bool) 
 
 func (e *Engine) selectionCard(ctx context.Context, d relaySelectionDraft) (*Card, error) {
 	rm := e.relayManager
-	catalog, err := rm.projectCatalog(ctx, d.Owner, d.Node)
-	if err != nil {
-		return nil, err
-	}
+	catalog, catalogErr := rm.projectCatalog(ctx, d.Owner, d.Node)
 	self, _ := rm.externalProject(d.Owner.Project)
 	var refs []relayProjectRef
 	if d.Capabilities == nil {
@@ -88,10 +85,11 @@ func (e *Engine) selectionCard(ctx context.Context, d relaySelectionDraft) (*Car
 		}
 		refs = found
 	}
-	pageCount := max(1, (len(refs)+19)/20)
+	const pageSize = 100
+	pageCount := max(1, (len(refs)+pageSize-1)/pageSize)
 	d.Page = min(max(0, d.Page), pageCount-1)
-	start := min(len(refs), d.Page*20)
-	d.Offered = append([]relayProjectRef(nil), refs[start:min(len(refs), start+20)]...)
+	start := min(len(refs), d.Page*pageSize)
+	d.Offered = append([]relayProjectRef(nil), refs[start:min(len(refs), start+pageSize)]...)
 	if err := rm.updateManagement(func(s *relayManagementState) error {
 		current, ok := s.Drafts[d.ID]
 		if !ok || current.Owner != d.Owner || current.Revision != d.Revision {
@@ -102,7 +100,7 @@ func (e *Engine) selectionCard(ctx context.Context, d relaySelectionDraft) (*Car
 	}); err != nil {
 		return nil, err
 	}
-	form := CardForm{ID: d.ID + ":" + strconv.Itoa(d.Revision), Submit: PrimaryBtn(e.i18n.T("relay_preview"), "cmd:/relay manage select-preview"), Cancel: DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")}
+	form := CardForm{ID: d.ID + ":" + strconv.Itoa(d.Revision), StackButtons: true, Submit: PrimaryBtn(e.i18n.T("relay_preview"), "cmd:/relay manage select-preview"), Cancel: DefaultBtn(e.i18n.T("relay_back"), "cmd:/relay manage bindings")}
 	var options []CardSelectOption
 	var selected []string
 	for _, r := range d.Offered {
@@ -112,14 +110,14 @@ func (e *Engine) selectionCard(ctx context.Context, d relaySelectionDraft) (*Car
 			selected = append(selected, key)
 		}
 	}
-	if len(options) > 0 {
-		form.Fields = append(form.Fields, CardFormField{Name: "projects", Label: e.i18n.T("relay_projects"), Options: options, Multi: true, DefaultValue: strings.Join(selected, ",")})
+	placeholder := e.i18n.T("relay_projects")
+	if len(options) == 0 {
+		placeholder = e.i18n.T("relay_catalog_empty")
 	}
-	instances := []CardSelectOption{{Text: e.i18n.T("relay_local"), Value: rm.tasks.Node}}
-	for _, peer := range rm.peers.Peers() {
-		instances = append(instances, CardSelectOption{Text: peer.Alias, Value: peer.Node})
+	form.Fields = append(form.Fields, CardFormField{Name: "projects", Label: e.i18n.T("relay_projects"), Placeholder: placeholder, Options: options, Multi: true, Disabled: len(options) == 0, DefaultValue: strings.Join(selected, ",")})
+	if d.ShowSearch || d.Search != "" {
+		form.Fields = append(form.Fields, CardFormField{Name: "search", Label: e.i18n.T("relay_search"), Placeholder: e.i18n.T("relay_filter_hint"), DefaultValue: d.Search, MaxLength: 128})
 	}
-	form.Fields = append(form.Fields, CardFormField{Name: "instance", Label: e.i18n.T("relay_instances"), Options: instances, DefaultValue: d.Node, Required: true}, CardFormField{Name: "search", Label: e.i18n.T("relay_search"), DefaultValue: d.Search, MaxLength: 128})
 	form.Fields = append(form.Fields, CardFormField{Name: "direction", Label: e.i18n.T("relay_direction"), Options: []CardSelectOption{{Text: e.i18n.T("relay_forward"), Value: "forward"}, {Text: e.i18n.T("relay_reverse"), Value: "reverse"}, {Text: e.i18n.T("relay_both"), Value: "both"}, {Text: e.i18n.T("relay_all"), Value: "all"}}, DefaultValue: d.Mode, Required: true})
 	presetOptions := []CardSelectOption{{Text: e.i18n.T("relay_blocked"), Value: "blocked"}}
 	for _, preset := range rm.selectionPresets(d) {
@@ -131,9 +129,34 @@ func (e *Engine) selectionCard(ctx context.Context, d relaySelectionDraft) (*Car
 			initialPreset = d.Preset
 		}
 	}
-	form.Fields = append(form.Fields, CardFormField{Name: "preset", Label: e.i18n.T("relay_execution"), Options: presetOptions, DefaultValue: initialPreset, Required: true})
-	form.ExtraSubmits = []CardButton{DefaultBtn(e.i18n.T("relay_save_refresh"), "cmd:/relay manage select-refresh"), DefaultBtn(e.i18n.T("relay_save_previous"), "cmd:/relay manage select-previous"), DefaultBtn(e.i18n.T("relay_save_next"), "cmd:/relay manage select-next")}
-	return NewCard().Title(e.i18n.T("relay_projects"), "blue").Markdown(e.i18n.Tf("relay_selection_summary", len(d.Selected), d.Page+1, pageCount)).Note(e.i18n.T("relay_selection_scope")).Form(form).Build(), nil
+	// Navigation must work even when no selected receiver supports the old preset.
+	form.Fields = append(form.Fields, CardFormField{Name: "preset", Label: e.i18n.T("relay_execution"), Options: presetOptions, DefaultValue: initialPreset})
+	form.ExtraSubmits = []CardButton{DefaultBtn(e.i18n.T("relay_save_refresh"), "cmd:/relay manage select-refresh"), DefaultBtn(e.i18n.T("relay_filter"), "cmd:/relay manage select-filter")}
+	if pageCount > 1 {
+		previous := DefaultBtn(e.i18n.T("relay_save_previous"), "cmd:/relay manage select-previous")
+		previous.Disabled = d.Page == 0
+		next := DefaultBtn(e.i18n.T("relay_save_next"), "cmd:/relay manage select-next")
+		next.Disabled = d.Page+1 == pageCount
+		form.ExtraSubmits = append(form.ExtraSubmits, previous, next)
+	}
+	instanceAction := func(node string) string {
+		return "cmd:/relay manage select-instance " + node + " " + d.ID + " " + strconv.Itoa(d.Revision)
+	}
+	instances := []CardSelectOption{{Text: e.i18n.T("relay_local"), Value: instanceAction(rm.tasks.Node)}}
+	peers := rm.peers.Peers()
+	sort.Slice(peers, func(i, j int) bool { return peers[i].Alias < peers[j].Alias })
+	for _, peer := range peers {
+		instances = append(instances, CardSelectOption{Text: peer.Alias, Value: instanceAction(peer.Node)})
+	}
+	cb := NewCard().Title(e.i18n.T("relay_projects"), "blue").
+		Select(e.i18n.T("relay_instances"), instances, instanceAction(d.Node)).
+		Markdown(e.i18n.Tf("relay_selection_summary", len(d.Selected), d.Page+1, pageCount))
+	if catalogErr != nil {
+		cb.Markdown(e.i18n.T("relay_catalog_failed") + "\n" + e.relayPairError(catalogErr))
+	} else if len(refs) == 0 {
+		cb.Markdown(e.i18n.T("relay_catalog_empty_help"))
+	}
+	return cb.Form(form).Note(e.i18n.T("relay_selection_scope")).Build(), nil
 }
 
 func (rm *RelayManager) saveSelection(owner relaypeer.Owner, submission *CardFormSubmission, action string) (relaySelectionDraft, error) {
@@ -195,9 +218,12 @@ func (rm *RelayManager) saveSelection(owner relaypeer.Owner, submission *CardFor
 			d.Node = node
 			d.Page = 0
 		}
-		if search := strings.TrimSpace(submission.Values["search"]); search != d.Search {
-			d.Search = search
+		if search, present := submission.Values["search"]; present && strings.TrimSpace(search) != d.Search {
+			d.Search = strings.TrimSpace(search)
 			d.Page = 0
+		}
+		if action == "select-filter" {
+			d.ShowSearch = true
 		}
 		if value := submission.Values["direction"]; value != "" {
 			if !slices.Contains([]string{"forward", "reverse", "both", "all"}, value) {

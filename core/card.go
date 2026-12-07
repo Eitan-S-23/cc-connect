@@ -11,6 +11,7 @@ import (
 type Card struct {
 	Header   *CardHeader
 	Elements []CardElement
+	Language Language
 }
 
 // CardHeader is the optional colored title bar of a card.
@@ -76,6 +77,7 @@ type CardForm struct {
 	Submit       CardButton
 	Cancel       CardButton
 	ExtraSubmits []CardButton
+	StackButtons bool
 }
 
 type CardFormField struct {
@@ -88,6 +90,7 @@ type CardFormField struct {
 	MaxLength    int
 	Options      []CardSelectOption
 	Multi        bool
+	Disabled     bool
 }
 
 func (CardForm) cardElement() {}

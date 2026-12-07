@@ -938,7 +938,7 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 		}
 	}
 
-	if actionVal == "cmd:/provider new submit" || actionVal == "cmd:/provider new cancel" || actionVal == "cmd:/relay peer submit" || actionVal == "cmd:/relay peer cancel" || actionVal == "cmd:/upgrade auth submit" || actionVal == "cmd:/upgrade auth cancel" {
+	if core.IsNativeFormCommand(strings.TrimPrefix(actionVal, "cmd:")) {
 		return p.onCardFormSubmit(event, actionVal, sessionKey, userID, chatID, messageID)
 	}
 	if strings.HasPrefix(actionVal, "cmd:/relay manage") || strings.HasPrefix(actionVal, "cmd:/relay peer decide ") || strings.HasPrefix(actionVal, "cmd:/relay peer finish ") || strings.HasPrefix(actionVal, "cmd:/relay peer cancel-request ") || strings.HasPrefix(actionVal, "cmd:/upgrade auth") {

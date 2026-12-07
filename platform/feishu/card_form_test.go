@@ -274,3 +274,22 @@ func TestRelayPermissionSelectionsBecomeStructuredValues(t *testing.T) {
 		t.Fatal("multi-select values lost")
 	}
 }
+
+func TestRelayFormStackedButtonsAndEmptyProjectSelector(t *testing.T) {
+	form := core.CardForm{ID: "catalog", StackButtons: true,
+		Fields:       []core.CardFormField{{Name: "projects", Label: "Projects", Placeholder: "No matching projects", Multi: true, Disabled: true}},
+		Submit:       core.PrimaryBtn("Preview", "cmd:/relay manage select-preview"),
+		ExtraSubmits: []core.CardButton{core.DefaultBtn("Refresh", "cmd:/relay manage select-refresh")},
+		Cancel:       core.DefaultBtn("Back", "cmd:/relay manage home"),
+	}
+	elements := renderInputForm(form, "feishu:chat:owner")["elements"].([]map[string]any)
+	if elements[0]["tag"] != "multi_select_static" || elements[0]["disabled"] != true {
+		t.Fatal("empty project list turned into a blank text input")
+	}
+	for _, row := range elements[1:] {
+		columns := row["columns"].([]map[string]any)
+		if len(columns) != 1 || columns[0]["elements"].([]map[string]any)[0]["width"] != "fill" {
+			t.Fatal("form button does not occupy a full row")
+		}
+	}
+}

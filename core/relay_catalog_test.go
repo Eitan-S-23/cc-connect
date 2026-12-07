@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,11 +16,20 @@ func TestRelayBindOpensNativeProjectSelection(t *testing.T) {
 	msg := &Message{Platform: "test", SessionKey: "test:a-chat:admin", UserID: "admin", Content: "/bind", ReplyCtx: liveTestContext{key: "test:a-chat:admin", private: true}}
 	f.a.ReceiveMessage(p, msg)
 	card := p.lastCard(t)
+	if _, ok := card.Elements[0].(CardSelect); !ok {
+		t.Fatal("instance selector must be before project selection")
+	}
 	found := false
 	for _, el := range card.Elements {
 		if form, ok := el.(CardForm); ok {
 			found = true
+			if !form.StackButtons {
+				t.Fatal("selection actions are not one button per row")
+			}
 			for _, field := range form.Fields {
+				if field.Name == "search" {
+					t.Fatal("optional filter must not replace or precede the project list")
+				}
 				if field.Name == "projects" {
 					if !field.Multi {
 						t.Fatal("project selection is not multi-select")
@@ -35,6 +45,101 @@ func TestRelayBindOpensNativeProjectSelection(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("bare bind did not open the native selection form")
+	}
+}
+
+func TestRelayCatalogPaginationFiltersAllProjectsAndRetainsSelections(t *testing.T) {
+	f := newLiveFixture(t)
+	for n := 0; n < 110; n++ {
+		name := fmt.Sprintf("extra-%03d", n)
+		e := NewEngine(name, &stubAgent{}, []Platform{f.pa}, "", LangEnglish)
+		e.SetAdminFrom("admin")
+		f.rm.RegisterEngine(name, e)
+		t.Cleanup(e.cancel)
+	}
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	owner := relaypeer.Owner{Project: "a", Platform: "test", Session: "test:a-chat:admin", User: "admin"}
+	d, err := f.rm.selectionDraft(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, err := f.a.selectionCard(context.Background(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := providerFormFromCard(t, card)
+	if len(form.Fields[0].Options) != 100 {
+		t.Fatal("first catalog page is incomplete")
+	}
+	selected := form.Fields[0].Options[0].Value
+	sub := &CardFormSubmission{ID: form.ID, Values: map[string]string{"projects": selected}}
+	d, err = f.rm.saveSelection(owner, sub, "select-next")
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, err = f.a.selectionCard(context.Background(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form = providerFormFromCard(t, card)
+	if len(form.Fields[0].Options) != 11 {
+		t.Fatal("second catalog page missing")
+	}
+	sub = &CardFormSubmission{ID: form.ID, Values: map[string]string{"search": "extra-001"}}
+	d, err = f.rm.saveSelection(owner, sub, "select-refresh")
+	if err != nil || len(d.Selected) != 1 {
+		t.Fatal("filter lost a selection on another page", err)
+	}
+	card, err = f.a.selectionCard(context.Background(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form = providerFormFromCard(t, card)
+	if len(form.Fields[0].Options) != 1 || form.Fields[0].Options[0].Text != "extra-001" {
+		t.Fatal("filter searched only the current page")
+	}
+}
+
+func TestRelayCatalogEmptyStillShowsDisabledProjectSelector(t *testing.T) {
+	f := newLiveFixture(t)
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	owner := relaypeer.Owner{Project: "a", Platform: "test", Session: "test:a-chat:admin", User: "admin"}
+	d, err := f.rm.selectionDraft(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Search = "no-match"
+	card, err := f.a.selectionCard(context.Background(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	field := providerFormFromCard(t, card).Fields[0]
+	if field.Name != "projects" || !field.Multi || !field.Disabled || field.Placeholder == "" {
+		t.Fatal("empty catalog hid the project selector")
+	}
+	if !strings.Contains(card.RenderText(), "No projects are visible") {
+		t.Fatal("empty catalog has no explanation")
+	}
+}
+
+func TestRelayBindingsCardUsesCurrentChatAndShowsLegacyPermissions(t *testing.T) {
+	f := newLiveFixture(t)
+	f.setup()
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	owner := relaypeer.Owner{Project: "a", Platform: "test", Session: "test:a-chat:admin", User: "admin"}
+	card := f.a.relayBindingsCard(owner, 0)
+	if text := card.RenderText(); !strings.Contains(text, "a → b@") || !strings.Contains(text, "Existing agent permission mode") {
+		t.Fatal("binding view omitted current targets or invented a restricted preset", text)
+	}
+	owner.Session = "test:other-chat:admin"
+	if text := f.a.relayBindingsCard(owner, 0).RenderText(); strings.Contains(text, "a → b@") {
+		t.Fatal("bindings from another chat leaked into this view")
 	}
 }
 
