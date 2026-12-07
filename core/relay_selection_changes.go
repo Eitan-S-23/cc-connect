@@ -117,7 +117,7 @@ func (rm *RelayManager) createSelectionBatch(d relaySelectionDraft) (relayBindin
 		if !slices.Contains(presets, d.Preset) {
 			return batch, errors.New("relay: selected execution preset is unavailable")
 		}
-		return rm.createBindingBatchRetaining(d.Owner, d.Selected, d.Mode, d.Preset, retained, removals)
+		return rm.createBindingBatchRetaining(d.Owner, d.Selected, d.Mode, d.Preset, retained, removals, &d)
 	} else {
 		if len(removals) == 0 {
 			return batch, errors.New("relay: no binding changes selected")
@@ -125,8 +125,31 @@ func (rm *RelayManager) createSelectionBatch(d relaySelectionDraft) (relayBindin
 		batch = relayBindingBatch{ID: relaytask.NewID(), Owner: d.Owner, Mode: d.Mode, Preset: d.Preset, State: "preview", Created: time.Now()}
 	}
 	batch.Removals = removals
-	err = rm.updateManagement(func(s *relayManagementState) error { s.Batches[batch.ID] = batch; return nil })
+	err = rm.updateManagement(func(s *relayManagementState) error {
+		if len(s.Batches) >= 256 {
+			return errors.New("relay: management history limit reached")
+		}
+		if err := consumeSelectionDraft(s, &d); err != nil {
+			return err
+		}
+		s.Batches[batch.ID] = batch
+		return nil
+	})
 	return batch, err
+}
+
+// A preview is the durable successor to its draft. Retiring it in the same
+// transaction prevents replay and lets the next /bind reflect current bindings.
+func consumeSelectionDraft(state *relayManagementState, draft *relaySelectionDraft) error {
+	if draft == nil {
+		return nil
+	}
+	current, exists := state.Drafts[draft.ID]
+	if !exists || current.Owner != draft.Owner || current.Revision != draft.Revision {
+		return errors.New("relay: selection already submitted or changed; reopen project selection")
+	}
+	delete(state.Drafts, draft.ID)
+	return nil
 }
 
 // Only the initiating chat's binding is removed. Receiver authorization belongs

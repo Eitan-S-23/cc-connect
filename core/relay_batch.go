@@ -241,10 +241,10 @@ func relayBindingEdges(members []relayProjectRef, mode string) ([][2]relayProjec
 }
 
 func (rm *RelayManager) createBindingBatch(owner relaypeer.Owner, selected []relayProjectRef, mode, preset string, removals ...relayBindingRemoval) (relayBindingBatch, error) {
-	return rm.createBindingBatchRetaining(owner, selected, mode, preset, nil, removals)
+	return rm.createBindingBatchRetaining(owner, selected, mode, preset, nil, removals, nil)
 }
 
-func (rm *RelayManager) createBindingBatchRetaining(owner relaypeer.Owner, selected []relayProjectRef, mode, preset string, retained, removals []relayBindingRemoval) (relayBindingBatch, error) {
+func (rm *RelayManager) createBindingBatchRetaining(owner relaypeer.Owner, selected []relayProjectRef, mode, preset string, retained, removals []relayBindingRemoval, draft *relaySelectionDraft) (relayBindingBatch, error) {
 	if err := rm.authorizeManagementRoute(owner); err != nil {
 		return relayBindingBatch{}, err
 	}
@@ -267,6 +267,9 @@ func (rm *RelayManager) createBindingBatchRetaining(owner relaypeer.Owner, selec
 	err = rm.updateManagement(func(s *relayManagementState) error {
 		if len(s.Batches) >= 256 || len(s.Edges)+len(edges) > 2048 {
 			return errors.New("relay: management history limit reached")
+		}
+		if err := consumeSelectionDraft(s, draft); err != nil {
+			return err
 		}
 		for _, pair := range edges {
 			i := relayBindingIntent{Batch: batch.ID, Coordinator: rm.tasks.Node, Source: pair[0], Target: pair[1], Preset: preset, Expires: batch.Created.Add(24 * time.Hour)}

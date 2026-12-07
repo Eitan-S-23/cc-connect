@@ -364,6 +364,13 @@ func TestRelayDeselectionRemovesOnlyPreviewedChatBinding(t *testing.T) {
 	if err = f.rm.confirmBindingBatch(batch.ID, owner, false); err != nil {
 		t.Fatal(err)
 	}
+	reopened, err := f.rm.selectionDraft(owner)
+	if err != nil || reopened.ID == draft.ID || len(reopened.Selected) != 0 || len(reopened.Initial) != 0 {
+		t.Fatal("reopening selection reused stale bindings after a completed removal", err)
+	}
+	if _, err := f.rm.createSelectionBatch(draft); err == nil {
+		t.Fatal("consumed selection draft created a second batch")
+	}
 }
 
 func TestRelaySelectionOmitsUnsupportedLocalExecutionPresets(t *testing.T) {

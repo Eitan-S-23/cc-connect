@@ -111,6 +111,9 @@ new incoming directions still check receiver capability. The `auto` preset picks
 the least supported common permission and shows it in preview before any effect.
 An explicit readonly/workspace choice must never widen to full. Directory sharing
 is a separate instance-admin `request` grant, not task/file permission.
+Batch creation consumes the exact draft owner/revision in the same journal write.
+The batch is its durable successor; a duplicate draft cannot create another batch,
+and opening /bind afterward snapshots current bindings instead of stale Initial.
 
 ## 4. Validation Matrix
 
