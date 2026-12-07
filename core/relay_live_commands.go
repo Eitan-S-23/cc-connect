@@ -76,7 +76,7 @@ func (e *Engine) relayCommandCard(args []string, userID string, inPlace bool) *C
 	} else {
 		off.Type = "primary"
 	}
-	return cb.ButtonsEqual(on, off).Buttons(DefaultBtn(e.i18n.T(MsgRelayPeerTitle), "cmd:/relay peer")).Note(e.i18n.T(MsgRelayLiveUsage)).Build()
+	return cb.ButtonsEqual(on).ButtonsEqual(off).ButtonsEqual(DefaultBtn(e.i18n.T(MsgRelayPeerTitle), "cmd:/relay peer")).Note(e.i18n.T(MsgRelayLiveUsage)).Build()
 }
 
 func (e *Engine) handleLiveBind(p Platform, msg *Message, args []string) bool {

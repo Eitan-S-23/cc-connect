@@ -91,7 +91,7 @@ func TestRelayNativeFormWorkflowAccessGrantHasIndependentRole(t *testing.T) {
 
 func TestRelayNativeFormWorkflowActionsHaveFullRows(t *testing.T) {
 	f := newNativeFormFixture(t)
-	for _, command := range []string{"/relay manage bindings-edit", "/relay manage access-edit", "/relay manage compose", "/bind"} {
+	for _, command := range []string{"/relay manage bindings-edit", "/relay manage access-edit", "/relay manage compose", "/bind", "/relay on", "/relay peer"} {
 		card := f.command(t, command)
 		var visit func(any)
 		visit = func(value any) {

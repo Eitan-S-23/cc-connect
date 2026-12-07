@@ -78,6 +78,7 @@ func (e *Engine) preparePeerInvitation(p Platform, msg *Message) (bool, error) {
 		return false, nil
 	}
 	native := CardForm{ID: form.ID, Submit: PrimaryBtn(e.i18n.T("relay_endpoint_prepare"), "cmd:/relay peer submit"), Cancel: DefaultBtn(e.i18n.T(MsgRelayPeerCancel), "cmd:/relay peer cancel")}
+	native.StackButtons = true
 	if candidate.Address == "" {
 		native.Fields = append(native.Fields, CardFormField{Name: "url", Label: e.i18n.T("relay_endpoint_address"), Required: true, MaxLength: 256})
 	}
