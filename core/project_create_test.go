@@ -93,7 +93,9 @@ func TestProjectCreationCancellationDuringApprovalPreservesCredentialsAndRecover
 		t.Fatal("cancel lost an approved app", err)
 	}
 	// Reconstruct the worker with only durable state; no second authorization.
-	recovered := &ProjectCreator{rm: p.rm, callbacks: p.callbacks, registrar: p.registrar, ctx: p.ctx, inflight: map[string]bool{}}
+	p.cancel()
+	<-p.stopped
+	recovered := &ProjectCreator{rm: p.rm, callbacks: p.callbacks, registrar: p.registrar, ctx: context.Background(), inflight: map[string]bool{}}
 	if _, err := recovered.retry(batch.ID, owner); err != nil {
 		t.Fatal(err)
 	}
@@ -211,6 +213,11 @@ func TestProjectCreationSequentialDurableAuthorizationAndPrivateBatchPage(t *tes
 }
 
 func TestProjectCreationBatchNamingAndAuthorizationURL(t *testing.T) {
+	for command, want := range map[string]string{"pr": "provider", "pro": "provider", "provider": "provider", "proj": "project", "project": "project"} {
+		if got := matchPrefix(command, builtinCommands); got != want {
+			t.Fatalf("command %s = %s, want %s", command, got, want)
+		}
+	}
 	plan, err := creationPlanFromForm("codex", map[string]string{"count": "3", "start": "4", "name": "dev-", "bot": "Robot-", "template": "source"})
 	if err != nil || plan.Items[0].Name != "dev-4" || plan.Items[2].BotName != "Robot-6" {
 		t.Fatal("batch names are wrong", err)

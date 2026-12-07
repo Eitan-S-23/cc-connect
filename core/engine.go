@@ -7299,7 +7299,7 @@ var builtinCommands = []struct {
 	{[]string{"mode"}, "mode"},
 	{[]string{"lang"}, "lang"},
 	{[]string{"quiet"}, "quiet"},
-	{[]string{"provider"}, "provider"},
+	{[]string{"provider", "pr", "pro"}, "provider"},
 	{[]string{"project"}, "project"},
 	{[]string{"memory"}, "memory"},
 	{[]string{"cron"}, "cron"},

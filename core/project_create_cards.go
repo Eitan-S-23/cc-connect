@@ -105,11 +105,12 @@ func (e *Engine) cmdProject(p Platform, msg *Message, args []string) {
 			break
 		}
 		var batch projectCreationBatch
-		if action == "confirm" || action == "cancel" {
+		switch action {
+		case "confirm", "cancel":
 			batch, err = creator.confirm(args[1], owner, action == "cancel")
-		} else if action == "retry" {
+		case "retry":
 			batch, err = creator.retry(args[1], owner)
-		} else {
+		default:
 			batch, err = creator.batch(args[1], owner)
 		}
 		if err != nil {
@@ -291,11 +292,12 @@ func (e *Engine) projectCreationCard(p *ProjectCreator, batch projectCreationBat
 			}
 		}
 	}
-	if batch.State == "preview" {
+	switch batch.State {
+	case "preview":
 		cb.ButtonsEqual(PrimaryBtn(e.i18n.T("project_create_begin"), "cmd:/project confirm "+batch.ID))
 		cb.Form(CardForm{ID: batch.ID, StackButtons: true, Fields: []CardFormField{{Name: "item", Label: e.i18n.T("project_create_edit_item"), Options: options, Required: true, DefaultValue: "0"}},
 			Submit: DefaultBtn(e.i18n.T("project_create_edit_item"), "cmd:/project edit-item"), Cancel: DefaultBtn(e.i18n.T("project_create_back"), "cmd:/project")})
-	} else if batch.State == "active" || batch.State == "cancelling" {
+	case "active", "cancelling":
 		if link := p.pageURL(batch); link != "" {
 			cb.Markdown("[" + e.i18n.T("project_create_batch_link") + "](" + link + ")")
 			if p.rm.peers.Listener().URL == "" {
