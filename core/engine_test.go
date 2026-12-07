@@ -8327,6 +8327,7 @@ func TestCmdCronExec_TriggersJob(t *testing.T) {
 			}
 			agentSession := newResultAgentSession("manual run complete")
 			e := NewEngine("test", &resultAgent{session: agentSession}, []Platform{platform}, "", LangEnglish)
+			defer e.cancel()
 			e.cronScheduler = scheduler
 			scheduler.RegisterEngine("test", e)
 
@@ -8350,7 +8351,12 @@ func TestCmdCronExec_TriggersJob(t *testing.T) {
 			deadline := time.Now().Add(2 * time.Second)
 			for time.Now().Before(deadline) {
 				sent := platform.getSent()
-				if sentContains(sent, "triggered") && sentContains(sent, "manual run complete") {
+				// Reply delivery precedes MarkRun's durable write. Wait for the
+				// store lock before TempDir cleanup can remove the cron directory.
+				store.mu.Lock()
+				completed := !job.LastRun.IsZero()
+				store.mu.Unlock()
+				if completed && sentContains(sent, "triggered") && sentContains(sent, "manual run complete") {
 					return
 				}
 				time.Sleep(10 * time.Millisecond)
