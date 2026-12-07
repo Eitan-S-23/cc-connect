@@ -152,7 +152,7 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 		}
 		values["providers"] = strings.Join(tokens, ",")
 	}
-	if action == "cmd:/relay peer submit" || strings.HasPrefix(action, "cmd:/relay manage select-") || action == "cmd:/relay manage compose-submit" {
+	if strings.HasPrefix(action, "cmd:/relay ") && core.IsNativeFormCommand(strings.TrimPrefix(action, "cmd:")) {
 		for name, v := range event.Event.Action.FormValue {
 			if text, ok := v.(string); ok {
 				values[name] = text

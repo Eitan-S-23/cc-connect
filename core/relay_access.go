@@ -170,6 +170,10 @@ func (rm *RelayManager) applyAccessForm(f relayBulkForm) error {
 				return errors.New("relay: project administrator changed")
 			}
 			principal := *item.Principal
+			engine := rm.engines[principal.Project]
+			if engine == nil || !engine.isAdmin(principal.User) || engine.platformForName(principal.Platform) == nil || engine.relayCommandDisabled("relay", principal.User) || engine.relayCommandDisabled("bind", principal.User) {
+				return errors.New("relay: project administrator changed")
+			}
 			if f.Kind == "requests" {
 				request, ok := s.Requests[item.ID]
 				if !ok || request.State != "pending" || bindingValueSnapshot(request) != item.Snapshot {

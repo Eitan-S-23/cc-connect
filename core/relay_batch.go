@@ -307,7 +307,19 @@ func (rm *RelayManager) createBindingBatchRetaining(owner relaypeer.Owner, selec
 			i := relayBindingIntent{Batch: batch.ID, Coordinator: rm.tasks.Node, Source: pair[0], Target: pair[1], Preset: preset, Expires: batch.Created.Add(24 * time.Hour)}
 			i.ID = bindingIntentID(i)
 			batch.Edges = append(batch.Edges, i.ID)
-			s.Edges[i.ID] = relayManagedEdge{Intent: i, Origin: rm.tasks.Node, State: "preview"}
+			edge := relayManagedEdge{Intent: i, Origin: rm.tasks.Node, State: "preview"}
+			if len(forms) > 0 {
+				for _, item := range forms[0].Items {
+					if item.Binding != nil && item.Binding.Target == pair[1] && slices.Contains(forms[0].Selected, item.ID) {
+						if item.Binding.Local != nil {
+							edge.SourceSnapshot = bindingValueSnapshot(*item.Binding.Local)
+						} else {
+							edge.SourceSnapshot = bindingValueSnapshot(*item.Binding.Remote)
+						}
+					}
+				}
+			}
+			s.Edges[i.ID] = edge
 		}
 		s.Batches[batch.ID] = batch
 		return nil
@@ -363,7 +375,11 @@ func (rm *RelayManager) confirmBindingBatch(id string, owner relaypeer.Owner, ca
 				if e.Intent.Source.Node == rm.tasks.Node && rm.localProject(e.Intent.Source.Project) == owner.Project {
 					copy := owner
 					e.SourceOwner = &copy
-					e.SourceSnapshot = rm.bindingSourceSnapshot(e)
+					current := rm.bindingSourceSnapshot(e)
+					if e.SourceSnapshot != "" && e.SourceSnapshot != current {
+						return errors.New("relay: binding changed after permission preview")
+					}
+					e.SourceSnapshot = current
 				}
 			}
 			s.Edges[id] = e
@@ -689,6 +705,12 @@ func (rm *RelayManager) advanceBindingEdge(ctx context.Context, e relayManagedEd
 	}
 	e = current
 	i := e.Intent
+	if e.Origin != rm.tasks.Node {
+		peer, ok := rm.peers.Peer(e.Origin)
+		if !ok || peer.Generation != e.OriginGeneration {
+			return rm.updateManagedEdge(i.ID, func(e *relayManagedEdge) { rm.cancelBindingEdge(e, false) })
+		}
+	}
 	if i.Source.Node == rm.tasks.Node && !e.ReuseChecked {
 		reused, reuseErr := rm.tryReuseBinding(ctx, e)
 		if reuseErr != nil {
@@ -696,12 +718,6 @@ func (rm *RelayManager) advanceBindingEdge(ctx context.Context, e relayManagedEd
 		}
 		if reused {
 			return nil
-		}
-	}
-	if e.Origin != rm.tasks.Node {
-		peer, ok := rm.peers.Peer(e.Origin)
-		if !ok || peer.Generation != e.OriginGeneration {
-			return rm.updateManagedEdge(i.ID, func(e *relayManagedEdge) { rm.cancelBindingEdge(e, false) })
 		}
 	}
 	if i.Source.Node != rm.tasks.Node && i.Target.Node == rm.tasks.Node && !e.TargetReady && (e.Origin != rm.tasks.Node || e.TargetRequested) {
