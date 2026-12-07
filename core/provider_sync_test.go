@@ -6,10 +6,21 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/chenhg5/cc-connect/internal/providersync"
 	"github.com/chenhg5/cc-connect/internal/relaypeer"
 )
+
+type providerSyncRuntimeAgent struct {
+	stubProviderAgent
+	publish func()
+}
+
+func (a *providerSyncRuntimeAgent) SetProviders(providers []ProviderConfig) {
+	a.publish()
+	a.stubProviderAgent.SetProviders(providers)
+}
 
 func TestProviderSyncPairedInstancesRequireSeparateGrantAndDoNotReplay(t *testing.T) {
 	fixtures, _ := newBatchNetwork(t, 2)
@@ -21,6 +32,17 @@ func TestProviderSyncPairedInstancesRequireSeparateGrantAndDoNotReplay(t *testin
 		f.rm.SetInstanceAdmins([]RelayInstanceAdmin{{Project: owner.Project, Platform: owner.Platform, User: owner.User}})
 		for _, e := range []*Engine{f.a, f.b} {
 			project := e.name
+			if i == 1 {
+				e.agent = &providerSyncRuntimeAgent{publish: func() {
+					done := make(chan struct{})
+					go func() { _ = f.rm.peers.Alias(); close(done) }()
+					select {
+					case <-done:
+					case <-time.After(time.Second):
+						t.Error("Provider runtime publication held the peer lock and blocked unrelated Relay state")
+					}
+				}}
+			}
 			e.SetProviderSyncFuncs(&ProviderSyncCallbacks{
 				Inspect: func(q providersync.Query) (*providersync.Match, error) {
 					return &providersync.Match{Project: project, Names: []string{"api-" + project}, Revision: "revision"}, nil
