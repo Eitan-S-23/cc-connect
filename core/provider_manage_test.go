@@ -928,7 +928,7 @@ func TestProviderManageScopedWorkspaceRetirementPreservesUnaffectedWorkspace(t *
 		e *Engine,
 		mainAgent, ws1Agent, ws2Agent *stubProviderAgent,
 		mainSess, ws1Sess, ws2Sess *Session,
-		mainLive, ws1Live, ws2Live *controllableSession,
+		mainLive, ws1Live, ws2Live *controllableAgentSession,
 		mainRetry, ws1Retry, ws2Retry *autoRetryRun,
 	) {
 		t.Helper()

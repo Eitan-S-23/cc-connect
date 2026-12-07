@@ -117,11 +117,6 @@ func (e *Engine) SetProviderManageFuncs(
 	}
 }
 
-// addProviderManageButton appends the Manage APIs entry button to a provider card.
-func (e *Engine) addProviderManageButton(cb *CardBuilder) {
-	cb.Buttons(DefaultBtn(e.providerManageT(MsgProviderManageButton), "cmd:/provider manage"))
-}
-
 // isProviderManageCommand reports whether content targets /provider manage.
 // Used by IsNativeFormCommand so form submissions never fall through to agent prompts.
 func isProviderManageCommand(content string) bool {
@@ -931,7 +926,6 @@ func (e *Engine) renderProviderManageDeleteConfirmForm(id string, snap *Provider
 
 type providerManageScopeState struct {
 	workspaceDir  string
-	agent         Agent
 	sessions      *SessionManager
 	agentAffected bool
 	agentGone     bool
@@ -1111,7 +1105,6 @@ func (e *Engine) publishManagedProviders(result *ProviderManageResult, affected 
 		}
 		scopes = append(scopes, providerManageScopeState{
 			workspaceDir:  workspaceDir,
-			agent:         agent,
 			sessions:      sessions,
 			agentAffected: agentAffected,
 			agentGone:     agentGone,
