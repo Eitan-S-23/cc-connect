@@ -2,6 +2,7 @@ package core
 
 var relaySharingMessages = map[MsgKey]map[Language]string{
 	"sharing_title":             relayWords("File sharing", "文件共享", "檔案共享", "ファイル共有", "Archivos compartidos"),
+	"sharing_retry":             relayWords("Retry this request", "重试原申请", "重試原申請", "同じ申請を再試行", "Reintentar esta solicitud"),
 	"sharing_select_all":        relayWords("Select this scope", "全选当前范围", "全選目前範圍", "この範囲を全選択", "Seleccionar este alcance"),
 	"sharing_clear":             relayWords("Clear selection", "清空选择", "清空選擇", "選択を解除", "Limpiar seleccion"),
 	"sharing_rejected":          relayWords("File access rejected.", "文件共享已拒绝。", "檔案共享已拒絕。", "共有が拒否されました。", "Acceso rechazado."),

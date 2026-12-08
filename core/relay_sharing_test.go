@@ -267,3 +267,49 @@ func TestRelaySharingHomePaginatesAndLegacyCommandOpensWizard(t *testing.T) {
 		t.Fatal(text)
 	}
 }
+
+func TestRelaySharingStalePreviewCannotRestoreRevokedDirectory(t *testing.T) {
+	left, right, owner, _, _ := sharingFixture(t)
+	prepare := func() relaySharingDraft {
+		t.Helper()
+		d, err := left.rm.newSharingDraft(context.Background(), owner, right.rm.tasks.Node)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err = left.rm.previewSharing(owner, &CardFormSubmission{ID: d.ID + ":1", Values: map[string]string{"local": "b", "remote": "b", "direction": "forward", "scope": "project"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	first := prepare()
+	if _, err := left.rm.confirmSharing(context.Background(), owner, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	stale := prepare()
+	left.rm.peersMu.Lock()
+	root := left.rm.remote.Shares[0]
+	left.rm.peersMu.Unlock()
+	if err := left.rm.changeSharedDirectory(root, root.Path, true, "revoke-after-preview"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := left.rm.confirmSharing(context.Background(), owner, stale.ID); err == nil {
+		t.Fatal("stale preview restored revoked access")
+	}
+	left.rm.peersMu.Lock()
+	revoked := left.rm.remote.Shares[0]
+	left.rm.peersMu.Unlock()
+	if !revoked.Revoked {
+		t.Fatal("revoked directory changed")
+	}
+	// Simulate a lost management receipt after the actual share was persisted.
+	retry := prepare()
+	requested := revoked
+	requested.Revoked = false
+	if err := left.rm.installSharingRootsCAS([]relaySharedRoot{requested}, retry.Before, retry.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := left.rm.confirmSharing(context.Background(), owner, retry.ID); err != nil {
+		t.Fatal("lost receipt did not recover same effect", err)
+	}
+}

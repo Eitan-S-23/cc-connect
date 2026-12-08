@@ -39,6 +39,7 @@ type relaySharingReview struct {
 	Revision         int
 	Projects         []string
 	Paths, Snapshots map[string]string
+	Before           map[string]string
 }
 type relaySharingDraft struct {
 	Edit                                                  *relaySharedRoot
@@ -56,6 +57,7 @@ type relaySharingDraft struct {
 	Created                                               time.Time
 	Applied                                               bool
 	RemoteStates                                          map[string]string
+	Before                                                map[string]string
 }
 
 func (rm *RelayManager) sharingAuthority(owner relaypeer.Owner, project, scope string) error {
@@ -219,6 +221,11 @@ func (rm *RelayManager) previewSharing(owner relaypeer.Owner, sub *CardFormSubmi
 			return d, errors.New("relay: selected peer project must confirm its receiving chat and support sharing identities; refresh after upgrading if needed")
 		}
 	}
+	var readers []relaySharingReader
+	for _, name := range d.Remote {
+		readers = append(readers, relaySharingReader{name, d.ReaderGenerations[name]})
+	}
+	d.Before = rm.sharingRootSnapshots(d.Node, d.Scope, d.Local, readers)
 	d.State, d.Revision = "preview", d.Revision+1
 	err = rm.updateManagement(func(s *relayManagementState) error {
 		old := s.Sharing[d.ID]
@@ -235,11 +242,28 @@ func sharingName(scope, project string) string {
 	return scope + "-" + bindingValueSnapshot(project)[:12]
 }
 
-func (rm *RelayManager) installSharingRoots(owner relaypeer.Owner, node, generation, scope string, providers []string, readers []relaySharingReader, roots, rootGenerations map[string]string) error {
+func (rm *RelayManager) sharingRootSnapshots(node, scope string, providers []string, readers []relaySharingReader) map[string]string {
+	rm.peersMu.Lock()
+	defer rm.peersMu.Unlock()
+	result := map[string]string{}
+	for _, provider := range providers {
+		for _, reader := range readers {
+			for _, root := range rm.remote.Shares {
+				if root.Node == node && root.Project == provider && root.Source == reader.Project && root.Name == sharingName(scope, provider) {
+					result[provider+"\x00"+reader.Project] = bindingValueSnapshot(root)
+				}
+			}
+		}
+	}
+	return result
+}
+
+func (rm *RelayManager) installSharingRoots(owner relaypeer.Owner, node, generation, scope string, providers []string, readers []relaySharingReader, roots, rootGenerations, before map[string]string, operation string) error {
 	peer, ok := rm.peers.Peer(node)
 	if !ok || peer.Paused || peer.Generation != generation {
 		return errors.New("relay: sharing connection changed")
 	}
+	var requested []relaySharedRoot
 	for _, provider := range providers {
 		if err := rm.sharingAuthority(owner, provider, scope); err != nil {
 			return err
@@ -254,19 +278,57 @@ func (rm *RelayManager) installSharingRoots(owner relaypeer.Owner, node, generat
 		_ = f.Close()
 		for _, reader := range readers {
 			root := relaySharedRoot{Node: node, Source: reader.Project, Project: provider, Name: sharingName(scope, provider), Path: roots[provider], Scope: scope, ReaderGeneration: reader.Generation, ProviderGeneration: rootGenerations[provider]}
-			if err := rm.addShare(root); err != nil {
-				return err
-			}
-			grant := relaypeer.Scope{Source: reader.Project, Target: provider, BindingID: "share-" + root.Name, Operations: []string{"read"}}
-			peer, _ := rm.peers.Peer(node)
-			if !slices.ContainsFunc(peer.Grants, func(old relaypeer.Scope) bool { return peerScopeID(old) == peerScopeID(grant) }) {
-				if err := rm.peers.EditGrants(node, []relaypeer.Scope{grant}, false, func([]relaypeer.Scope) error { return rm.sharingAuthority(owner, provider, scope) }); err != nil {
-					return err
-				}
+			requested = append(requested, root)
+		}
+	}
+	if err := rm.installSharingRootsCAS(requested, before, operation); err != nil {
+		return err
+	}
+	for _, root := range requested {
+		grant := relaypeer.Scope{Source: root.Source, Target: root.Project, BindingID: "share-" + root.Name, Operations: []string{"read"}}
+		peer, _ := rm.peers.Peer(node)
+		if !slices.ContainsFunc(peer.Grants, func(old relaypeer.Scope) bool { return peerScopeID(old) == peerScopeID(grant) }) {
+			if err := rm.peers.EditGrants(node, []relaypeer.Scope{grant}, false, func([]relaypeer.Scope) error { return rm.sharingAuthority(owner, root.Project, scope) }); err != nil {
+				return errors.New("relay: directory entries saved but read grants are incomplete; retry the original confirmation before changing directories")
 			}
 		}
 	}
 	return nil
+}
+
+func (rm *RelayManager) installSharingRootsCAS(requested []relaySharedRoot, before map[string]string, operation string) error {
+	rm.peersMu.Lock()
+	defer rm.peersMu.Unlock()
+	next := rm.copyRemoteLocked()
+	for _, root := range requested {
+		index := slices.IndexFunc(next.Shares, func(old relaySharedRoot) bool {
+			return old.Node == root.Node && old.Source == root.Source && old.Project == root.Project && old.Name == root.Name
+		})
+		if index >= 0 {
+			old := next.Shares[index]
+			if old.ChangeID == operation {
+				continue
+			}
+			if bindingValueSnapshot(old) != before[root.Project+"\x00"+root.Source] {
+				return errors.New("relay: shared directory changed after preview; reopen the sharing form")
+			}
+			if !old.Revoked && old.Path == root.Path && old.Scope == root.Scope && old.ReaderGeneration == root.ReaderGeneration && old.ProviderGeneration == root.ProviderGeneration {
+				continue
+			}
+			root.Revision, root.ChangeID = relaytask.NewID(), operation
+			next.Shares[index] = root
+		} else {
+			if before[root.Project+"\x00"+root.Source] != "" {
+				return errors.New("relay: shared directory was removed after preview")
+			}
+			if len(next.Shares) >= 128 {
+				return errors.New("relay: share limit reached")
+			}
+			root.Revision, root.ChangeID = relaytask.NewID(), operation
+			next.Shares = append(next.Shares, root)
+		}
+	}
+	return rm.saveRemoteLocked(next)
 }
 
 func (rm *RelayManager) confirmSharing(ctx context.Context, owner relaypeer.Owner, id string) (relaySharingDraft, error) {
@@ -277,7 +339,7 @@ func (rm *RelayManager) confirmSharing(ctx context.Context, owner relaypeer.Owne
 		return relaySharingDraft{}, err
 	}
 	d, ok := state.Sharing[id]
-	if !ok || d.Owner != owner || time.Since(d.Created) > 30*time.Minute {
+	if !ok || d.Owner != owner || d.Intent == nil && time.Since(d.Created) > 30*time.Minute || d.Intent != nil && time.Now().After(d.Intent.Expires) {
 		return d, errors.New("relay: sharing request expired")
 	}
 	if d.State == "draft" {
@@ -297,7 +359,7 @@ func (rm *RelayManager) confirmSharing(ctx context.Context, owner relaypeer.Owne
 		for _, project := range d.Remote {
 			readers = append(readers, relaySharingReader{project, d.ReaderGenerations[project]})
 		}
-		if err := rm.installSharingRoots(owner, d.Node, d.Generation, d.Scope, d.Local, readers, d.Roots, d.RootGenerations); err != nil {
+		if err := rm.installSharingRoots(owner, d.Node, d.Generation, d.Scope, d.Local, readers, d.Roots, d.RootGenerations, d.Before, d.ID); err != nil {
 			return d, err
 		}
 		d.Applied = true
@@ -502,7 +564,7 @@ func (rm *RelayManager) reviewSelectedSharingRequest(owner relaypeer.Owner, id s
 			}
 			roots[project], generations[project] = root, generation
 		}
-		if err := rm.installSharingRoots(owner, r.Origin, r.Intent.Generation, r.Intent.Scope, providers, r.Intent.Readers, roots, generations); err != nil {
+		if err := rm.installSharingRoots(owner, r.Origin, r.Intent.Generation, r.Intent.Scope, providers, r.Intent.Readers, roots, generations, review.Before, id+":"+strconv.Itoa(revision)); err != nil {
 			return err
 		}
 	}

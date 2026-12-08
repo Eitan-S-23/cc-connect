@@ -129,6 +129,9 @@ func (e *Engine) sharingDraftCard(d relaySharingDraft) *Card {
 	if d.State == "preview" {
 		cb.ButtonsEqual(PrimaryBtn(e.i18n.T("relay_confirm"), "cmd:/relay manage share-confirm "+d.ID))
 	}
+	if d.State == "pending" && d.RemoteState == "unknown" {
+		cb.ButtonsEqual(DefaultBtn(e.i18n.T("sharing_retry"), "cmd:/relay manage share-confirm "+d.ID))
+	}
 	return cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_refresh"), "cmd:/relay manage share-status "+d.ID)).ButtonsEqual(DefaultBtn(e.i18n.T("sharing_title"), "cmd:/relay manage share-home")).Build()
 }
 
@@ -166,6 +169,7 @@ func (e *Engine) sharingRequestCard(owner relaypeer.Owner, id string) (*Card, er
 	if len(review.Projects) == 0 {
 		return nil, errors.New("relay: no sharing approvals for this administrator")
 	}
+	review.Before = rm.sharingRootSnapshots(r.Origin, r.Intent.Scope, review.Projects, r.Intent.Readers)
 	r.Revision++
 	review.Revision = r.Revision
 	if r.Reviews == nil {
