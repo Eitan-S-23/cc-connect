@@ -202,6 +202,7 @@ func TestRelaySharingInstanceNeedsRoleAndNativeFilesIncludeReaderGeneration(t *t
 
 func TestRelaySharingInstanceSeparatesDirectoryFromMultipleReaders(t *testing.T) {
 	left, right, owner, _, _ := sharingFixture(t)
+	workflowOwners(right)
 	for _, f := range []*liveFixture{left, right} {
 		f.a.agent = &stubWorkDirAgent{workDir: t.TempDir()}
 		f.command(f.a, f.pa, "a-chat", "/bind here")
