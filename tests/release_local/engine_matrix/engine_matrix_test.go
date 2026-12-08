@@ -190,7 +190,24 @@ func newMatrixEngine(t *testing.T) (*core.Engine, *matrixAgent, *matrixPlatform)
 	platform := &matrixPlatform{}
 	engine := core.NewEngine("release-core", agent, []core.Platform{platform}, t.TempDir()+"/sessions.json", core.LangEnglish)
 	t.Cleanup(func() {
-		engine.Stop()
+		// Receiving a prompt or response precedes the final session save. Wait
+		// for the actual turn to release its lock before deleting its directory.
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			busy := false
+			for _, session := range engine.GetSessions().AllSessions() {
+				busy = busy || session.Busy()
+			}
+			if !busy {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Error("matrix agent turn did not finish before fixture cleanup")
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+		_ = engine.Stop()
 		_ = agent.Stop()
 	})
 	return engine, agent, platform
@@ -299,4 +316,5 @@ func TestUnknownSlashCommandNotifiesThenFallsThroughToAgent(t *testing.T) {
 	if !strings.Contains(records[0].prompt, "/not-a-command keep this request") {
 		t.Fatalf("unknown slash command should fall through to agent, got prompt %q", records[0].prompt)
 	}
+	platform.waitTextContaining(t, "matrix response")
 }
