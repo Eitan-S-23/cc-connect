@@ -146,6 +146,16 @@ func TestRelayDemoExportsNativeCardFixtures(t *testing.T) {
 			t.Fatal(err)
 		}
 		add("share-preview", left.b.sharingDraftCard(share), nil)
+		instance, err := left.rm.newSharingDraft(context.Background(), owner, right.rm.tasks.Node, "instance")
+		if err != nil {
+			t.Fatal(err)
+		}
+		add("instance-form", left.b.sharingDraftCard(instance), nil)
+		instance, err = left.rm.previewSharing(owner, &CardFormSubmission{ID: instance.ID + ":1", Values: map[string]string{"local": "b", "remote": "b", "local_directory": "b", "remote_directory": "b", "direction": "both", "scope": "instance"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		add("instance-preview", left.b.sharingDraftCard(instance), nil)
 		share, err = left.rm.confirmSharing(context.Background(), owner, share.ID)
 		if err != nil {
 			t.Fatal(err)

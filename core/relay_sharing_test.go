@@ -200,6 +200,116 @@ func TestRelaySharingInstanceNeedsRoleAndNativeFilesIncludeReaderGeneration(t *t
 	}
 }
 
+func TestRelaySharingInstanceSeparatesDirectoryFromMultipleReaders(t *testing.T) {
+	left, right, owner, _, _ := sharingFixture(t)
+	for _, f := range []*liveFixture{left, right} {
+		f.a.agent = &stubWorkDirAgent{workDir: t.TempDir()}
+		f.command(f.a, f.pa, "a-chat", "/bind here")
+		f.rm.SetInstanceAdmins([]RelayInstanceAdmin{{Project: owner.Project, Platform: owner.Platform, User: owner.User}})
+	}
+	if err := right.rm.peers.EditGrants(left.rm.tasks.Node, []relaypeer.Scope{{Source: "b", Target: "a", Operations: []string{"request"}}}, false, func([]relaypeer.Scope) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	d, err := left.rm.newSharingDraft(context.Background(), owner, right.rm.tasks.Node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err = left.rm.previewSharing(owner, &CardFormSubmission{ID: d.ID + ":1", Values: map[string]string{"local": "a,b", "remote": "a,b", "local_directory": "b", "remote_directory": "b", "direction": "both", "scope": "instance"}})
+	if err != nil {
+		t.Fatal("one directory must support multiple readers in each direction", err)
+	}
+	if !strings.Contains(left.b.sharingDraftCard(d).RenderText(), "4 directed") {
+		t.Fatal("preview did not count actual directed reader grants")
+	}
+	d, err = left.rm.confirmSharing(context.Background(), owner, d.ID)
+	if err != nil || d.RemoteState != "pending" {
+		t.Fatal("peer directory needs its own approval", d.RemoteState, err)
+	}
+	left.rm.peersMu.Lock()
+	localRoots := append([]relaySharedRoot(nil), left.rm.remote.Shares...)
+	left.rm.peersMu.Unlock()
+	if len(localRoots) != 2 {
+		t.Fatal("directory sources and readers were expanded as a cross product", localRoots)
+	}
+	for _, root := range localRoots {
+		if root.Project != "b" || root.Scope != "instance" || (root.Source != "a" && root.Source != "b") {
+			t.Fatal("unselected directory or reader was granted", root)
+		}
+	}
+	if _, err := right.b.sharingRequestCard(owner, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	state, _ := right.rm.managementSnapshot()
+	if err := right.rm.reviewSharingRequest(owner, d.ID, state.ShareRequests[d.ID].Revision, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, direction := range [][2]*liveFixture{{left, right}, {right, left}} {
+		reader, provider := direction[0], direction[1]
+		for _, source := range []string{"a", "b", "unselected"} {
+			wire := relayWireRequest{Source: source, Target: "b", SourceGeneration: reader.rm.inboxGeneration(source), Share: sharingName("instance", "b"), Path: "review.txt"}
+			var meta relayShareFile
+			err := reader.rm.peers.Call(context.Background(), provider.rm.tasks.Node, "share_open", wire, &meta)
+			if source == "unselected" {
+				if err == nil {
+					t.Fatal("unselected reader gained directory access")
+				}
+				continue
+			}
+			if err != nil {
+				t.Fatal("selected reader cannot open shared directory", source, err)
+			}
+			wire.ID = meta.ID
+			var data []byte
+			if err := reader.rm.peers.Call(context.Background(), provider.rm.tasks.Node, "share_read", wire, &data); err != nil || string(data) != "approved content" {
+				t.Fatal(string(data), err)
+			}
+		}
+	}
+}
+
+func TestRelaySharingInstanceSingleDirectionIgnoresUnusedFields(t *testing.T) {
+	for _, mode := range []string{"forward", "reverse"} {
+		t.Run(mode, func(t *testing.T) {
+			left, right, owner, _, _ := sharingFixture(t)
+			if _, err := left.rm.newSharingDraft(context.Background(), owner, right.rm.tasks.Node, "instance"); err == nil {
+				t.Fatal("project administrator opened an instance sharing form")
+			}
+			left.rm.SetInstanceAdmins([]RelayInstanceAdmin{{Project: owner.Project, Platform: owner.Platform, User: owner.User}})
+			home, err := left.b.sharingHome(owner)
+			if err != nil || !strings.Contains(home.RenderText(), "Share instance directory") {
+				t.Fatal("instance sharing entry missing", err)
+			}
+			d, err := left.rm.newSharingDraft(context.Background(), owner, right.rm.tasks.Node, "instance")
+			if err != nil {
+				t.Fatal(err)
+			}
+			fields := map[string]CardFormField{}
+			for _, element := range left.b.sharingDraftCard(d).Elements {
+				if form, ok := element.(CardForm); ok {
+					for _, field := range form.Fields {
+						fields[field.Name] = field
+					}
+				}
+			}
+			if !fields["local"].Multi || !fields["remote"].Multi || fields["local_directory"].Multi || len(fields["remote_directory"].Options) == 0 {
+				t.Fatal("directory and reader selectors are not separate")
+			}
+			values := map[string]string{"direction": mode, "scope": "instance", "remote": "b", "local_directory": "b"}
+			if mode == "reverse" {
+				values = map[string]string{"direction": mode, "scope": "instance", "local": "b", "remote_directory": "b"}
+			}
+			d, err = left.rm.previewSharing(owner, &CardFormSubmission{ID: d.ID + ":1", Values: values})
+			if err != nil {
+				t.Fatal("unused direction required a selection", err)
+			}
+			d, err = left.rm.confirmSharing(context.Background(), owner, d.ID)
+			if err != nil || (mode == "forward" && (!d.Applied || d.Intent != nil)) || (mode == "reverse" && (d.Applied || d.Intent == nil)) {
+				t.Fatal("unused direction was applied", d, err)
+			}
+		})
+	}
+}
+
 func TestRelaySharingIndependentReviewersKeepSelectionSnapshots(t *testing.T) {
 	left, right, owner, _, _ := sharingFixture(t)
 	a, b := workflowOwners(right)

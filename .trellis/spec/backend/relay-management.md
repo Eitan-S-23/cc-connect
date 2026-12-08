@@ -30,6 +30,14 @@ instance authority and selects one local directory. Current reader projects are
 expanded explicitly; future projects are excluded. Read-operation grants are
 distinct from the concrete shared roots and never grant task execution.
 
+Instance sharing has an explicit entry. Each directory source is a single
+project identity, selected separately from the multiple readers on that node.
+In both directions, the local directory grants the remote reader set; the
+remote directory request names the local reader set. Irrelevant fields are
+ignored for a single direction. Previews and limits count actual directed
+relations, not the cross product of two independent reader lists. The receiving
+instance administrator still reviews the directory before any reverse grant.
+
 Bidirectional sharing persists its local effect and a separate remote request.
 Only the remote owner may review its actual local directories and approve its
 side. Incoming requests are authenticated, scoped, bounded and idempotent by

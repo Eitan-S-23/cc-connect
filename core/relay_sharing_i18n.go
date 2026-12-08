@@ -2,6 +2,12 @@ package core
 
 var relaySharingMessages = map[MsgKey]map[Language]string{
 	"sharing_title":             relayWords("File sharing", "文件共享", "檔案共享", "ファイル共有", "Archivos compartidos"),
+	"sharing_instance_new":      relayWords("Share instance directory", "设置实例共享", "設定實例共享", "インスタンス共有", "Compartir directorio de instancia"),
+	"sharing_local_readers":     relayWords("Readers here", "本实例读取项目", "本實例讀取專案", "こちらの閲覧対象", "Lectores locales"),
+	"sharing_remote_readers":    relayWords("Readers on peer", "对端读取项目", "對端讀取專案", "相手側の閲覧対象", "Lectores remotos"),
+	"sharing_local_directory":   relayWords("Local directory source", "本地目录来源项目", "本機目錄來源專案", "こちらの共有元", "Proyecto del directorio local"),
+	"sharing_remote_directory":  relayWords("Peer directory source", "对端目录来源项目", "對端目錄來源專案", "相手側の共有元", "Proyecto del directorio remoto"),
+	"sharing_instance_fields":   relayWords("Each providing instance shares one directory, initially from the selected project. Outward sharing uses the local directory and peer readers; requesting files uses the peer directory and local readers. Both directions use all four selections. Unused fields may be empty.", "每个提供实例共享一个目录，初始目录取自所选项目。向外共享填写本地目录来源和对端读取项目；申请文件填写对端目录来源和本地读取项目；双向填写全部四项。未使用的项可留空。", "每個提供實例共享一個目錄，初始取自所選專案。向外共享填本機目錄與對端讀取者；申請填對端目錄與本機讀取者；雙向填全部四項。未使用項可留空。", "提供側は一つのディレクトリを共有します。公開はローカル共有元と相手側閲覧者、申請は相手側共有元とローカル閲覧者、双方向は全項目を選びます。不要な項目は空欄にできます。", "Cada instancia comparte un directorio del proyecto elegido. Compartir usa directorio local y lectores remotos; solicitar usa directorio remoto y lectores locales. Ambas direcciones usan las cuatro selecciones. Los campos no utilizados pueden quedar vacios."),
 	"sharing_retry":             relayWords("Retry this request", "重试原申请", "重試原申請", "同じ申請を再試行", "Reintentar esta solicitud"),
 	"sharing_select_all":        relayWords("Select this scope", "全选当前范围", "全選目前範圍", "この範囲を全選択", "Seleccionar este alcance"),
 	"sharing_clear":             relayWords("Clear selection", "清空选择", "清空選擇", "選択を解除", "Limpiar seleccion"),
@@ -20,7 +26,7 @@ var relaySharingMessages = map[MsgKey]map[Language]string{
 	"sharing_project":           relayWords("Project directories", "项目目录共享", "專案目錄共享", "プロジェクトのディレクトリ", "Directorios de proyecto"),
 	"sharing_instance":          relayWords("Instance directory (admin)", "实例目录共享（管理员）", "實例目錄共享（管理員）", "インスタンス共有（管理者）", "Directorio de instancia (admin)"),
 	"sharing_all_readers":       relayWords("Select all current peer projects", "全选对端现有项目", "全選對端現有專案", "現在の相手側対象を全選択", "Todos los proyectos actuales del par"),
-	"sharing_count":             relayWords("%d project pairs per selected direction.", "每个所选方向展开为%d组项目关系。", "每個所選方向展開為%d組專案關係。", "選択した方向ごとに%d組の関係。", "%d pares por direccion seleccionada."),
+	"sharing_count":             relayWords("%d directed file-access relationships in this request.", "本次申请共展开为%d条有向文件访问关系。", "本次申請共展開為%d條有向檔案存取關係。", "今回の申請は合計%d件の方向別アクセス関係です。", "%d relaciones dirigidas de acceso a archivos en esta solicitud."),
 	"sharing_local_applied":     relayWords("Local directory sharing applied.", "本地提供的目录共享已生效。", "本機提供的目錄共享已生效。", "こちらの共有を適用しました。", "Uso compartido local aplicado."),
 	"sharing_pending":           relayWords("Peer directory owner approval pending.", "等待对端目录所属方审批。", "等待對端目錄所屬方核准。", "相手側の所有者による承認待ち。", "Esperando al propietario remoto."),
 	"sharing_approved":          relayWords("Peer approved its selected directories.", "对端已批准所选目录。", "對端已核准所選目錄。", "相手側が対象ディレクトリを承認しました。", "El par aprobo sus directorios."),

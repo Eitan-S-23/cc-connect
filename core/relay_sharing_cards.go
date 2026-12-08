@@ -24,6 +24,9 @@ func (e *Engine) sharingHome(owner relaypeer.Owner, requestedPage ...int) (*Card
 	sort.Slice(peers, func(i, j int) bool { return peers[i].Alias < peers[j].Alias })
 	for _, peer := range peers {
 		rows = append(rows, row{"0:" + peer.Alias, "", e.i18n.T("sharing_new") + " · " + peer.Alias, "cmd:/relay manage share-new " + peer.Node})
+		if rm.instanceAuthority(owner) {
+			rows = append(rows, row{"0:" + peer.Alias + ":instance", "", e.i18n.T("sharing_instance_new") + " · " + peer.Alias, "cmd:/relay manage share-new " + peer.Node + " instance"})
+		}
 	}
 	state, err := rm.managementSnapshot()
 	if err != nil {
@@ -94,12 +97,19 @@ func (e *Engine) sharingDraftCard(d relaySharingDraft) *Card {
 		for _, name := range d.RemoteOffered {
 			remote = append(remote, CardSelectOption{Text: name + "@" + e.relayManager.peerDisplayName(d.Node), Value: name})
 		}
-		return cb.Form(CardForm{ID: d.ID + ":" + strconv.Itoa(d.Revision), StackButtons: true, Fields: []CardFormField{
+		fields := []CardFormField{
 			{Name: "local", Label: e.i18n.T("sharing_local_projects"), Multi: true, Options: local, DefaultValue: strings.Join(d.Local, ",")},
 			{Name: "remote", Label: e.i18n.T("sharing_remote_projects"), Multi: true, Options: remote, DefaultValue: strings.Join(d.Remote, ",")},
 			{Name: "direction", Label: e.i18n.T("relay_direction"), DefaultValue: d.Mode, Options: []CardSelectOption{{Text: e.i18n.T("sharing_forward"), Value: "forward"}, {Text: e.i18n.T("sharing_reverse"), Value: "reverse"}, {Text: e.i18n.T("sharing_both"), Value: "both"}}},
-			{Name: "scope", Label: e.i18n.T("sharing_scope"), DefaultValue: d.Scope, Options: []CardSelectOption{{Text: e.i18n.T("sharing_project"), Value: "project"}, {Text: e.i18n.T("sharing_instance"), Value: "instance"}}},
-		}, Submit: PrimaryBtn(e.i18n.T("relay_preview"), "cmd:/relay manage share-preview"), Cancel: DefaultBtn(e.i18n.T("relay_back"), "cmd:/relay manage share-home"), ExtraSubmits: []CardButton{DefaultBtn(e.i18n.T("sharing_all_readers"), "cmd:/relay manage share-all")}}).Build()
+			{Name: "scope", Label: e.i18n.T("sharing_scope"), DefaultValue: d.Scope, Options: []CardSelectOption{{Text: e.i18n.T(MsgKey("sharing_" + d.Scope)), Value: d.Scope}}},
+		}
+		if d.Scope == "instance" {
+			cb.Note(e.i18n.T("sharing_instance_fields"))
+			fields[0].Label = e.i18n.T("sharing_local_readers")
+			fields[1].Label = e.i18n.T("sharing_remote_readers")
+			fields = append(fields, CardFormField{Name: "local_directory", Label: e.i18n.T("sharing_local_directory"), Options: local, DefaultValue: d.LocalDirectory}, CardFormField{Name: "remote_directory", Label: e.i18n.T("sharing_remote_directory"), Options: remote, DefaultValue: d.RemoteDirectory})
+		}
+		return cb.Form(CardForm{ID: d.ID + ":" + strconv.Itoa(d.Revision), StackButtons: true, Fields: fields, Submit: PrimaryBtn(e.i18n.T("relay_preview"), "cmd:/relay manage share-preview"), Cancel: DefaultBtn(e.i18n.T("relay_back"), "cmd:/relay manage share-home"), ExtraSubmits: []CardButton{DefaultBtn(e.i18n.T("sharing_all_readers"), "cmd:/relay manage share-all")}}).Build()
 	}
 	if d.Edit != nil {
 		cb.Markdown(d.Edit.Project + " → " + d.Edit.Source + "@" + e.relayManager.peerDisplayName(d.Edit.Node))
@@ -109,18 +119,30 @@ func (e *Engine) sharingDraftCard(d relaySharingDraft) *Card {
 			cb.Markdown(d.Edit.Path + " → " + d.Candidate).Note(e.i18n.T("sharing_directory_confirm"))
 		}
 	} else {
-		cb.Markdown(e.i18n.T(MsgKey("sharing_" + d.Mode))).Markdown(e.i18n.Tf("sharing_count", len(d.Local)*len(d.Remote)))
-		for _, project := range d.Local {
+		cb.Markdown(e.i18n.T(MsgKey("sharing_" + d.Mode))).Markdown(e.i18n.Tf("sharing_count", d.sharingPairCount()))
+		for _, project := range d.localProviders() {
 			cb.Markdown(project + "@" + e.i18n.T("relay_local") + " · " + d.Roots[project])
 		}
-		cb.Markdown(strings.Join(d.Remote, ", ") + "@" + e.relayManager.peerDisplayName(d.Node))
+		if d.Mode != "reverse" {
+			for _, project := range d.Remote {
+				cb.Markdown("→ " + project + "@" + e.relayManager.peerDisplayName(d.Node))
+			}
+		}
+		if d.Mode != "forward" {
+			for _, project := range d.remoteProviders() {
+				cb.Markdown(e.i18n.T("sharing_remote_directory") + ": " + project + "@" + e.relayManager.peerDisplayName(d.Node))
+			}
+			for _, project := range d.Local {
+				cb.Markdown("→ " + project + "@" + e.i18n.T("relay_local"))
+			}
+		}
 		if d.Applied {
 			cb.Note(e.i18n.T("sharing_local_applied"))
 		}
 		if d.RemoteState != "" {
 			cb.Note(e.i18n.T(MsgKey("sharing_" + d.RemoteState)))
 		}
-		for _, project := range d.Remote {
+		for _, project := range d.remoteProviders() {
 			if status := d.RemoteStates[project]; status != "" {
 				cb.Markdown(project + "@" + e.relayManager.peerDisplayName(d.Node) + " · " + e.i18n.T(MsgKey("sharing_"+status)))
 			}
@@ -241,7 +263,7 @@ func (e *Engine) sharingAction(ctx context.Context, owner relaypeer.Owner, actio
 	}
 	switch action {
 	case "share-new":
-		d, err := rm.newSharingDraft(ctx, owner, args[0])
+		d, err := rm.newSharingDraft(ctx, owner, args[0], args[1:]...)
 		if err != nil {
 			return nil, err
 		}
