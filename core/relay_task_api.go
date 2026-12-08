@@ -39,6 +39,12 @@ func (s *APIServer) handleRelayTask(w http.ResponseWriter, r *http.Request) {
 		result, err = s.relay.QueryTask(req.From, req.Session, req.ID)
 	case "stop":
 		result, err = s.relay.StopTask(req.From, req.Session, req.ID)
+		if task, ok := result.(*relaytask.Task); err == nil && ok && s.relay.taskOperationAllowed(task, "query") != nil {
+			result = struct {
+				ID    string `json:"id"`
+				State string `json:"state"`
+			}{task.ID, task.State}
+		}
 	case "ack":
 		_, err = s.relay.QueryTask(req.From, req.Session, req.ID)
 		if err == nil {

@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"encoding/json"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -94,5 +96,33 @@ func TestRelaySingleSubmissionDenyStopsDispatchWithoutRemovingBinding(t *testing
 	}
 	if sameLiveExecutionLink(*f.rm.selectionBindings(a)[0].Local, *before.Local) {
 		t.Fatal("submission deny did not revoke active execution")
+	}
+}
+
+func TestRelayStopDoesNotRevealBlockedQueryResults(t *testing.T) {
+	f := newLiveFixture(t)
+	f.setup()
+	a, _ := workflowOwners(f)
+	if err := f.rm.ensureTasks(); err != nil {
+		t.Fatal(err)
+	}
+	before := f.rm.selectionBindings(a)[0]
+	batch := relayBindingBatch{ID: "query-deny", Owner: a, Toggles: []relayBindingToggle{{Before: before, Operation: "query", Denied: true}}}
+	if err := f.rm.applyBindingToggles(&batch); err != nil {
+		t.Fatal(err)
+	}
+	task, err := f.rm.tasks.Allocate(relaytask.Request{SourceProject: "a", TargetProject: "b", TargetNode: f.rm.tasks.Node, Message: "private request"}, relaytask.Route{Project: "a", Session: a.Session, Platform: "test", User: "admin"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.rm.tasks.Update(task.ID, func(task *relaytask.Task) error { task.State = "completed"; task.Text = "PRIVATE_RESULT"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	api := &APIServer{relay: f.rm}
+	request, _ := json.Marshal(map[string]string{"from": "a", "session_key": a.Session, "task_id": task.ID, "operation": "stop"})
+	w := httptest.NewRecorder()
+	api.handleRelayTask(w, httptest.NewRequest("POST", "/relay/task", strings.NewReader(string(request))))
+	if w.Code != 200 || strings.Contains(w.Body.String(), "PRIVATE_RESULT") || !strings.Contains(w.Body.String(), task.ID) {
+		t.Fatal(w.Code, w.Body.String())
 	}
 }

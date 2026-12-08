@@ -37,6 +37,8 @@ type remoteBinding struct {
 type relaySharedRoot struct {
 	Node, Source, Project, Name, Path, Revision string
 	Scope, ReaderGeneration, ProviderGeneration string
+	ChangeID                                    string
+	Revoked                                     bool
 }
 type remoteState struct {
 	Bindings map[string]map[string]remoteBinding

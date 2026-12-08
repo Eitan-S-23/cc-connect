@@ -328,7 +328,7 @@ func (rm *RelayManager) addShare(share relaySharedRoot) error {
 	next := rm.copyRemoteLocked()
 	for i, v := range next.Shares {
 		if v.Node == share.Node && v.Source == share.Source && v.Project == share.Project && v.Name == share.Name {
-			if filepath.Clean(v.Path) == filepath.Clean(share.Path) && v.Scope == share.Scope && v.ReaderGeneration == share.ReaderGeneration && v.ProviderGeneration == share.ProviderGeneration {
+			if !v.Revoked && filepath.Clean(v.Path) == filepath.Clean(share.Path) && v.Scope == share.Scope && v.ReaderGeneration == share.ReaderGeneration && v.ProviderGeneration == share.ProviderGeneration {
 				return nil
 			}
 			share.Revision = relaytask.NewID()

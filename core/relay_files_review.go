@@ -35,7 +35,7 @@ func (rm *RelayManager) handlePeerShare(ctx context.Context, c *relaypeer.Connec
 	rm.peersMu.Lock()
 	var authorized []relaySharedRoot
 	for _, share := range rm.remote.Shares {
-		if share.Node == c.Node && share.Source == req.Source && share.Project == req.Target && (share.ReaderGeneration == "" || share.ReaderGeneration == req.SourceGeneration) {
+		if !share.Revoked && share.Node == c.Node && share.Source == req.Source && share.Project == req.Target && (share.ReaderGeneration == "" || share.ReaderGeneration == req.SourceGeneration) {
 			authorized = append(authorized, share)
 		}
 	}

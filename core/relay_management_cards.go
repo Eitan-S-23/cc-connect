@@ -259,7 +259,7 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 	switch action {
 	case "share-home", "share-new", "share-preview", "share-all", "share-confirm", "share-status", "share-request", "share-approve", "share-reject", "share-directory", "share-dir-preview":
 		card, err = e.sharingAction(ctx, owner, action, args[1:], msg.Form)
-	case "setup-inject", "setup-view", "setup-status", "setup-cancel":
+	case "setup-inject", "setup-view", "setup-status", "setup-cancel", "setup-new":
 		card, err = e.relaySetupAction(ctx, owner, action, args[1:])
 	case "inbox-check":
 		card = NewCard().Title(e.i18n.T("relay_inbox_confirm_button"), "blue").Markdown(e.i18n.T("relay_inbox_confirm_help")).ButtonsEqual(PrimaryBtn(e.i18n.T("relay_confirm"), "cmd:/relay manage inbox-confirm")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build()

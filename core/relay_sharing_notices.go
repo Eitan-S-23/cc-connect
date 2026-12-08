@@ -52,6 +52,9 @@ func (rm *RelayManager) deliverSharingNotices() {
 	defer cancel()
 	count := 0
 	for id, request := range state.ShareRequests {
+		if request.Canonical != "" {
+			continue
+		}
 		if time.Now().After(request.Intent.Expires) || sharingAggregate(request.States) != "pending" {
 			continue
 		}

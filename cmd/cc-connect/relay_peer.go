@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -116,17 +114,13 @@ func runRelayFiles(kind string, args []string) {
 		return
 	}
 	if len(args) == 0 {
-		fmt.Println("Usage: cc-connect relay artifact export|get --task ID [--file PATH]\n       cc-connect relay share list|stat|read --to PROJECT@NODE --share NAME --path RELATIVE [--output NEW_FILE]")
+		fmt.Println("Usage: cc-connect relay artifact export|get --task ID [--file PATH]\n       cc-connect relay share --help")
 		return
 	}
 	op := args[0]
 	fs := flag.NewFlagSet("relay "+kind+" "+op, flag.ContinueOnError)
 	task := fs.String("task", "", "Explicit task ID")
 	path := fs.String("file", "", "Absolute artifact source file")
-	relpath := fs.String("path", ".", "Path relative to the authorized share")
-	target := fs.String("to", "", "Bound project@node")
-	share := fs.String("share", "", "Authorized share name")
-	output := fs.String("output", "", "New output file for share read")
 	project := fs.String("from", os.Getenv("CC_PROJECT"), "Local project")
 	session := fs.String("session-key", os.Getenv("CC_SESSION_KEY"), "Local session")
 	dir := fs.String("data-dir", "", "Daemon data directory")
@@ -137,72 +131,11 @@ func runRelayFiles(kind string, args []string) {
 		relayFatal(errors.New("source project and session required"))
 	}
 	req := map[string]any{"project": *project, "session_key": *session, "task_id": *task, "operation": op, "path": *path}
-	if kind == "artifact" {
-		if *task == "" || op != "get" && op != "export" {
-			relayFatal(errors.New("artifact requires export|get and --task"))
-		}
-		if op == "export" && !filepath.IsAbs(*path) {
-			relayFatal(errors.New("export requires an absolute --file"))
-		}
-	} else {
-		if *target == "" || *share == "" {
-			relayFatal(errors.New("share requires --to and --share"))
-		}
-		if op != "list" && op != "stat" && op != "read" {
-			relayFatal(errors.New("share supports list, stat, read"))
-		}
-		req["operation"] = "share_" + op
-		req["target"] = *target
-		req["share"] = *share
-		req["path"] = *relpath
+	if kind != "artifact" || *task == "" || op != "get" && op != "export" {
+		relayFatal(errors.New("artifact requires export|get and --task"))
 	}
-	if kind == "share" && op == "read" {
-		if *output == "" {
-			relayFatal(errors.New("share read requires --output"))
-		}
-		// Download fixed bytes: opening the share first creates one immutable snapshot.
-		req["operation"] = "share_open"
-		b, err := relayJSON(*dir, "/relay/files", req)
-		if err != nil {
-			relayFatal(err)
-		}
-		var meta struct {
-			ID, SHA256 string
-			Size       int64
-		}
-		if err = json.Unmarshal(b, &meta); err != nil {
-			relayFatal(err)
-		}
-		if meta.Size < 0 || meta.Size > 64<<20 {
-			relayFatal(errors.New("share size limit"))
-		}
-		req["operation"] = "share_read"
-		req["file_id"] = meta.ID
-		var data bytes.Buffer
-		for int64(data.Len()) < meta.Size {
-			req["offset"] = data.Len()
-			b, err = relayJSON(*dir, "/relay/files", req)
-			if err != nil {
-				relayFatal(err)
-			}
-			var chunk []byte
-			if err = json.Unmarshal(b, &chunk); err != nil {
-				relayFatal(err)
-			}
-			if len(chunk) == 0 || int64(data.Len()+len(chunk)) > meta.Size {
-				relayFatal(errors.New("invalid share chunk"))
-			}
-			data.Write(chunk)
-		}
-		sum := sha256.Sum256(data.Bytes())
-		if hex.EncodeToString(sum[:]) != meta.SHA256 {
-			relayFatal(errors.New("share digest mismatch"))
-		}
-		if err = writeRelayOutput(*output, data.Bytes()); err != nil {
-			relayFatal(err)
-		}
-		fmt.Println("Saved:", *output)
-		return
+	if op == "export" && !filepath.IsAbs(*path) {
+		relayFatal(errors.New("export requires an absolute --file"))
 	}
 	b, err := relayJSON(*dir, "/relay/files", req)
 	if err != nil {

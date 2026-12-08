@@ -12,6 +12,7 @@ import (
 
 	"github.com/chenhg5/cc-connect/internal/relayfiles"
 	"github.com/chenhg5/cc-connect/internal/relaypeer"
+	"github.com/chenhg5/cc-connect/internal/relaytask"
 )
 
 func sharingFixture(t *testing.T) (*liveFixture, *liveFixture, relaypeer.Owner, string, string) {
@@ -53,13 +54,27 @@ func TestRelaySharingBothDirectionsRequiresIndependentOwnerApproval(t *testing.T
 	if err := left.rm.peers.Call(context.Background(), right.rm.tasks.Node, "share_discover", wire, &names); err != nil || len(names) != 0 {
 		t.Fatal("forward confirmation granted reverse files", names, err)
 	}
-	if _, err := right.b.sharingRequestCard(owner, d.ID); err != nil {
+	duplicate := *d.Intent
+	duplicate.ID = relaytask.NewID()
+	var duplicateStatus map[string]string
+	if err := left.rm.peers.Call(context.Background(), right.rm.tasks.Node, "sharing_request", duplicate, &duplicateStatus); err != nil {
 		t.Fatal(err)
 	}
+	beforeApproval, _ := right.rm.managementSnapshot()
+	if beforeApproval.ShareRequests[duplicate.ID].Canonical != d.ID {
+		t.Fatal("same request created another approval")
+	}
+	right.command(right.b, right.pb, "b-chat", "/relay manage share-request "+d.ID)
 	state, _ := right.rm.managementSnapshot()
 	request := state.ShareRequests[d.ID]
+	if request.Revision == 0 || !strings.Contains(strings.Join(right.pb.getSent(), "\n"), "review.txt") && !strings.Contains(strings.Join(right.pb.getSent(), "\n"), "Review file access") {
+		t.Fatal("native review command did not render the approval")
+	}
 	if err := right.rm.reviewSharingRequest(owner, d.ID, request.Revision, true); err != nil {
 		t.Fatal(err)
+	}
+	if err := left.rm.peers.Call(context.Background(), right.rm.tasks.Node, "sharing_status", duplicate, &duplicateStatus); err != nil || duplicateStatus["b"] != "approved" {
+		t.Fatal("duplicate progress lost canonical outcome", duplicateStatus, err)
 	}
 	wire.Share, wire.Path = sharingName("project", "b"), "review.txt"
 	var meta relayShareFile
@@ -132,6 +147,9 @@ func TestRelaySharingDirectoryPreviewPreservesScopeUntilConfirmed(t *testing.T) 
 	left.rm.peersMu.Unlock()
 	if after.Path != child || after.Revision == before.Revision {
 		t.Fatal(after)
+	}
+	if err := left.rm.changeSharedDirectory(before, child, false, id); err != nil {
+		t.Fatal("lost journal receipt could not recover the original effect", err)
 	}
 	if _, err := left.rm.files.Read(shareFileOwner(right.rm.tasks.Node, after), meta.ID, 0); err == nil {
 		t.Fatal("old handle survived changed directory")

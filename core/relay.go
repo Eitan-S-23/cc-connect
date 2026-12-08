@@ -45,6 +45,7 @@ type RelayManager struct {
 	setupMu               sync.Mutex
 	sharingMu             sync.Mutex
 	setupRun              string
+	setupCursor           int
 	management            relayManagementState
 	managementLoaded      bool
 	managementErr         error

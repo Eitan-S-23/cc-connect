@@ -5,6 +5,7 @@ func relayWords(en, zh, tw, ja, es string) map[Language]string {
 }
 
 var relayManagementMessages = map[MsgKey]map[Language]string{
+	"relay_setup_new":                     relayWords("Prepare another request", "新建说明申请", "新增說明申請", "別の説明申請を作成", "Preparar otra solicitud"),
 	"relay_setup_title":                   relayWords("Relay instructions", "Relay 使用说明", "Relay 使用說明", "Relay の使い方", "Instrucciones de Relay"),
 	"relay_setup_inject":                  relayWords("Teach this Agent", "注入 Relay 说明", "注入 Relay 說明", "Agent に説明を送信", "Informar al Agent"),
 	"relay_setup_view":                    relayWords("View instructions", "查看说明", "檢視說明", "説明を見る", "Ver instrucciones"),

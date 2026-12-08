@@ -16,6 +16,7 @@ import (
 const relaySetupVersion = "relay-guide-1"
 
 type relaySetupOperation struct {
+	Next                                                           string
 	ID, State, Run, SessionID, AgentSessionID, Workspace, Snapshot string
 	Owner                                                          relaypeer.Owner
 	Created, Updated                                               time.Time
@@ -155,6 +156,34 @@ func (e *Engine) relaySetupAction(ctx context.Context, owner relaypeer.Owner, ac
 	if err != nil {
 		return nil, err
 	}
+	if action == "setup-new" {
+		_, _, _, session, _, _, _, workspace, err := rm.setupContext(owner)
+		if err != nil {
+			return nil, err
+		}
+		fresh := relaySetupOperation{ID: relaytask.NewID(), State: "draft", Owner: owner, SessionID: session.ID, AgentSessionID: session.GetAgentSessionID(), Workspace: workspace, Snapshot: rm.setupSnapshot(owner), Created: time.Now(), Updated: time.Now()}
+		err = rm.updateManagement(func(s *relayManagementState) error {
+			parent := s.Setups[op.ID]
+			if parent.Owner != owner || parent.State == "queued" || parent.State == "submitted" {
+				return errors.New("relay: current instruction must finish before creating another")
+			}
+			if parent.Next != "" {
+				op = s.Setups[parent.Next]
+				return nil
+			}
+			if len(s.Setups) >= 256 {
+				return errors.New("relay: instruction history limit reached")
+			}
+			parent.Next = fresh.ID
+			s.Setups[parent.ID] = parent
+			s.Setups[fresh.ID] = fresh
+			op = fresh
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
 	if action == "setup-inject" || action == "setup-cancel" {
 		err = rm.updateManagement(func(s *relayManagementState) error {
 			op = s.Setups[op.ID]
@@ -210,6 +239,12 @@ func (e *Engine) relaySetupAction(ctx context.Context, owner relaypeer.Owner, ac
 	if op.State == "queued" || op.State == "draft" {
 		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_cancel"), "cmd:/relay manage setup-cancel "+op.ID))
 	}
+	if op.State == "draft" {
+		cb.ButtonsEqual(PrimaryBtn(e.i18n.T("relay_setup_inject"), "cmd:/relay manage setup-inject "+op.ID))
+	}
+	if op.State != "draft" && op.State != "queued" && op.State != "submitted" {
+		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_setup_new"), "cmd:/relay manage setup-new "+op.ID))
+	}
 	return cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_refresh"), "cmd:/relay manage setup-status "+op.ID)).ButtonsEqual(DefaultBtn(e.i18n.T("relay_setup_view"), "cmd:/relay manage setup-view "+op.ID)).ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build(), nil
 }
 
@@ -253,7 +288,9 @@ func (rm *RelayManager) pollRelaySetups() {
 		}
 	}
 	sort.Slice(ids, func(i, j int) bool { return state.Setups[ids[i]].Created.Before(state.Setups[ids[j]].Created) })
-	for _, id := range ids[:min(4, len(ids))] {
+	for range min(4, len(ids)) {
+		id := ids[rm.setupCursor%len(ids)]
+		rm.setupCursor++
 		rm.dispatchRelaySetup(state.Setups[id])
 	}
 }

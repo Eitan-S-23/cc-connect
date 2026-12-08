@@ -24,6 +24,7 @@ type relaySharingIntent struct {
 	Expires                       time.Time
 }
 type relaySharingRequest struct {
+	Canonical  string
 	Revision   int
 	ReviewedBy relaypeer.Owner
 	Intent     relaySharingIntent
@@ -347,6 +348,9 @@ func (rm *RelayManager) handleSharingControl(c *relaypeer.Connection, operation 
 	if operation == "sharing_capabilities" {
 		return struct{ Version int }{1}, nil
 	}
+	if operation != "sharing_request" && operation != "sharing_status" {
+		return nil, errors.New("relay: unknown sharing operation")
+	}
 	var intent relaySharingIntent
 	if json.Unmarshal(data, &intent) != nil || !validProviderSyncID(intent.ID) || intent.Generation != peer.Generation {
 		return nil, errors.New("relay: invalid sharing request")
@@ -361,6 +365,9 @@ func (rm *RelayManager) handleSharingControl(c *relaypeer.Connection, operation 
 		}
 		if operation == "sharing_request" && bindingValueSnapshot(existing.Intent) != bindingValueSnapshot(intent) {
 			return nil, errors.New("relay: sharing request content changed")
+		}
+		if existing.Canonical != "" {
+			return state.ShareRequests[existing.Canonical].States, nil
 		}
 		return existing.States, nil
 	}
@@ -397,11 +404,24 @@ func (rm *RelayManager) handleSharingControl(c *relaypeer.Connection, operation 
 			}
 			request = old
 		} else {
+			for oldID, old := range s.ShareRequests {
+				if old.Canonical == "" && old.Origin == c.Node && time.Now().Before(old.Intent.Expires) && sharingAggregate(old.States) == "pending" && sharingIntentScope(old.Intent) == sharingIntentScope(intent) {
+					request.Canonical = oldID
+					request.States = old.States
+					break
+				}
+			}
 			s.ShareRequests[intent.ID] = request
 		}
 		return nil
 	})
 	return request.States, err
+}
+
+func sharingIntentScope(intent relaySharingIntent) string {
+	intent.ID = ""
+	intent.Expires = time.Time{}
+	return bindingValueSnapshot(intent)
 }
 
 func (rm *RelayManager) reviewSharingRequest(owner relaypeer.Owner, id string, revision int, approve bool) error {
@@ -414,6 +434,9 @@ func (rm *RelayManager) reviewSharingRequest(owner relaypeer.Owner, id string, r
 	r, ok := state.ShareRequests[id]
 	if !ok || time.Now().After(r.Intent.Expires) {
 		return errors.New("relay: sharing request expired")
+	}
+	if r.Canonical != "" {
+		return errors.New("relay: review the original linked sharing request")
 	}
 	if r.Revision != revision || r.ReviewedBy != owner {
 		return errors.New("relay: sharing approval preview changed; reopen it")

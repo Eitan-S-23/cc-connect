@@ -161,4 +161,15 @@ func TestRelaySetupCancelledQueueCannotBeReactivatedByOldButton(t *testing.T) {
 	if setupTestOperation(t, f).State != "cancelled" || f.agent.starts.Load() != 0 {
 		t.Fatal("old button replayed cancelled instruction")
 	}
+	for range 2 {
+		f.command(f.b, f.pb, "b-chat", "/relay manage setup-new "+op.ID)
+	}
+	state, err := f.rm.managementSnapshot()
+	if err != nil || len(state.Setups) != 2 {
+		t.Fatal("duplicate new-request callback", len(state.Setups), err)
+	}
+	next := state.Setups[state.Setups[op.ID].Next]
+	if next.State != "draft" || f.agent.starts.Load() != 0 {
+		t.Fatal("new instruction submitted without explicit injection")
+	}
 }

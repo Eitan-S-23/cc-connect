@@ -29,6 +29,9 @@ func (e *Engine) sharingHome(owner relaypeer.Owner) (*Card, error) {
 	}
 	var ids []string
 	for id, r := range state.ShareRequests {
+		if r.Canonical != "" {
+			continue
+		}
 		for project, status := range r.States {
 			if status == "pending" && rm.sharingAuthority(owner, project, r.Intent.Scope) == nil {
 				ids = append(ids, id)
@@ -49,6 +52,9 @@ func (e *Engine) sharingHome(owner relaypeer.Owner) (*Card, error) {
 	roots := append([]relaySharedRoot(nil), rm.remote.Shares...)
 	rm.peersMu.Unlock()
 	for _, root := range roots {
+		if root.Revoked {
+			continue
+		}
 		if rm.sharingAuthority(owner, root.Project, root.Scope) != nil {
 			continue
 		}
@@ -112,6 +118,13 @@ func (e *Engine) sharingRequestCard(owner relaypeer.Owner, id string) (*Card, er
 	r, ok := state.ShareRequests[id]
 	if !ok || time.Now().After(r.Intent.Expires) {
 		return nil, errors.New("relay: sharing request expired")
+	}
+	if r.Canonical != "" {
+		id = r.Canonical
+		r = state.ShareRequests[id]
+		if time.Now().After(r.Intent.Expires) {
+			return nil, errors.New("relay: original sharing request expired")
+		}
 	}
 	cb := NewCard().Title(e.i18n.T("sharing_review"), "blue").Note(e.i18n.T("sharing_help"))
 	count := 0
@@ -334,28 +347,41 @@ func (rm *RelayManager) confirmShareDirectory(owner relaypeer.Owner, d relayShar
 	if err := rm.sharingAuthority(owner, root.Project, root.Scope); err != nil {
 		return d, err
 	}
-	rm.peersMu.Lock()
-	current := slices.Contains(rm.remote.Shares, root)
-	rm.peersMu.Unlock()
-	if !current {
-		return d, errors.New("relay: shared directory changed after preview")
-	}
-	if d.Revoke {
-		rm.peersMu.Lock()
-		next := rm.copyRemoteLocked()
-		next.Shares = slices.DeleteFunc(next.Shares, func(s relaySharedRoot) bool { return s == root })
-		err := rm.saveRemoteLocked(next)
-		rm.peersMu.Unlock()
+	if !d.Revoke {
+		f, err := relayfiles.OpenStrict(d.Candidate, ".", true)
 		if err != nil {
 			return d, err
 		}
-	} else {
-		root.Path = d.Candidate
-		if err := rm.addShare(root); err != nil {
-			return d, err
-		}
+		_ = f.Close()
+	}
+	if err := rm.changeSharedDirectory(root, d.Candidate, d.Revoke, d.ID); err != nil {
+		return d, err
 	}
 	d.State = "complete"
 	err := rm.updateManagement(func(s *relayManagementState) error { s.Sharing[d.ID] = d; return nil })
 	return d, err
+}
+
+func (rm *RelayManager) changeSharedDirectory(before relaySharedRoot, path string, revoke bool, operation string) error {
+	rm.peersMu.Lock()
+	defer rm.peersMu.Unlock()
+	next := rm.copyRemoteLocked()
+	for index, current := range next.Shares {
+		if current.Node != before.Node || current.Source != before.Source || current.Project != before.Project || current.Name != before.Name {
+			continue
+		}
+		if current.ChangeID == operation {
+			return nil
+		}
+		if current != before {
+			return errors.New("relay: shared directory changed after preview")
+		}
+		current.Revision, current.ChangeID, current.Revoked = relaytask.NewID(), operation, revoke
+		if !revoke {
+			current.Path = path
+		}
+		next.Shares[index] = current
+		return rm.saveRemoteLocked(next)
+	}
+	return errors.New("relay: shared directory no longer exists")
 }
