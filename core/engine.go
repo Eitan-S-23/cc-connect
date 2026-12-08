@@ -4174,7 +4174,8 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 	if agent != e.agent {
 		agentOverride = agent
 	}
-	state := e.getOrCreateInteractiveStateWith(interactiveKey, p, msg.ReplyCtx, session, sessions, agentOverride, ccSessionKey)
+	preserveConversation := turn != nil && (turn.request.Preset == "" || turn.request.Preset == RelayFullAccess)
+	state := e.getOrCreateInteractiveStateWithPolicy(interactiveKey, p, msg.ReplyCtx, session, sessions, agentOverride, ccSessionKey, preserveConversation)
 	// Preserve the previous turn's recipient until its reader relinquishes ownership.
 	e.stopUnsolicitedReader(state)
 
@@ -4210,6 +4211,9 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 		message := e.i18n.T(MsgFailedToStartAgentSession)
 		if state.startError != nil {
 			message += "\n" + e.i18n.Tf(MsgError, state.startError)
+			if turn != nil {
+				_ = turn.finish("", state.startError, false)
+			}
 		}
 		e.reply(p, msg.ReplyCtx, message)
 		attention := e.newAttentionTurn(state, msg.ReplyCtx, turnStart)
@@ -4475,6 +4479,10 @@ func adoptPendingFromPlaceholder(existing, newState *interactiveState) {
 // When agentOverride is non-nil it is used instead of e.agent to start the session.
 // ccSessionKey, when non-empty, is used for CC_SESSION_KEY env injection; otherwise sessionKey is used.
 func (e *Engine) getOrCreateInteractiveStateWith(sessionKey string, p Platform, replyCtx any, session *Session, sessions *SessionManager, agentOverride Agent, ccSessionKey string) *interactiveState {
+	return e.getOrCreateInteractiveStateWithPolicy(sessionKey, p, replyCtx, session, sessions, agentOverride, ccSessionKey, false)
+}
+
+func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Platform, replyCtx any, session *Session, sessions *SessionManager, agentOverride Agent, ccSessionKey string, preserveConversation bool) *interactiveState {
 	// /stop removes the state from the map immediately but tears the process
 	// down in the background. Wait that teardown out *before* taking the lock:
 	// spawning now would start a second process on the same agent session ID
@@ -4523,6 +4531,12 @@ func (e *Engine) getOrCreateInteractiveStateWith(sessionKey string, p Platform, 
 	agent := e.agent
 	if agentOverride != nil {
 		agent = agentOverride
+	}
+	failResume := func() *interactiveState {
+		failed := &interactiveState{platform: p, replyCtx: replyCtx, agent: agent, eventsNeedResync: true, busySession: session, startError: errors.New(e.i18n.T("relay_resume_unavailable"))}
+		adoptPendingFromPlaceholder(e.interactiveStates[sessionKey], failed)
+		e.interactiveStates[sessionKey] = failed
+		return failed
 	}
 
 	ccKey := sessionKey
@@ -4591,6 +4605,9 @@ func (e *Engine) getOrCreateInteractiveStateWith(sessionKey string, p Platform, 
 	// resume a conversation that has nothing to do with this project.
 	if startSessionID != "" {
 		if validator, ok := agent.(SessionIDValidator); ok && !validator.ValidateSessionID(e.ctx, startSessionID) {
+			if preserveConversation {
+				return failResume()
+			}
 			slog.Warn("session ID does not belong to this project, clearing it",
 				"session_key", sessionKey, "invalid_session_id", startSessionID)
 			session.SetAgentSessionID("", agent.Name())
@@ -4602,7 +4619,15 @@ func (e *Engine) getOrCreateInteractiveStateWith(sessionKey string, p Platform, 
 	// (close reported a kill failure, timed out, or we gave up waiting for it).
 	// Starting fresh loses this conversation's history, but resuming would put
 	// two live agents on one transcript — both replying, both calling tools.
-	if startSessionID != "" && (!closeSettled || e.consumeUnsafeResume(sessionKey)) {
+	if startSessionID != "" && preserveConversation {
+		e.closingMu.Lock()
+		unsafe := e.unsafeResume[sessionKey]
+		e.closingMu.Unlock()
+		if !closeSettled || unsafe {
+			return failResume()
+		}
+	}
+	if startSessionID != "" && !preserveConversation && (!closeSettled || e.consumeUnsafeResume(sessionKey)) {
 		slog.Warn("previous agent process not confirmed dead, starting a fresh session instead of resuming",
 			"session_key", sessionKey, "abandoned_session_id", startSessionID)
 		session.SetAgentSessionID("", agent.Name())
@@ -4616,6 +4641,9 @@ func (e *Engine) getOrCreateInteractiveStateWith(sessionKey string, p Platform, 
 	agentSession, err := startSessionForRecovery(e.ctx, agent, session, startSessionID)
 	startElapsed := time.Since(startAt)
 	if err != nil {
+		if preserveConversation && startSessionID != "" {
+			return failResume()
+		}
 		// If resume/continue failed, try a fresh session as fallback.
 		if startSessionID != "" && (!errors.Is(err, ErrSessionResumeUnsafe) || session.hasRecoveryContext()) && (!session.wasRecovered() || session.hasRecoveryContext()) {
 			slog.Error("session resume failed, falling back to fresh session",

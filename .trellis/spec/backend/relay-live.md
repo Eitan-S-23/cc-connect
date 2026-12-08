@@ -46,6 +46,12 @@ or cancels. Accepted tasks use the target's normal output path and permission
 policy, not legacy auto-approval. A final-turn callback returns only the
 delegated result, before any later queued user turn changes routing.
 
+Current-conversation delegation must preserve a saved agent session ID. An
+invalid workspace/session, unsafe resume, or failed resume terminates the task
+with an explicit error. Do not clear the ID or retry with a fresh conversation.
+An inbox that has never acquired an agent session may initialize its first one.
+Ordinary chat and explicitly isolated restricted tasks retain their own policy.
+
 The project reservation covers target notification delivery, but the session
 lock is acquired only after delivery succeeds. During delivery, new user turns
 receive a busy response rather than entering a queue with no processor.

@@ -18,6 +18,9 @@ events, and assert actual target output before producing the final EventResult.
 - Authorization: group/unknown private metadata, missing/non-admin actors,
   allowlists and revoked roles fail closed, including card callbacks.
 - Persistence failure: runtime state and links remain unchanged.
+- Original-session failure: wrong-workspace validation and backend resume errors
+  finish delegated tasks explicitly, preserve the saved ID and never retry with
+  an empty ID. Keep valid resume and first-use inbox journeys passing.
 - Delayed inbox delivery: new user turns are rejected without queueing; both
   successful and failed delivery leave the next normal turn free of stale input.
 - Legacy relay tests continue to pass with default off.

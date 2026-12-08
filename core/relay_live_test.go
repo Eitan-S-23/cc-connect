@@ -232,6 +232,59 @@ func runLivePrivateJourney(t *testing.T) {
 	}
 }
 
+type liveResumeFailureAgent struct {
+	*liveTestAgent
+	valid bool
+}
+
+func (a *liveResumeFailureAgent) ValidateSessionID(context.Context, string) bool { return a.valid }
+func (a *liveResumeFailureAgent) StartSession(ctx context.Context, id string) (AgentSession, error) {
+	if id != "" {
+		a.starts.Add(1)
+		return nil, errors.New("saved transcript unavailable")
+	}
+	return a.liveTestAgent.StartSession(ctx, id)
+}
+
+func TestRelayLivePreservesUnavailableOriginalConversation(t *testing.T) {
+	for _, valid := range []bool{false, true} {
+		name := "invalid-workspace"
+		if valid {
+			name = "resume-failed"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newLiveFixture(t)
+			f.setup()
+			agent := &liveResumeFailureAgent{liveTestAgent: f.agent, valid: valid}
+			f.b.agent = agent
+			session := f.b.sessions.GetOrCreateActive("test:b-chat:admin")
+			session.SetAgentSessionID("original-conversation", agent.Name())
+			done := f.send()
+			select {
+			case result := <-done:
+				if result.err == nil || !strings.Contains(result.err.Error(), "no new conversation") {
+					t.Fatalf("expected explicit resume failure, got %+v", result)
+				}
+			case prompt := <-f.as.prompts:
+				t.Fatalf("task started in a fresh conversation: %q", prompt)
+			case <-time.After(3 * time.Second):
+				t.Fatal("resume failure did not finish the task")
+			}
+			liveWait(t, func() bool { return !session.Busy() })
+			if got := session.GetAgentSessionID(); got != "original-conversation" {
+				t.Fatalf("saved identity changed to %q", got)
+			}
+			var wantStarts int32
+			if valid {
+				wantStarts = 1
+			}
+			if got := agent.starts.Load(); got != wantStarts {
+				t.Fatalf("start attempts = %d, want %d without a fresh retry", got, wantStarts)
+			}
+		})
+	}
+}
+
 func TestRelayLiveRejectsBusyAcrossAllSessionManagers(t *testing.T) {
 	for _, kind := range []string{"normal", "workspace", "side", "closing", "legacy"} {
 		t.Run(kind, func(t *testing.T) {
