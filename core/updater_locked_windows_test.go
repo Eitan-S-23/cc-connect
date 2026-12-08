@@ -21,6 +21,7 @@ func TestWindowsUpgradeWithMappedLegacyBackup(t *testing.T) {
 	}
 	dir := t.TempDir()
 	target := filepath.Join(dir, "bot.exe")
+	legacy := target + ".old"
 	ready := filepath.Join(dir, "ready")
 	self, err := os.Executable()
 	if err != nil {
@@ -30,10 +31,12 @@ func TestWindowsUpgradeWithMappedLegacyBackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(target, image, 0o700); err != nil {
+	if err := os.WriteFile(legacy, image, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	helper := exec.Command(target, "-test.run=^TestWindowsUpgradeWithMappedLegacyBackup$")
+	// Start the historical backup directly. Renaming a newly launched executable
+	// can race Windows loader/scanner handles before the updater is exercised.
+	helper := exec.Command(legacy, "-test.run=^TestWindowsUpgradeWithMappedLegacyBackup$")
 	helper.Env = append(os.Environ(), "CC_UPDATE_LOCK_HELPER=1", "CC_UPDATE_LOCK_READY="+ready)
 	if err := helper.Start(); err != nil {
 		t.Fatal(err)
@@ -49,13 +52,10 @@ func TestWindowsUpgradeWithMappedLegacyBackup(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if err := os.Rename(target, target+".old"); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.WriteFile(target, image, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(target + ".old"); err == nil {
+	if err := os.Remove(legacy); err == nil {
 		t.Fatal("fixture did not retain a mapped legacy backup")
 	}
 	if err := replaceBinaryAt(target, image, os.Rename); err != nil {

@@ -21,6 +21,11 @@
   copies and a bounded history; fail explicitly if occupancy exhausts it.
 - Windows process tests must run on Windows, including scheduled-task/Python
   launcher fixtures. Cross-compilation and RestartCh mocks are insufficient.
+  For occupied legacy-backup tests, launch the real helper from the `.old`
+  filename and prove it cannot be removed before exercising the updater. Avoid
+  a setup-only rename of a freshly launched executable: Windows can temporarily
+  deny that rename before the actual regression assertion is reached. Run the
+  same fixture on pre-fix source and require the specific upgrade failure.
   Cover both a replacement that exits before readiness and one that stays alive
   to report an activation failure. Migration fixtures must bind to the real task
   and live process ancestry before stopping it.
