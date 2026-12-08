@@ -24,6 +24,10 @@ events, and assert actual target output before producing the final EventResult.
 - Delayed inbox delivery: new user turns are rejected without queueing; both
   successful and failed delivery leave the next normal turn free of stale input.
 - Legacy relay tests continue to pass with default off.
+- Configured Claude stores: a project HOME or CLAUDE_CONFIG_DIR must remain
+  resumable after Stop. Verify Provider/session override precedence, inherited
+  and relative config paths, and reject other homes/workspaces. Listing, history
+  and deletion must use the same store without touching a supervisor decoy.
 - `TestLifecycle_UsesRegisteredPlatformIdentity` checks the actual Feishu/Lark
   constructor with cards enabled and disabled, including disconnect/reconnect
   and shutdown callbacks. Assert object identity, not only the platform name.

@@ -60,6 +60,8 @@ jobs:
         run: bash .github/relay-workflow-regression.sh
       - name: Prove unavailable conversations cannot silently start fresh
         run: bash .github/relay-resume-regression.sh
+      - name: Prove project-specific Claude sessions remain resumable after Stop
+        run: bash .github/claude-session-store-regression.sh
       - name: Verify provider editing and batch removal through native callbacks
         run: bash .github/ci-command.sh provider-management go test -race -tags 'goolm,no_web' -count=1 -timeout 2m ./core ./config ./platform/feishu -run 'Test(Provider|EditProjectProvider|DeleteProjectProviders|InspectProjectProviders|EditAgyProvider)'
       - name: Verify project creation and native authorization workflow

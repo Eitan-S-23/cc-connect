@@ -471,17 +471,12 @@ func (a *Agent) SetPlatformPrompt(prompt string) {
 // engine calls this and — on a false return — clears the ID and starts a
 // fresh session instead of reloading the wrong conversation.
 func (a *Agent) ValidateSessionID(_ context.Context, sessionID string) bool {
-	if sessionID == "" {
-		return false
-	}
-	homeDir, err := os.UserHomeDir()
+	file, err := a.sessionFile(sessionID)
 	if err != nil {
 		return false
 	}
-	a.mu.RLock()
-	workDir := a.workDir
-	a.mu.RUnlock()
-	return validateSessionIDInProject(homeDir, workDir, sessionID)
+	info, err := os.Stat(file)
+	return err == nil && info.Mode().IsRegular()
 }
 
 // validateSessionIDInProject checks whether sessionID has a .jsonl file
@@ -554,20 +549,10 @@ func (a *Agent) StartSession(ctx context.Context, sessionID string) (core.AgentS
 }
 
 func (a *Agent) ListSessions(ctx context.Context) ([]core.AgentSessionInfo, error) {
-	homeDir, err := os.UserHomeDir()
+	projectDir, err := a.sessionProjectDir()
 	if err != nil {
-		return nil, fmt.Errorf("claudecode: cannot determine home dir: %w", err)
+		return nil, err
 	}
-
-	a.mu.RLock()
-	workDir := a.workDir
-	a.mu.RUnlock()
-	absWorkDir, err := filepath.Abs(workDir)
-	if err != nil {
-		return nil, fmt.Errorf("claudecode: resolve work_dir: %w", err)
-	}
-
-	projectDir := findProjectDir(homeDir, absWorkDir)
 	if projectDir == "" {
 		return nil, nil
 	}
@@ -611,22 +596,10 @@ func (a *Agent) ListSessions(ctx context.Context) ([]core.AgentSessionInfo, erro
 }
 
 func (a *Agent) DeleteSession(_ context.Context, sessionID string) error {
-	homeDir, err := os.UserHomeDir()
+	path, err := a.sessionFile(sessionID)
 	if err != nil {
-		return fmt.Errorf("claudecode: cannot determine home dir: %w", err)
+		return err
 	}
-	a.mu.RLock()
-	workDir := a.workDir
-	a.mu.RUnlock()
-	absWorkDir, err := filepath.Abs(workDir)
-	if err != nil {
-		return fmt.Errorf("claudecode: resolve work_dir: %w", err)
-	}
-	projectDir := findProjectDir(homeDir, absWorkDir)
-	if projectDir == "" {
-		return fmt.Errorf("session not found")
-	}
-	path := filepath.Join(projectDir, sessionID+".jsonl")
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		return fmt.Errorf("session file not found: %s", sessionID)
 	}
@@ -715,20 +688,10 @@ func stripXMLTags(s string) string {
 
 // GetSessionHistory reads the Claude Code JSONL transcript and returns user/assistant messages.
 func (a *Agent) GetSessionHistory(ctx context.Context, sessionID string, limit int) ([]core.HistoryEntry, error) {
-	homeDir, err := os.UserHomeDir()
+	path, err := a.sessionFile(sessionID)
 	if err != nil {
 		return nil, err
 	}
-	a.mu.RLock()
-	workDir := a.workDir
-	a.mu.RUnlock()
-	absWorkDir, _ := filepath.Abs(workDir)
-	projectDir := findProjectDir(homeDir, absWorkDir)
-	if projectDir == "" {
-		return nil, fmt.Errorf("claudecode: project dir not found")
-	}
-
-	path := filepath.Join(projectDir, sessionID+".jsonl")
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("claudecode: open session file: %w", err)
@@ -1524,7 +1487,11 @@ func encodeClaudeProjectKey(absPath string) string {
 // handling, slash direction), so we try multiple key candidates and fall back to
 // scanning the projects directory.
 func findProjectDir(homeDir, absWorkDir string) string {
-	projectsBase := filepath.Join(homeDir, ".claude", "projects")
+	return findProjectDirInConfigDir(filepath.Join(homeDir, ".claude"), absWorkDir)
+}
+
+func findProjectDirInConfigDir(configDir, absWorkDir string) string {
+	projectsBase := filepath.Join(configDir, "projects")
 
 	// Build candidate keys: different ways Claude Code might encode the path.
 	// Primary encoding: Claude Code's actual algorithm (non-ASCII → "-")

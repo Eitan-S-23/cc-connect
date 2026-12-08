@@ -52,6 +52,13 @@ with an explicit error. Do not clear the ID or retry with a fresh conversation.
 An inbox that has never acquired an agent session may initialize its first one.
 Ordinary chat and explicitly isolated restricted tasks retain their own policy.
 
+Claude validation, listing, deletion and history lookup must use the child's
+effective session store: inherited environment, project environment, active
+Provider environment, then injected session environment. CLAUDE_CONFIG_DIR takes
+precedence over the platform home variable; relative paths resolve from the
+agent work directory. Never fall back to the supervisor's store after an explicit
+project store fails. Session paths remain scoped to the current workspace.
+
 The project reservation covers target notification delivery, but the session
 lock is acquired only after delivery succeeds. During delivery, new user turns
 receive a busy response rather than entering a queue with no processor.
