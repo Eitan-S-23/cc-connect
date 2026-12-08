@@ -52,6 +52,8 @@ jobs:
         run: bash .github/setup-release-tools.sh go
       - name: Validate formatting
         run: test -z "$(gofmt -l core/relay*.go core/display*.go core/updater.go core/updater_retry_test.go core/streaming.go internal/relaypeer/*.go internal/relaytask/*.go agent/codex/*.go core/session.go core/cuj_test.go core/engine.go core/i18n.go core/auto_retry.go core/webhook.go core/interfaces.go core/message.go core/notify.go config/config.go config/config_test.go platform/feishu/relay_live_test.go platform/feishu/rich_update_test.go platform/feishu/feishu.go cmd/cc-connect/main.go)"
+      - name: Verify bounded draft publication recovery
+        run: python3 -B .github/publish-fork-release-test.py
       - name: Verify delegation, legacy relay and platform callbacks
         run: bash .github/ci-command.sh relay-contracts go test -race -tags 'goolm,no_web' -count=1 -timeout 5m ./core ./platform/feishu ./config ./internal/relaypeer ./internal/relaytask ./agent/codex ./agent/claudecode -run 'Test(Relay|CUJ_Relay|PrivateChat|ConfigRelay|Update|Rich|Display|Pairing)'
       - name: Verify file review, stdout ranges and complete task messages
@@ -62,6 +64,8 @@ jobs:
         run: bash .github/relay-approval-regression.sh
       - name: Prove instance directories support independent reader selections
         run: bash .github/relay-sharing-regression.sh
+      - name: Prove parameterized sharing approvals retain native form submissions
+        run: bash .github/relay-sharing-form-regression.sh
       - name: Prove native form regression fails before the fix
         run: bash .github/native-form-regression.sh
       - name: Prove conversation continuity regression and verify management workflows

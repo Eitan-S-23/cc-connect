@@ -180,6 +180,11 @@ original route, with a stable delivery identifier and bounded retries.
 Feishu. Unknown form submissions produce visible rejection and never enter a
 model turn. Test through rendered card -> Feishu callback -> ReceiveMessage;
 testing the handler alone cannot catch a discarded Engine form.
+Parameterized sharing review actions include exactly a valid request ID and
+positive review revision. The shared classifier must recognize these bounded
+actions so approve/reject/all/clear retain form identity and selected projects.
+Test the rendered adapter callback and the Engine's form dispatch separately;
+calling reviewSelectedSharingRequest directly cannot prove either boundary.
 
 The instance selector precedes the project multiselect. Refresh/filter/paging
 submit the current page before fetching; filtering covers the whole catalog.

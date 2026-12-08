@@ -439,3 +439,41 @@ func TestRelaySharingStalePreviewCannotRestoreRevokedDirectory(t *testing.T) {
 		t.Fatal("lost receipt did not recover same effect", err)
 	}
 }
+
+func TestRelaySharingReviewFormReachesEngineAndApprovesOnlySelection(t *testing.T) {
+	left, right, owner, _, _ := sharingFixture(t)
+	workflowOwners(right)
+	right.a.agent = &stubWorkDirAgent{workDir: t.TempDir()}
+	right.command(right.a, right.pa, "a-chat", "/bind here")
+	if err := right.rm.peers.EditGrants(left.rm.tasks.Node, []relaypeer.Scope{{Source: "b", Target: "a", Operations: []string{"request"}}}, false, func([]relaypeer.Scope) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	peer, _ := left.rm.peers.Peer(right.rm.tasks.Node)
+	intent := relaySharingIntent{ID: relaytask.NewID(), Source: "b", Scope: "project", Generation: peer.Generation, Providers: []string{"a", "b"}, Readers: []relaySharingReader{{"b", left.rm.inboxGeneration("b")}}, Expires: time.Now().Add(time.Hour)}
+	var status map[string]string
+	if err := left.rm.peers.Call(context.Background(), right.rm.tasks.Node, "sharing_request", intent, &status); err != nil {
+		t.Fatal(err)
+	}
+	card, err := right.b.sharingRequestCard(owner, intent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var form CardForm
+	for _, element := range card.Elements {
+		if value, ok := element.(CardForm); ok {
+			form = value
+		}
+	}
+	right.b.ReceiveMessage(right.pb, &Message{Platform: "test", SessionKey: owner.Session, UserID: owner.User, Content: strings.TrimPrefix(form.Submit.Value, "cmd:"), Form: &CardFormSubmission{ID: form.ID, Values: map[string]string{"projects": "b"}}, ReplyCtx: liveTestContext{owner.Session, true}})
+	liveWait(t, func() bool {
+		state, _ := right.rm.managementSnapshot()
+		return state.ShareRequests[intent.ID].States["b"] == "approved"
+	})
+	state, _ := right.rm.managementSnapshot()
+	if state.ShareRequests[intent.ID].States["a"] != "pending" {
+		t.Fatal("unselected directory received approval")
+	}
+	if right.agent.starts.Load() != 0 {
+		t.Fatal("sharing form entered model conversation")
+	}
+}

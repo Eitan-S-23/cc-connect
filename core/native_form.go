@@ -1,5 +1,10 @@
 package core
 
+import (
+	"strconv"
+	"strings"
+)
+
 const (
 	MsgNativeFormInvalid MsgKey = "native_form_invalid"
 	MsgNativeFormPending MsgKey = "native_form_pending"
@@ -27,6 +32,23 @@ func IsNativeFormCommand(command string) bool {
 		"/relay manage bulk-preview", "/relay manage bulk-next", "/relay manage bulk-previous", "/relay manage bulk-all", "/relay manage bulk-select-all", "/relay manage bulk-clear",
 		"/relay manage select-refresh", "/relay manage select-previous",
 		"/relay manage select-next", "/relay manage select-filter":
+		return true
+	default:
+		return isSharingReviewFormCommand(command)
+	}
+}
+
+func isSharingReviewFormCommand(command string) bool {
+	args := strings.Fields(command)
+	if len(args) != 5 || args[0] != "/relay" || args[1] != "manage" || !validProviderSyncID(args[3]) {
+		return false
+	}
+	version, err := strconv.Atoi(args[4])
+	if err != nil || version < 1 {
+		return false
+	}
+	switch args[2] {
+	case "share-approve", "share-reject", "share-review-all", "share-review-clear":
 		return true
 	default:
 		return false

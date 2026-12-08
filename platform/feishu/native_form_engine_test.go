@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/chenhg5/cc-connect/core"
+	"github.com/chenhg5/cc-connect/internal/relaytask"
 	"github.com/larksuite/oapi-sdk-go/v3/event/dispatcher/callback"
 )
 
@@ -239,5 +240,35 @@ func TestRelayNativeFormEngine_UnknownFormNeverEntersConversation(t *testing.T) 
 	}
 	if f.agent.session.turns.Load() != 0 {
 		t.Fatal("unknown form reached the model")
+	}
+}
+
+func TestRelaySharingReviewNativeCallbackPreservesFormIdentityAndSelection(t *testing.T) {
+	f := newNativeFormFixture(t)
+	id := relaytask.NewID()
+	for _, action := range []string{"share-approve", "share-reject", "share-review-all", "share-review-clear"} {
+		command := "/relay manage " + action + " " + id + " 3"
+		if !core.IsNativeFormCommand(command) {
+			t.Fatal("parameterized sharing review was not recognized as a form", action)
+		}
+		received := make(chan *core.Message, 1)
+		f.p.handler = func(_ core.Platform, message *core.Message) {
+			received <- message
+			message.ReplyCtx.(replyContext).formResult <- cardFormResult{card: core.NewCard().Title("Reviewed", "blue").Build()}
+		}
+		card := core.NewCard().Form(core.CardForm{ID: id + ":3", Fields: []core.CardFormField{{Name: "projects", Multi: true, Options: []core.CardSelectOption{{Text: "a@peer", Value: "a"}, {Text: "b@peer", Value: "b"}}}}, Submit: core.PrimaryBtn("Review", "cmd:"+command), Cancel: core.DefaultBtn("Back", "cmd:/relay manage share-home")}).Build()
+		response := f.click(t, nativeFormJSON(t, renderCardMap(card, f.key)), command, map[string]any{"projects": []any{"b"}})
+		if response.Card == nil {
+			t.Fatal("review callback failed", response.Toast)
+		}
+		message := <-received
+		if message.Form == nil || message.Form.ID != id+":3" || message.Form.Values["projects"] != "b" || message.Content != command || message.UserID != "admin-a" || message.SessionKey != f.key {
+			t.Fatal("review lost actor, saved form, or selected project")
+		}
+	}
+	for _, command := range []string{"/relay manage share-approve", "/relay manage share-approve " + id + " 0", "/relay manage share-approve " + id + " 1 extra", "/relay manage arbitrary " + id + " 1"} {
+		if core.IsNativeFormCommand(command) {
+			t.Fatal("invalid parameterized form accepted", command)
+		}
 	}
 }
