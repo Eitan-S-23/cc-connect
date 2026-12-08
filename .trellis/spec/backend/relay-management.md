@@ -22,6 +22,20 @@ transport contracts and the release-first gate continue to apply.
 
 ## 3. Contracts
 
+`/relay setup` and the home instruction button create a durable, bounded setup
+operation owned by the exact verified chat administrator. It pins the active
+local and Agent session IDs, workspace, guide version and binding/peer snapshot.
+The worker waits for the session lock and rechecks these fields before dispatch;
+it never calls GetOrCreateActive or rotates the session. Engine startup uses the
+same strict resume policy as full Relay, without falling back to a fresh session.
+No memory file is written and no other project receives a model request.
+Submitted operations from a previous process become unknown and are not replayed.
+Only a real terminal Agent response containing the exact operation-specific
+acknowledgement confirms reading; platform sends and synthetic events do not.
+Setup turns bypass automatic retry because submission may already have occurred.
+Validation covers command-to-Agent-to-status, duplicate/cancel buttons, busy
+queues, changed sessions/bindings/administrators, missing histories and restart.
+
 Current user-approved workflow (2026-12-07) supersedes the older full-session and
 forward-only reuse rules below. Full collaboration resumes the receiver's active
 conversation and keeps its tool policy. Only readonly/workspace retain isolated

@@ -606,6 +606,7 @@ type queuedMessage struct {
 
 // interactiveState tracks a running interactive agent session and its permission state.
 type interactiveState struct {
+	activeSetup  *relaySetupDelivery
 	agentSession AgentSession
 	startError   error // startup failure retained for the user-facing receipt
 	// busySession is the core.Session whose busy lock guards the in-flight
@@ -4142,6 +4143,9 @@ func (e *Engine) processInteractiveMessage(p Platform, msg *Message, session *Se
 // busy lock; it must be passed to every session.Unlock of this turn (custom 2026-09-12).
 func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session *Session, agent Agent, sessions *SessionManager, interactiveKey string, workspaceDir string, ccSessionKey string, lockGen uint64) {
 	turn := msg.relayTurn
+	if msg.relaySetup != nil {
+		defer msg.relaySetup.finish(session, "", false)
+	}
 	if turn != nil {
 		defer func() { _ = turn.finish("", fmt.Errorf("%s", e.i18n.T(MsgRelayLiveInterrupted)), false) }()
 	}
@@ -4175,6 +4179,7 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 		agentOverride = agent
 	}
 	preserveConversation := turn != nil && (turn.request.Preset == "" || turn.request.Preset == RelayFullAccess)
+	preserveConversation = preserveConversation || msg.relaySetup != nil
 	state := e.getOrCreateInteractiveStateWithPolicy(interactiveKey, p, msg.ReplyCtx, session, sessions, agentOverride, ccSessionKey, preserveConversation)
 	// Preserve the previous turn's recipient until its reader relinquishes ownership.
 	e.stopUnsolicitedReader(state)
@@ -4203,6 +4208,7 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 	state.attentionStopSilent = false
 	state.currentTurnUserMessageTimeMs = msg.UserMessageTimeMs
 	state.activeRelayTurn = turn
+	state.activeSetup = msg.relaySetup
 	state.mu.Unlock()
 	stopRecallMonitor := e.startMessageRecallMonitor(interactiveKey)
 	defer stopRecallMonitor()
@@ -4287,6 +4293,9 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 	// Send until the prompt turn finishes (e.g. ACP session/prompt); they may emit
 	// EventPermissionRequest while blocked — the event loop must run in parallel.
 	if err := turn.dispatch(); err != nil {
+		return
+	}
+	if msg.relaySetup != nil && !msg.relaySetup.valid(session, sessions) {
 		return
 	}
 	sendDone := make(chan error, 1)
@@ -6539,6 +6548,13 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 					return err
 				}
 				relayDeliveryStarted = true
+			}
+			state.mu.Lock()
+			setup := state.activeSetup
+			state.activeSetup = nil
+			state.mu.Unlock()
+			if setup != nil {
+				setup.finish(session, baseResponse, !event.Synthetic)
 			}
 
 			if !isSilent {

@@ -42,6 +42,8 @@ type RelayManager struct {
 	managementMu          sync.Mutex
 	managementPollMu      sync.Mutex
 	managementNoticeMu    sync.Mutex
+	setupMu               sync.Mutex
+	setupRun              string
 	management            relayManagementState
 	managementLoaded      bool
 	managementErr         error

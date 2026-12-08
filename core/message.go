@@ -430,6 +430,7 @@ type Message struct {
 	ExtraContent string              // platform-enriched content (e.g. location text, reply quote) prepended for the agent
 	OnAccepted   func()              // called once when the engine accepts this message for an agent turn
 	relayTurn    *relayTurn          // immutable delegated execution identity
+	relaySetup   *relaySetupDelivery // internal current-conversation instruction receipt
 	ChannelKey   string              // platform-provided channel identifier for workspace binding (optional)
 	// LegacyChannelKey is the platform-provided channel identifier used by an
 	// older workspace-binding scope. When both keys are set, multi-workspace

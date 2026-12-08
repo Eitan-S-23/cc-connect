@@ -100,6 +100,7 @@ type relaySelectionDraft struct {
 }
 
 type relayManagementState struct {
+	Setups  map[string]relaySetupOperation
 	Forms   map[string]relayBulkForm
 	Compose map[string]relayComposeDraft
 	Version int
@@ -138,6 +139,9 @@ func (rm *RelayManager) loadManagementLocked() error {
 	}
 	if rm.management.Forms == nil {
 		rm.management.Forms = map[string]relayBulkForm{}
+	}
+	if rm.management.Setups == nil {
+		rm.management.Setups = map[string]relaySetupOperation{}
 	}
 	return rm.managementErr
 }

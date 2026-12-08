@@ -359,10 +359,11 @@ func (e *Engine) processInteractiveEvents(state *interactiveState, session *Sess
 	}
 	state.mu.Lock()
 	as := state.agentSession
+	setup := state.activeSetup
 	state.mu.Unlock()
 	policy, supported := as.(RateLimitRetrySession)
 	var r *autoRetryRun
-	if supported {
+	if supported && setup == nil {
 		r = e.beginAutoRetry(sessionKey, session, sessions)
 		policy.SetRetryProgressHandler(r.progressText)
 		defer func() {

@@ -15,6 +15,11 @@ import (
 func (e *Engine) relayHomeCard(owner relaypeer.Owner) *Card {
 	cb := NewCard().Title(e.i18n.T("relay_home"), "blue").ButtonsEqual(PrimaryBtn(e.i18n.T("relay_collaborate"), "cmd:/relay manage compose")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_tasks"), "cmd:/relay manage tasks")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_instances"), "cmd:/relay manage instances"))
 	cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_bindings"), "cmd:/relay manage bindings"))
+	if setup, err := e.relayManager.prepareRelaySetup(owner); err == nil {
+		cb.Note(e.i18n.T("relay_setup_help")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_setup_inject"), "cmd:/relay manage setup-inject "+setup.ID)).ButtonsEqual(DefaultBtn(e.i18n.T("relay_setup_view"), "cmd:/relay manage setup-view "+setup.ID))
+	} else {
+		cb.Note(e.i18n.T("relay_setup_no_session"))
+	}
 	e.relayManager.mu.RLock()
 	_, hasInbox := e.relayManager.live.Inboxes[owner.Project]
 	e.relayManager.mu.RUnlock()
@@ -239,6 +244,8 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 	var card *Card
 	var err error
 	switch action {
+	case "setup-inject", "setup-view", "setup-status", "setup-cancel":
+		card, err = e.relaySetupAction(ctx, owner, action, args[1:])
 	case "inbox-check":
 		card = NewCard().Title(e.i18n.T("relay_inbox_confirm_button"), "blue").Markdown(e.i18n.T("relay_inbox_confirm_help")).ButtonsEqual(PrimaryBtn(e.i18n.T("relay_confirm"), "cmd:/relay manage inbox-confirm")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build()
 	case "inbox-confirm":

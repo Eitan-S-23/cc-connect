@@ -25,6 +25,14 @@ func (e *Engine) cmdRelay(p Platform, msg *Message, args []string) {
 		e.cmdRelayManagement(p, msg, args[1:])
 		return
 	}
+	if args[0] == "setup" {
+		action := "setup-inject"
+		if len(args) > 1 && args[1] == "view" {
+			action = "setup-view"
+		}
+		e.cmdRelayManagement(p, msg, []string{action})
+		return
+	}
 	if len(args) > 0 && args[0] == "peer" {
 		e.cmdRelayPeer(p, msg, args[1:])
 		return
