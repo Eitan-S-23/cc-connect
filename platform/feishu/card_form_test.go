@@ -158,6 +158,28 @@ func TestProviderFormCallbacksKeepValuesStructuredAndRetainInputsOnError(t *test
 	}
 }
 
+func TestRelayMenuAndPeerButtonsUpdateTheClickedCard(t *testing.T) {
+	for _, action := range []string{"cmd:/relay", "cmd:/relay peer", "cmd:/relay peer share", "cmd:/bind", "cmd:/relay manage inbox-check", "cmd:/relay setup"} {
+		t.Run(action, func(t *testing.T) {
+			platform, err := New(map[string]any{"app_id": "cli_fixture", "app_secret": "fixture", "enable_feishu_card": true, "allow_from": "owner"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := platform.(*interactivePlatform)
+			p.handler = func(received core.Platform, msg *core.Message) {
+				if msg.UserID != "owner" || msg.SessionKey != "feishu:chat:owner" {
+					t.Error("callback inherited a forwarded owner")
+				}
+				_ = received.(core.CardSender).ReplyCard(context.Background(), msg.ReplyCtx, core.NewCard().Title("Relay", "blue").Markdown("Updated original").Build())
+			}
+			response, err := p.onCardAction(&callback.CardActionTriggerEvent{Event: &callback.CardActionTriggerRequest{Operator: &callback.Operator{OpenID: "owner"}, Action: &callback.CallBackAction{Value: map[string]any{"action": action, "session_key": "feishu:chat:other"}}, Context: &callback.Context{OpenChatID: "chat", OpenMessageID: "clicked-card"}}})
+			if err != nil || response == nil || response.Card == nil || response.Card.Type != "raw" {
+				t.Fatal("button did not replace original card", response, err)
+			}
+		})
+	}
+}
+
 func TestProviderFormCallbackRejectsUnverifiedActors(t *testing.T) {
 	for _, actor := range []string{"guest", ""} {
 		platform, err := New(map[string]any{"app_id": "cli_fixture", "app_secret": "fixture", "enable_feishu_card": true, "allow_from": "owner"})

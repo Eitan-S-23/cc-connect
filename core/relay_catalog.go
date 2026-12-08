@@ -130,6 +130,13 @@ func (e *Engine) selectionCard(ctx context.Context, d relaySelectionDraft) (*Car
 		form.Fields = append(form.Fields, CardFormField{Name: "search", Label: e.i18n.T("relay_search"), Placeholder: e.i18n.T("relay_filter_hint"), DefaultValue: d.Search, MaxLength: 128})
 	}
 	form.Fields = append(form.Fields, CardFormField{Name: "direction", Label: e.i18n.T("relay_direction"), Options: []CardSelectOption{{Text: e.i18n.T("relay_forward"), Value: "forward"}, {Text: e.i18n.T("relay_reverse"), Value: "reverse"}, {Text: e.i18n.T("relay_both"), Value: "both"}, {Text: e.i18n.T("relay_all"), Value: "all"}}, DefaultValue: d.Mode, Required: true})
+	if len(d.Initial) > 0 {
+		existing := d.Existing
+		if existing == "" {
+			existing = "preserve"
+		}
+		form.Fields = append(form.Fields, CardFormField{Name: "existing", Label: e.i18n.T("relay_existing_scope"), DefaultValue: existing, Options: []CardSelectOption{{Text: e.i18n.T("relay_existing_preserve"), Value: "preserve"}, {Text: e.i18n.T("relay_existing_complete"), Value: "complete"}}})
+	}
 	availablePresets := []string{RelayFullAccess}
 	presetOptions := []CardSelectOption{{Text: e.i18n.T("relay_blocked"), Value: "blocked"}}
 	for _, preset := range availablePresets {
@@ -191,7 +198,7 @@ func (rm *RelayManager) saveSelection(owner relaypeer.Owner, submission *CardFor
 			return errors.New("relay: old form; reopen the current selection")
 		}
 		for key, value := range submission.Values {
-			if !slices.Contains([]string{"projects", "instance", "search", "direction", "preset"}, key) || len(value) > 2048 {
+			if !slices.Contains([]string{"projects", "instance", "search", "direction", "preset", "existing"}, key) || len(value) > 2048 {
 				return errors.New("relay: invalid selection value")
 			}
 		}
@@ -222,6 +229,12 @@ func (rm *RelayManager) saveSelection(owner relaypeer.Owner, submission *CardFor
 			return errors.New("relay: select at most eleven other projects")
 		}
 		d.Selected = selected
+		if value := submission.Values["existing"]; value != "" {
+			if value != "preserve" && value != "complete" {
+				return errors.New("relay: invalid existing relationship scope")
+			}
+			d.Existing = value
+		}
 		if node := submission.Values["instance"]; node != "" && node != d.Node {
 			if node != rm.tasks.Node {
 				if _, ok := rm.peers.Peer(node); !ok {

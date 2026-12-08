@@ -2,6 +2,8 @@ package feishu
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -54,6 +56,44 @@ func (p *interactivePlatform) SendCard(ctx context.Context, rctx any, card *core
 
 	cardJSON := renderCard(card, rc.sessionKey)
 	return p.createMessage(ctx, rc.chatID, larkim.MsgTypeInteractive, cardJSON, "send card")
+}
+
+// The caller supplies a previously authorized route from its durable journal,
+// never a destination from a forwarded card. Keep the returned ID in that journal.
+func (p *interactivePlatform) SendOrUpdateCard(ctx context.Context, rctx any, messageID, deliveryID string, card *core.Card) (string, error) {
+	rc, ok := rctx.(replyContext)
+	if !ok || rc.chatID == "" || deliveryID == "" || !strings.HasPrefix(rc.sessionKey, p.tag()+":"+rc.chatID+":") {
+		return messageID, fmt.Errorf("%s: original notification route is unavailable", p.tag())
+	}
+	if messageID != "" {
+		if err := p.patchFormCard(ctx, messageID, card, rc.sessionKey); err == nil {
+			return messageID, nil
+		}
+		if ctx.Err() != nil {
+			return messageID, ctx.Err()
+		}
+	}
+	hash := sha256.Sum256([]byte(rc.sessionKey + "\n" + deliveryID))
+	body := larkim.NewCreateMessageReqBodyBuilder().ReceiveId(rc.chatID).
+		MsgType(larkim.MsgTypeInteractive).Content(renderCard(card, rc.sessionKey)).
+		Uuid(hex.EncodeToString(hash[:16])).Build()
+	req := larkim.NewCreateMessageReqBuilder().ReceiveIdType(larkim.CreateMessageV1ReceiveIDTypeChatId).Body(body).Build()
+	result := messageID
+	err := p.withFreshTenantAccessTokenRetry(ctx, "send notification", func(client *lark.Client, options ...larkcore.RequestOptionFunc) error {
+		resp, err := client.Im.Message.Create(ctx, req, options...)
+		if err != nil {
+			return fmt.Errorf("%s: notification create: %w", p.tag(), err)
+		}
+		if !resp.Success() {
+			return fmt.Errorf("%s: notification create code=%d msg=%s", p.tag(), resp.Code, resp.Msg)
+		}
+		if resp.Data == nil || resp.Data.MessageId == nil || *resp.Data.MessageId == "" {
+			return fmt.Errorf("%s: notification response has no message ID", p.tag())
+		}
+		result = *resp.Data.MessageId
+		return nil
+	})
+	return result, err
 }
 
 // RefreshCard updates a previously rendered card in-place using the Patch API.

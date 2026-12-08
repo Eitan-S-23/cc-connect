@@ -58,6 +58,8 @@ jobs:
         run: bash .github/ci-command.sh relay-file-review go test -race -tags 'goolm,no_web' -count=1 -timeout 3m ./internal/relayfiles ./cmd/cc-connect -run 'Test(Review|RelayShare|RelayMessage)'
       - name: Prove trailing message text cannot be silently discarded
         run: bash .github/relay-file-regression.sh
+      - name: Prove adding a project preserves old directions and receiving chats
+        run: bash .github/relay-approval-regression.sh
       - name: Prove native form regression fails before the fix
         run: bash .github/native-form-regression.sh
       - name: Prove conversation continuity regression and verify management workflows

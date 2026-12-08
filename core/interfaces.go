@@ -343,6 +343,13 @@ type CardSender interface {
 	ReplyCard(ctx context.Context, replyCtx any, card *Card) error
 }
 
+// DurableCardSender updates an exact previously returned message. New messages
+// use a caller-persisted delivery ID, including retries after an uncertain send.
+// Implementations must preserve the original verified destination on fallback.
+type DurableCardSender interface {
+	SendOrUpdateCard(ctx context.Context, replyCtx any, messageID, deliveryID string, card *Card) (string, error)
+}
+
 // CardFormSender advertises support for native inputs and structured submissions.
 type CardFormSender interface {
 	CardSender

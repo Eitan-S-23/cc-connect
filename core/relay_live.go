@@ -123,10 +123,17 @@ func (rm *RelayManager) SetLiveEnabled(enabled bool) error {
 }
 
 func (rm *RelayManager) registerInbox(project string, inbox relayInbox) error {
+	return rm.registerInboxExpected(project, inbox, false)
+}
+
+func (rm *RelayManager) registerInboxExpected(project string, inbox relayInbox, onlyMissing bool) error {
 	rm.admitMu.Lock()
 	defer rm.admitMu.Unlock()
 	return rm.updateLive(func(s *relayLiveState) error {
 		if old, ok := s.Inboxes[project]; ok && old != inbox {
+			if onlyMissing {
+				return fmt.Errorf("relay: receiving chat already changed; reopen collaboration")
+			}
 			// Moving B's inbox requires A to bind again; never silently redirect
 			// already authorized work into a different person's conversation.
 			for _, links := range s.Links {

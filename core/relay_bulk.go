@@ -18,6 +18,7 @@ type relayBulkItem struct {
 	Snapshot  string
 	Binding   *relayBindingRemoval
 	Principal *RelayInstanceAdmin
+	Approvals []relayBulkApproval
 }
 
 type relayBulkForm struct {
@@ -91,6 +92,9 @@ func (e *Engine) bulkCard(f relayBulkForm) *Card {
 	form := CardForm{ID: f.ID + ":" + strconv.Itoa(f.Revision), StackButtons: true,
 		Fields: []CardFormField{{Name: "items", Label: e.i18n.T("relay_projects"), Multi: true, Options: options, DefaultValue: strings.Join(defaults, ",")}},
 		Submit: PrimaryBtn(e.i18n.T("relay_preview"), "cmd:/relay manage bulk-preview"), Cancel: DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")}
+	form.ExtraSubmits = append(form.ExtraSubmits,
+		DefaultBtn(e.i18n.Tf("relay_select_scope", len(f.Items)), "cmd:/relay manage bulk-select-all"),
+		DefaultBtn(e.i18n.T("relay_clear_scope"), "cmd:/relay manage bulk-clear"))
 	var actions, values []string
 	switch f.Kind {
 	case "bindings":
@@ -174,6 +178,13 @@ func (rm *RelayManager) saveBulkForm(owner relaypeer.Owner, sub *CardFormSubmiss
 			return errors.New("relay: invalid management action")
 		}
 		switch action {
+		case "bulk-select-all":
+			f.Selected = nil
+			for _, item := range f.Items {
+				f.Selected = append(f.Selected, item.ID)
+			}
+		case "bulk-clear":
+			f.Selected = nil
 		case "bulk-next":
 			f.Page = min(f.Page+1, max(0, (len(f.Items)-1)/relayBulkPageSize))
 		case "bulk-previous":
@@ -280,13 +291,7 @@ func (e *Engine) approvalBatchForm(owner relaypeer.Owner, batch string) (*Card, 
 	if err != nil {
 		return nil, err
 	}
-	var items []relayBulkItem
-	for id, edge := range state.Edges {
-		if edge.Intent.Batch == batch && e.canApproveEdge(owner, edge) {
-			items = append(items, relayBulkItem{ID: id, Label: e.projectRefLabel(edge.Intent.Source) + " -> " + e.projectRefLabel(edge.Intent.Target) + " · " + e.i18n.T(MsgKey("relay_"+edge.Intent.Preset)), Snapshot: bindingValueSnapshot(edge.Intent)})
-		}
-	}
-	slices.SortFunc(items, func(a, b relayBulkItem) int { return strings.Compare(a.Label, b.Label) })
+	items := e.approvalItems(owner, state, batch)
 	f, err := e.relayManager.newBulkForm(owner, "approvals", batch, items)
 	return e.bulkCard(f), err
 }
@@ -317,15 +322,25 @@ func (e *Engine) confirmBulk(owner relaypeer.Owner, id string) (*Card, error) {
 			if !slices.Contains(f.Selected, item.ID) {
 				continue
 			}
-			edge, exists := state.Edges[item.ID]
-			if !exists || edge.Intent.Batch != f.Batch || bindingValueSnapshot(edge.Intent) != item.Snapshot {
-				return nil, errors.New("relay: approval changed; reopen the batch")
+			approvals := item.Approvals
+			if len(approvals) == 0 {
+				approvals = []relayBulkApproval{{ID: item.ID, Snapshot: item.Snapshot}}
 			}
-			if managedEdgeTerminal(edge.State) {
-				continue
-			}
-			if err = rm.approveBindingEdge(item.ID, owner, f.Action == "approve"); err != nil {
-				return nil, fmt.Errorf("relay: batch partially processed; remaining approvals are preserved: %w", err)
+			for _, approval := range approvals {
+				current, loadErr := rm.managementSnapshot()
+				if loadErr != nil {
+					return nil, loadErr
+				}
+				edge, exists := current.Edges[approval.ID]
+				if !exists || f.Batch != "" && edge.Intent.Batch != f.Batch || bindingValueSnapshot(edge.Intent) != approval.Snapshot {
+					return nil, errors.New("relay: approval changed; reopen the approval list")
+				}
+				if managedEdgeTerminal(edge.State) {
+					continue
+				}
+				if err = rm.approveBindingEdge(approval.ID, owner, f.Action == "approve"); err != nil {
+					return nil, fmt.Errorf("relay: partially processed; remaining approvals are preserved: %w", err)
+				}
 			}
 		}
 	} else {

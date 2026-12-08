@@ -94,6 +94,7 @@ type relaySelectionDraft struct {
 	Capabilities map[string][]string
 	Offered      []relayProjectRef
 	Mode         string
+	Existing     string
 	Preset       string
 	Updated      time.Time
 }
@@ -266,11 +267,14 @@ func (rm *RelayManager) createBindingBatchRetaining(owner relaypeer.Owner, selec
 	}
 	members := append([]relayProjectRef{{Node: rm.tasks.Node, Project: project}}, selected...)
 	edges, err := relayBindingEdges(members, mode)
-	if len(selected) == 0 && (len(removals) > 0 || len(forms) > 0) {
+	if len(selected) == 0 && (len(removals) > 0 || len(retained) > 0 || len(forms) > 0) {
 		edges, err = nil, nil
 	}
 	if err != nil {
 		return relayBindingBatch{}, err
+	}
+	if draft != nil {
+		edges = selectionRequestedEdges(*draft, members[0], edges)
 	}
 	edges = selectionNewEdges(edges, members[0], retained)
 	if len(edges) > 0 && preset != RelayReadOnly && preset != RelayWorkspace && preset != RelayFullAccess {

@@ -6,14 +6,69 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/chenhg5/cc-connect/internal/relaypeer"
+	"github.com/chenhg5/cc-connect/internal/relaytask"
 )
 
 type bindingNoticeGroup struct {
-	owner   relaypeer.Owner
-	pending bool
+	owner    relaypeer.Owner
+	pending  bool
+	requests map[string]bool
+	legacy   map[string]bool
+}
+
+func bindingNoticeKey(owner relaypeer.Owner, batch string) string {
+	var value any = owner
+	if batch != "" {
+		value = struct {
+			Batch string
+			Owner relaypeer.Owner
+		}{batch, owner}
+	}
+	b, _ := json.Marshal(value)
+	return fmt.Sprintf("%x", sha256.Sum256(b))
+}
+
+// Notification identity excludes mutable approvals and batch IDs. The actual
+// approval form still verifies every intent and authorization snapshot.
+func bindingNoticeScope(edge relayManagedEdge) string {
+	b, _ := json.Marshal(struct {
+		Source, Target             relayProjectRef
+		Preset, Origin, Generation string
+	}{
+		edge.Intent.Source, edge.Intent.Target, edge.Intent.Preset, edge.Origin, edge.OriginGeneration,
+	})
+	return fmt.Sprintf("%x", sha256.Sum256(b))
+}
+
+func bindingNoticeFingerprint(group bindingNoticeGroup) string {
+	var requests []string
+	for request := range group.requests {
+		requests = append(requests, request)
+	}
+	sort.Strings(requests)
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(requests, "\n"))))
+}
+
+func migratedBindingNotice(group bindingNoticeGroup, state relayManagementState, phase, fingerprint string) pairNoticeReceipt {
+	receipt := pairNoticeReceipt{State: phase, Fingerprint: fingerprint, Sent: true}
+	for key, pending := range group.legacy {
+		old, ok := state.Notices[key]
+		want := "done"
+		if pending {
+			want = "pending"
+		}
+		if !ok || !old.Sent || old.State != want {
+			receipt.Sent = false
+		}
+		if old.Updated.After(receipt.Updated) {
+			receipt.Updated = old.Updated
+		}
+	}
+	return receipt
 }
 
 func (rm *RelayManager) bindingNoticeOwner(ref relayProjectRef, approved *relaypeer.Owner) (relaypeer.Owner, bool) {
@@ -44,7 +99,7 @@ func (rm *RelayManager) deliverBindingNotices() {
 	}
 	groups := map[string]bindingNoticeGroup{}
 	for _, edge := range state.Edges {
-		if edge.State == "preview" {
+		if edge.State == "preview" || edge.Reused {
 			continue
 		}
 		for _, role := range []struct {
@@ -58,14 +113,19 @@ func (rm *RelayManager) deliverBindingNotices() {
 			if !ok {
 				continue
 			}
-			b, _ := json.Marshal(struct {
-				Batch string
-				Owner relaypeer.Owner
-			}{edge.Intent.Batch, owner})
-			key := fmt.Sprintf("%x", sha256.Sum256(b))
+			key := bindingNoticeKey(owner, "")
 			group := groups[key]
 			group.owner = owner
 			group.pending = group.pending || !managedEdgeTerminal(edge.State)
+			if group.requests == nil {
+				group.requests = map[string]bool{}
+			}
+			group.requests[bindingNoticeScope(edge)] = true
+			if group.legacy == nil {
+				group.legacy = map[string]bool{}
+			}
+			legacy := bindingNoticeKey(owner, edge.Intent.Batch)
+			group.legacy[legacy] = group.legacy[legacy] || !managedEdgeTerminal(edge.State)
 			groups[key] = group
 		}
 	}
@@ -86,14 +146,23 @@ func (rm *RelayManager) deliverBindingNotices() {
 		if group.pending {
 			phase = "pending"
 		}
-		receipt := state.Notices[key]
-		if receipt.State == "done" && phase == "pending" {
-			continue
+		receipt, known := state.Notices[key]
+		fingerprint := bindingNoticeFingerprint(group)
+		if !known {
+			receipt = migratedBindingNotice(group, state, phase, fingerprint)
+			if err := rm.updateManagement(func(s *relayManagementState) error { s.Notices[key] = receipt; return nil }); err != nil {
+				continue
+			}
 		}
-		if receipt.State != phase {
-			receipt = pairNoticeReceipt{State: phase}
+		if receipt.State != phase || receipt.Fingerprint != fingerprint {
+			receipt = pairNoticeReceipt{State: phase, Fingerprint: fingerprint, MessageID: receipt.MessageID}
 		}
 		if receipt.Sent || receipt.Attempts >= 5 || time.Now().Before(receipt.Next) {
+			continue
+		}
+		// Server deduplication has a finite lifetime. Do not replay an uncertain
+		// creation after a long restart; the approval list remains authoritative.
+		if receipt.MessageID == "" && !receipt.FirstAttempt.IsZero() && time.Since(receipt.FirstAttempt) > 30*time.Minute {
 			continue
 		}
 		if rm.authorizeLocalProject(group.owner.Platform, group.owner.User, group.owner.Project) != nil {
@@ -102,6 +171,9 @@ func (rm *RelayManager) deliverBindingNotices() {
 		rm.mu.RLock()
 		engine := rm.engines[group.owner.Project]
 		rm.mu.RUnlock()
+		if engine == nil {
+			continue
+		}
 		platform := engine.platformForName(group.owner.Platform)
 		route, ok := platform.(ReplyContextReconstructor)
 		if !ok {
@@ -112,15 +184,16 @@ func (rm *RelayManager) deliverBindingNotices() {
 			continue
 		}
 		receipt.Attempts++
+		if receipt.DeliveryID == "" {
+			receipt.DeliveryID = relaytask.NewID()
+		}
+		if receipt.FirstAttempt.IsZero() {
+			receipt.FirstAttempt = time.Now()
+		}
 		receipt.Updated = time.Now()
 		receipt.Next = time.Now().Add(time.Duration(1<<receipt.Attempts) * 5 * time.Second)
 		if err := rm.updateManagement(func(s *relayManagementState) error {
 			s.Notices[key] = receipt
-			for id, old := range s.Notices {
-				if time.Since(old.Updated) > 7*24*time.Hour {
-					delete(s.Notices, id)
-				}
-			}
 			return nil
 		}); err != nil {
 			continue
@@ -128,7 +201,9 @@ func (rm *RelayManager) deliverBindingNotices() {
 		count++
 		card := NewCard().Title(engine.i18n.T("relay_batch"), "blue").Note(engine.i18n.T(MsgKey("relay_notice_" + phase))).ButtonsEqual(DefaultBtn(engine.i18n.T("relay_approvals"), "cmd:/relay manage approvals")).ButtonsEqual(DefaultBtn(engine.i18n.T("relay_drafts"), "cmd:/relay manage drafts")).Build()
 		sendCtx, stop := context.WithTimeout(ctx, 2*time.Second)
-		if sender, ok := platform.(CardSender); ok {
+		if sender, ok := platform.(DurableCardSender); ok {
+			receipt.MessageID, err = sender.SendOrUpdateCard(sendCtx, reply, receipt.MessageID, receipt.DeliveryID, card)
+		} else if sender, ok := platform.(CardSender); ok {
 			err = sender.SendCard(sendCtx, reply, card)
 		} else {
 			err = platform.Send(sendCtx, reply, card.RenderText())
@@ -137,7 +212,7 @@ func (rm *RelayManager) deliverBindingNotices() {
 		if err == nil {
 			receipt.Sent = true
 			_ = rm.updateManagement(func(s *relayManagementState) error {
-				if s.Notices[key].State == phase {
+				if s.Notices[key].State == phase && s.Notices[key].Fingerprint == fingerprint {
 					s.Notices[key] = receipt
 				}
 				return nil

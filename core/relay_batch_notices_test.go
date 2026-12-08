@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chenhg5/cc-connect/internal/relaypeer"
 )
@@ -37,6 +38,53 @@ func TestRelayBindingNotificationsDeduplicateAndNeverGuessInbox(t *testing.T) {
 	}
 	if len(f.pb.getSent()) != 0 {
 		t.Fatal("notification guessed an unregistered receiver inbox")
+	}
+}
+
+func TestRelayNoticeMigrationDoesNotReplayDeliveredBatches(t *testing.T) {
+	f := newLiveFixture(t)
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := workflowOwners(f)
+	batch, err := f.rm.createBindingBatch(a, []relayProjectRef{{Node: f.rm.tasks.Node, Project: "b"}}, "forward", RelayFullAccess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.rm.confirmBindingBatch(batch.ID, a, false); err != nil {
+		t.Fatal(err)
+	}
+	f.rm.pollBindingEdges()
+	if err = f.rm.updateManagement(func(s *relayManagementState) error {
+		s.Notices[bindingNoticeKey(a, batch.ID)] = pairNoticeReceipt{State: "pending", Sent: true, Updated: time.Now()}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.rm.deliverBindingNotices()
+	if len(f.pa.getSent()) != 0 {
+		t.Fatal("upgrade replayed an already delivered notification")
+	}
+	state, _ := f.rm.managementSnapshot()
+	if !state.Notices[bindingNoticeKey(a, "")].Sent {
+		t.Fatal("migration receipt missing")
+	}
+}
+
+func TestRelayInboxConfirmationCannotOverwriteAnotherConfirmedChat(t *testing.T) {
+	f := newLiveFixture(t)
+	original := relayInbox{Platform: "test", SessionKey: "test:original:admin", UserID: "admin"}
+	if err := f.rm.registerInbox("b", original); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.rm.registerInboxExpected("b", relayInbox{Platform: "test", SessionKey: "test:old-card:admin", UserID: "admin"}, true); err == nil {
+		t.Fatal("old confirmation overwrote current receiver")
+	}
+	f.rm.mu.RLock()
+	got := f.rm.live.Inboxes["b"]
+	f.rm.mu.RUnlock()
+	if got != original {
+		t.Fatal("inbox changed")
 	}
 }
 

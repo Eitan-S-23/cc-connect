@@ -15,16 +15,17 @@ import (
 func (e *Engine) relayHomeCard(owner relaypeer.Owner) *Card {
 	cb := NewCard().Title(e.i18n.T("relay_home"), "blue").ButtonsEqual(PrimaryBtn(e.i18n.T("relay_collaborate"), "cmd:/relay manage compose")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_tasks"), "cmd:/relay manage tasks")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_instances"), "cmd:/relay manage instances"))
 	cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_bindings"), "cmd:/relay manage bindings"))
+	e.relayManager.mu.RLock()
+	_, hasInbox := e.relayManager.live.Inboxes[owner.Project]
+	e.relayManager.mu.RUnlock()
+	if !hasInbox {
+		cb.Note(e.i18n.T("relay_inbox_missing_here")).ButtonsEqual(PrimaryBtn(e.i18n.T("relay_inbox_confirm_button"), "cmd:/relay manage inbox-check"))
+	}
 	state, err := e.relayManager.managementSnapshot()
 	if err != nil {
 		return cb.Note(e.relayPairError(err)).Build()
 	}
-	pending, drafts := 0, 0
-	for _, edge := range state.Edges {
-		if e.canApproveEdge(owner, edge) {
-			pending++
-		}
-	}
+	pending, drafts := len(e.approvalItems(owner, state, "")), 0
 	for _, invite := range e.relayManager.peers.Pending() {
 		if invite.Owner == owner {
 			pending++
@@ -114,6 +115,18 @@ func (e *Engine) bindingBatchCard(id string, owner relaypeer.Owner, selectedPage
 			status = e.i18n.T("relay_pair_required")
 		}
 		cb.Markdown(e.projectRefLabel(edge.Intent.Source) + " → " + e.projectRefLabel(edge.Intent.Target) + " · " + status)
+		for _, ref := range []relayProjectRef{edge.Intent.Source, edge.Intent.Target} {
+			if ref.Node != e.relayManager.tasks.Node {
+				continue
+			}
+			name := e.relayManager.localProject(ref.Project)
+			e.relayManager.mu.RLock()
+			_, exists := e.relayManager.live.Inboxes[name]
+			e.relayManager.mu.RUnlock()
+			if !exists {
+				cb.Note(e.i18n.Tf("relay_inbox_missing_target", e.projectRefLabel(ref)))
+			}
+		}
 	}
 	if b.State == "preview" {
 		cb.ButtonsEqual(PrimaryBtn(e.i18n.T("relay_confirm"), "cmd:/relay manage batch-confirm "+id))
@@ -134,70 +147,17 @@ func (e *Engine) bindingBatchCard(id string, owner relaypeer.Owner, selectedPage
 }
 
 func (e *Engine) approvalsCard(owner relaypeer.Owner, selectedPage ...int) (*Card, error) {
-	state, err := e.relayManager.managementSnapshot()
+	card, err := e.approvalBatchForm(owner, "")
 	if err != nil {
 		return nil, err
 	}
-	cb := NewCard().Title(e.i18n.T("relay_approvals"), "blue")
-	var ids []string
-	invites := map[string]relaypeer.Invitation{}
+	cb := &CardBuilder{card: *card}
 	for _, invite := range e.relayManager.peers.Pending() {
 		if invite.Owner == owner {
-			invites[invite.ID] = invite
-			ids = append(ids, "pair:"+invite.ID)
+			cb.Markdown(e.pairSummary(invite)).ButtonsEqual(PrimaryBtn(e.i18n.T("relay_pair_approve"), "cmd:/relay peer decide "+invite.ID+" approve")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_pair_reject"), "cmd:/relay peer decide "+invite.ID+" reject"))
 		}
 	}
-	for id, edge := range state.Edges {
-		ownRole := edge.Intent.Source.Node == e.relayManager.tasks.Node && e.relayManager.localProject(edge.Intent.Source.Project) == owner.Project || edge.Intent.Target.Node == e.relayManager.tasks.Node && e.relayManager.localProject(edge.Intent.Target.Project) == owner.Project
-		if ownRole && edge.State != "preview" && !managedEdgeTerminal(edge.State) {
-			ids = append(ids, "edge:"+id)
-		}
-	}
-	sort.Strings(ids)
-	batches := map[string]bool{}
-	for _, edge := range state.Edges {
-		if e.canApproveEdge(owner, edge) {
-			batches[edge.Intent.Batch] = true
-		}
-	}
-	var batchIDs []string
-	for id := range batches {
-		batchIDs = append(batchIDs, id)
-	}
-	sort.Strings(batchIDs)
-	for _, id := range batchIDs {
-		cb.ButtonsEqual(PrimaryBtn(e.i18n.T("relay_batch_review")+" · "+id[:min(8, len(id))], "cmd:/relay manage approval-batch "+id))
-	}
-	if len(ids) == 0 {
-		cb.Note(e.i18n.T("relay_empty"))
-	}
-	page, pages := 0, max(1, (len(ids)+9)/10)
-	if len(selectedPage) > 0 {
-		page = min(max(0, selectedPage[0]), pages-1)
-	}
-	for _, entry := range ids[min(len(ids), page*10):min(len(ids), (page+1)*10)] {
-		if id, pair := strings.CutPrefix(entry, "pair:"); pair {
-			invite := invites[id]
-			cb.Markdown(e.pairSummary(invite)).ButtonsEqual(PrimaryBtn(e.i18n.T("relay_pair_approve"), "cmd:/relay peer decide "+id+" approve")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_pair_reject"), "cmd:/relay peer decide "+id+" reject"))
-			continue
-		}
-		id := strings.TrimPrefix(entry, "edge:")
-		edge := state.Edges[id]
-		cb.Markdown(e.projectRefLabel(edge.Intent.Source) + " → " + e.projectRefLabel(edge.Intent.Target) + "\n" + e.i18n.T(MsgKey("relay_"+edge.Intent.Preset)))
-		if e.canApproveEdge(owner, edge) {
-			cb.ButtonsEqual(PrimaryBtn(e.i18n.T("relay_approve"), "cmd:/relay manage edge-approve "+id)).ButtonsEqual(DefaultBtn(e.i18n.T("relay_reject"), "cmd:/relay manage edge-reject "+id))
-		}
-		if edge.Intent.Source.Node == e.relayManager.tasks.Node && edge.Problem == "needs_pairing" {
-			cb.Note(e.i18n.T("relay_pair_required")).ButtonsEqual(DefaultBtn(e.i18n.T(MsgRelayPeerConnect), "cmd:/relay peer connect"))
-		}
-	}
-	if page > 0 {
-		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_previous"), fmt.Sprintf("cmd:/relay manage approvals %d", page-1)))
-	}
-	if page+1 < pages {
-		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_next"), fmt.Sprintf("cmd:/relay manage approvals %d", page+1)))
-	}
-	return cb.Note(e.i18n.T("relay_batch_scope")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_refresh"), fmt.Sprintf("cmd:/relay manage approvals %d", page))).ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build(), nil
+	return cb.Note(e.i18n.T("relay_approval_scope")).Build(), nil
 }
 
 func (e *Engine) relayInstancesCard() *Card {
@@ -279,6 +239,16 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 	var card *Card
 	var err error
 	switch action {
+	case "inbox-check":
+		card = NewCard().Title(e.i18n.T("relay_inbox_confirm_button"), "blue").Markdown(e.i18n.T("relay_inbox_confirm_help")).ButtonsEqual(PrimaryBtn(e.i18n.T("relay_confirm"), "cmd:/relay manage inbox-confirm")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build()
+	case "inbox-confirm":
+		err = rm.authorizeManagementRoute(owner)
+		if err == nil {
+			err = rm.registerInboxExpected(owner.Project, relayInbox{Platform: owner.Platform, SessionKey: owner.Session, UserID: owner.User}, true)
+		}
+		if err == nil {
+			card, err = e.approvalsCard(owner)
+		}
 	case "home":
 		card = e.relayHomeCard(owner)
 	case "instances":
@@ -304,7 +274,7 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 		} else {
 			card, err = e.approvalBatchForm(owner, args[1])
 		}
-	case "bulk-preview", "bulk-all", "bulk-next", "bulk-previous":
+	case "bulk-preview", "bulk-all", "bulk-select-all", "bulk-clear", "bulk-next", "bulk-previous":
 		var f relayBulkForm
 		f, err = rm.saveBulkForm(owner, msg.Form, action)
 		if err == nil && f.Kind == "bindings" && f.State == "preview" {

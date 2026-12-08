@@ -134,6 +134,23 @@ The native selector's built-in search is client-dependent and unverified; the
 optional Filter action provides explicit server-side search without a permanent
 empty search box masquerading as the project list.
 
+The selection wizard now defaults to preserving directions between existing
+members. Adding C to existing A/B requests only directions involving C (including
+B <-> C in all-to-all mode). Explicit "request missing selected directions"
+includes the old members for a separate preview. This supersedes the wizard
+behavior below; direct batch APIs retain their explicit complete-scope semantics.
+Missing recipient inboxes are visible in preview. Only the recipient's verified
+administrator chat may confirm its inbox; a stale confirmation cannot replace an
+already confirmed different route. No unrelated relationship is auto-approved.
+
+Approvals group display-equivalent intents across batches while retaining each
+original ID and snapshot for independent checks. Select-all is bounded by the
+form's saved offered set; later requests are never included silently. Notice
+receipts aggregate by verified owner, migrate old delivered batch receipts, and
+skip reused edges. Durable platforms patch their saved exact message ID; a
+fallback uses a persisted delivery ID and the original route. An uncertain first
+send older than the deduplication window must not be automatically replayed.
+
 `createBindingBatchRetaining` excludes only the initiating chat's unchanged
 outgoing bindings, saved in `Retained`, from new approval edges. It never skips
 reverse or third-party mesh edges. Confirmation validates retained snapshots.

@@ -44,7 +44,8 @@ func (rm *RelayManager) selectionBindings(owner relaypeer.Owner) []relayBindingR
 
 func (rm *RelayManager) selectionPresets(d relaySelectionDraft) []string {
 	presets := []string{RelayReadOnly, RelayWorkspace, RelayFullAccess}
-	if len(d.Selected) == 0 {
+	selected := d.Selected
+	if len(selected) == 0 {
 		return presets
 	}
 	self, err := rm.externalProject(d.Owner.Project)
@@ -52,11 +53,11 @@ func (rm *RelayManager) selectionPresets(d relaySelectionDraft) []string {
 		return nil
 	}
 	owner := relayProjectRef{Node: rm.tasks.Node, Project: self}
-	edges, err := relayBindingEdges(append([]relayProjectRef{owner}, d.Selected...), d.Mode)
+	edges, err := relayBindingEdges(append([]relayProjectRef{owner}, selected...), d.Mode)
 	if err != nil {
 		return nil
 	}
-	for _, pair := range selectionNewEdges(edges, owner, d.Initial) {
+	for _, pair := range selectionNewEdges(selectionRequestedEdges(d, owner, edges), owner, d.Initial) {
 		ref := pair[1]
 		supported := d.Capabilities[ref.key()]
 		if ref.Node == rm.tasks.Node {
@@ -71,6 +72,16 @@ func (rm *RelayManager) selectionPresets(d relaySelectionDraft) []string {
 		presets = slices.DeleteFunc(presets, func(preset string) bool { return !slices.Contains(supported, preset) })
 	}
 	return presets
+}
+
+func selectionRequestedEdges(d relaySelectionDraft, owner relayProjectRef, edges [][2]relayProjectRef) [][2]relayProjectRef {
+	if d.Existing == "complete" {
+		return edges
+	}
+	oldMember := func(ref relayProjectRef) bool {
+		return ref == owner || slices.ContainsFunc(d.Initial, func(old relayBindingRemoval) bool { return old.Target == ref })
+	}
+	return slices.DeleteFunc(edges, func(pair [2]relayProjectRef) bool { return oldMember(pair[0]) && oldMember(pair[1]) })
 }
 
 // Only the owner's existing outgoing relationships can be retained here. In a
