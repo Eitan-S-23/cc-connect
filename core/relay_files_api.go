@@ -12,6 +12,7 @@ type relayFilesRequest struct {
 	Offset    int64    `json:"offset"`
 	Length    *int64   `json:"length"`
 	StartLine int      `json:"start_line"`
+	FileIndex int      `json:"file_index"`
 	EndLine   int      `json:"end_line"`
 	Query     string   `json:"query"`
 	Paths     []string `json:"paths"`

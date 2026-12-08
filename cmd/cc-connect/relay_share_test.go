@@ -78,3 +78,20 @@ func TestRelayShareRefusesExistingOutputBeforeOpeningSnapshot(t *testing.T) {
 		t.Fatal(string(b), err)
 	}
 }
+
+func TestRelayShareDirectorySearchPreservesManifestCursor(t *testing.T) {
+	calls := 0
+	call := func(_ string, endpoint string, payload any) ([]byte, error) {
+		calls++
+		req := payload.(map[string]any)
+		if endpoint != "/relay/files" || req["operation"] != "share_search" || req["file_id"] != "saved-manifest" || req["file_index"] != 2 || req["start_line"] != 10001 || req["query"] != "needle" {
+			t.Fatal(req)
+		}
+		return []byte(`{"hits":[],"truncated":false}`), nil
+	}
+	var out bytes.Buffer
+	err := runRelayShare([]string{"search", "--from", "a", "--session-key", "test:a", "--to", "b@pc", "--share", "docs", "--manifest-id", "saved-manifest", "--file-index", "2", "--start-line", "10001", "--query", "needle"}, &out, io.Discard, call)
+	if err != nil || calls != 1 || !strings.Contains(out.String(), `"truncated":false`) {
+		t.Fatal(err, calls, out.String())
+	}
+}

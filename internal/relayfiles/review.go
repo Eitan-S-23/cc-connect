@@ -23,6 +23,8 @@ const MaxReviewLines = 200
 const MaxReviewBytes = 12 << 10
 const MaxTextLine = 256 << 10
 
+var ErrTextReview = errors.New("relay: file cannot be reviewed as bounded UTF-8 text")
+
 type TextLine struct {
 	Number int    `json:"number"`
 	Text   string `json:"text"`
@@ -59,31 +61,39 @@ func (s *Store) Text(ctx context.Context, owner Owner, id string, start, end int
 		if err := ctx.Err(); err != nil {
 			return TextPage{}, err
 		}
-		if line < start {
-			continue
-		}
 		if end > 0 && line > end {
 			break
 		}
 		text := scanner.Text()
 		if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
-			return TextPage{}, errors.New("relay: text review requires UTF-8 without NUL bytes; use byte-range read for this file")
+			return TextPage{}, fmt.Errorf("%w: requires UTF-8 without NUL bytes; use byte-range read", ErrTextReview)
+		}
+		if line < start {
+			continue
 		}
 		if query != "" && !strings.Contains(text, query) {
 			continue
 		}
 		if len(text) > MaxReviewBytes {
-			return TextPage{}, fmt.Errorf("relay: line %d exceeds the text response limit; use byte-range read", line)
+			return TextPage{}, fmt.Errorf("%w: line %d exceeds the text response limit; use byte-range read", ErrTextReview, line)
 		}
-		if len(out.Lines) == MaxReviewLines || used+len(text) > MaxReviewBytes {
+		entry := TextLine{Number: line, Text: text}
+		encoded, _ := json.Marshal(entry)
+		if len(encoded) > MaxReviewBytes {
+			return TextPage{}, fmt.Errorf("%w: encoded line %d exceeds the response limit; use byte-range read", ErrTextReview, line)
+		}
+		if len(out.Lines) == MaxReviewLines || used+len(encoded) > MaxReviewBytes {
 			out.NextLine, out.Truncated = line, true
 			break
 		}
-		out.Lines = append(out.Lines, TextLine{Number: line, Text: text})
-		used += len(text)
+		out.Lines = append(out.Lines, entry)
+		used += len(encoded)
 	}
 	if err := scanner.Err(); err != nil {
-		return TextPage{}, errors.New("relay: file has an unreadable or oversized text line; use byte-range read")
+		if errors.Is(err, bufio.ErrTooLong) {
+			return TextPage{}, fmt.Errorf("%w: oversized text line; use byte-range read", ErrTextReview)
+		}
+		return TextPage{}, fmt.Errorf("relay: read snapshot text: %w", err)
 	}
 	return out, nil
 }
@@ -122,11 +132,18 @@ func (s *Store) SnapshotBytes(owner Owner, name string, data []byte) (Snapshot, 
 
 // SnapshotManifest captures a bounded set, then detects changes during capture.
 // It promises stable captured bytes, not an atomic filesystem-wide point in time.
-func (s *Store) SnapshotManifest(ctx context.Context, owner Owner, root string, paths []string) (Manifest, error) {
+func (s *Store) SnapshotManifest(ctx context.Context, owner Owner, root string, paths []string) (_ Manifest, resultErr error) {
 	if len(paths) == 0 || len(paths) > MaxFiles {
 		return Manifest{}, errors.New("relay: a manifest requires between 1 and 32 explicit relative file paths")
 	}
 	out := Manifest{Started: time.Now(), Consistency: "fixed-files; capture-window-checked; not-atomic"}
+	defer func() {
+		if resultErr != nil {
+			for _, entry := range out.Files {
+				resultErr = errors.Join(resultErr, s.discardUnpublished(owner, entry.ID))
+			}
+		}
+	}()
 	seen := map[string]bool{}
 	for _, path := range paths {
 		if err := ctx.Err(); err != nil {
@@ -169,13 +186,39 @@ func (s *Store) SnapshotManifest(ctx context.Context, owner Owner, root string, 
 	if len(data) > ChunkSize {
 		return Manifest{}, errors.New("relay: manifest metadata exceeds 49152 bytes; select fewer or shorter paths")
 	}
-	owner.Scope += ":manifest"
-	meta, err := s.SnapshotBytes(owner, "manifest.json", data)
+	manifestOwner := owner
+	manifestOwner.Scope += ":manifest"
+	meta, err := s.SnapshotBytes(manifestOwner, "manifest.json", data)
 	if err != nil {
 		return Manifest{}, err
 	}
 	out.ID, out.Version = meta.ID, meta.SHA256
 	return out, nil
+}
+
+// Only the producer of an unpublished collection may discard its sealed files.
+// Exposed handles and task-pinned files continue to use the normal expiry/GC path.
+func (s *Store) discardUnpublished(owner Owner, id string) error {
+	if !idOK(id) {
+		return errors.New("relay: invalid unpublished snapshot ID")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data, err := os.ReadFile(s.path(id) + ".json")
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var meta Snapshot
+	if json.Unmarshal(data, &meta) != nil || meta.Owner != owner || meta.Task != "" || meta.PreparedPath != "" {
+		return errors.New("relay: cannot discard a referenced snapshot")
+	}
+	if err := os.Remove(s.path(id)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return os.Remove(s.path(id) + ".json")
 }
 
 func (s *Store) Manifest(owner Owner, id string) (Manifest, error) {

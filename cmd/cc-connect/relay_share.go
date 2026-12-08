@@ -28,7 +28,7 @@ func runRelayShare(args []string, out, diagnostics io.Writer, call relayFileCall
 		_, err := fmt.Fprintln(out, `Usage: cc-connect relay share <operation> [options]
 
 Operations: targets, discover, capabilities, list, stat, open, info, read,
-            lines, grep, manifest, manifest-get
+            lines, grep, search, manifest, manifest-get
 Use targets to discover exact project@instance names in this chat.
 Use discover --to PROJECT@INSTANCE to list authorized share names.
 
@@ -41,6 +41,7 @@ Options:
   --query TEXT              Literal UTF-8 search for grep
   --path RELATIVE           Repeat for a manifest (at most 32 explicit files)
   --manifest-id ID          Retrieve a fixed manifest with manifest-get
+  --file-index N            Resume directory search at next_file (0-based)
   --from PROJECT --session-key KEY --data-dir DIR
 
 open returns id, size, sha256 and expires. Handles last 30 minutes, without
@@ -48,12 +49,15 @@ sliding renewal. read diagnostics go to stderr; stdout contains only bytes.
 The provider stores a fixed snapshot; stdout avoids a receiver output file.
 lines/grep return JSON with line numbers and next_line for bounded pagination.
 manifest creates fixed captured files, not an atomic filesystem snapshot.
+search --path DIR --query TEXT searches up to 32 immediate regular files.
+Resume search with --manifest-id, --file-index next_file and --start-line next_line.
+Subdirectories are not searched recursively; skipped text files are reported.
 API: POST /relay/files on the protected local socket. Fields use operation,
 target and file_id (not action, to or id). See docs/relay-files-api.md.`)
 		return err
 	}
 	op := args[0]
-	ops := map[string]string{"targets": "targets", "discover": "share_discover", "capabilities": "share_capabilities", "list": "share_list", "stat": "share_stat", "open": "share_open", "info": "share_info", "read": "share_read", "lines": "share_lines", "grep": "share_grep", "manifest": "share_manifest", "manifest-get": "share_manifest_get"}
+	ops := map[string]string{"targets": "targets", "discover": "share_discover", "capabilities": "share_capabilities", "list": "share_list", "stat": "share_stat", "open": "share_open", "info": "share_info", "read": "share_read", "lines": "share_lines", "grep": "share_grep", "search": "share_search", "manifest": "share_manifest", "manifest-get": "share_manifest_get"}
 	wireOp, ok := ops[op]
 	if !ok {
 		return errors.New("unknown share operation; run relay share --help")
@@ -70,6 +74,7 @@ target and file_id (not action, to or id). See docs/relay-files-api.md.`)
 	offset := fs.Int64("offset", 0, "Byte offset")
 	length := fs.Int64("length", -1, "Byte length (omitted: through EOF)")
 	start := fs.Int("start-line", 1, "First line, inclusive")
+	fileIndex := fs.Int("file-index", 0, "Directory search file index, zero-based")
 	end := fs.Int("end-line", 0, "Last line, inclusive (0: EOF)")
 	query := fs.String("query", "", "Literal search text")
 	project := fs.String("from", os.Getenv("CC_PROJECT"), "Source project")
@@ -99,14 +104,14 @@ target and file_id (not action, to or id). See docs/relay-files-api.md.`)
 	if op == "manifest" && len(paths) == 0 {
 		return errors.New("manifest requires explicit --path values")
 	}
-	if op == "manifest-get" {
+	if op == "manifest-get" || op == "search" {
 		*id = *manifestID
 	}
 	if (op == "manifest-get" || op == "info") && *id == "" {
 		return errors.New("an existing file-id or manifest-id is required")
 	}
-	if op == "grep" && *query == "" {
-		return errors.New("grep requires --query")
+	if (op == "grep" || op == "search") && *query == "" {
+		return errors.New("grep/search requires --query")
 	}
 	if *offset < 0 || *length < -1 || *length > relayfiles.MaxFile {
 		return errors.New("invalid byte range")
@@ -119,8 +124,11 @@ target and file_id (not action, to or id). See docs/relay-files-api.md.`)
 	if op == "manifest" {
 		req["paths"] = []string(paths)
 	}
-	if op == "lines" || op == "grep" {
+	if op == "lines" || op == "grep" || op == "search" {
 		req["start_line"], req["end_line"], req["query"] = *start, *end, *query
+	}
+	if op == "search" {
+		req["file_index"] = *fileIndex
 	}
 	if op != "read" {
 		data, err := call(*dir, "/relay/files", req)

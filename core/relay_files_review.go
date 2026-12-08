@@ -45,7 +45,7 @@ func (rm *RelayManager) handlePeerShare(ctx context.Context, c *relaypeer.Connec
 			Operations []string `json:"operations"`
 			ChunkBytes int      `json:"chunk_bytes"`
 			TTLSeconds int      `json:"ttl_seconds"`
-		}{1, []string{"discover", "list", "stat", "open", "info", "read", "lines", "grep", "manifest", "manifest_get"}, relayfiles.ChunkSize, 1800}, nil
+		}{1, []string{"discover", "list", "stat", "open", "info", "read", "lines", "grep", "search", "manifest", "manifest_get"}, relayfiles.ChunkSize, 1800}, nil
 	}
 	if op == "share_discover" {
 		names := []string{}
@@ -67,6 +67,11 @@ func (rm *RelayManager) handlePeerShare(ctx context.Context, c *relaypeer.Connec
 	}
 	owner := shareFileOwner(c.Node, share)
 	switch op {
+	case "share_search":
+		if req.StartLine == 0 {
+			req.StartLine = 1
+		}
+		return rm.files.SearchDirectory(ctx, owner, share.Path, req.Path, req.ID, req.Query, req.FileIndex, req.StartLine)
 	case "share_list":
 		return relayfiles.List(share.Path, req.Path)
 	case "share_stat":

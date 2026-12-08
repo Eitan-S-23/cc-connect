@@ -14,6 +14,7 @@ cc-connect relay share read --to codex2@pc --share E-Track --path lib/example.da
 cc-connect relay share read --to codex2@pc --share E-Track --file-id HANDLE --offset 4096 --length 2048 --output -
 cc-connect relay share lines --to codex2@pc --share E-Track --file-id HANDLE --start-line 100 --end-line 130
 cc-connect relay share grep --to codex2@pc --share E-Track --file-id HANDLE --query needle
+cc-connect relay share search --to codex2@pc --share E-Track --path lib --query needle
 ```
 
 Use names returned for your own chat; example names are not authorization.
@@ -38,10 +39,20 @@ bytes; compare SHA-256 before resuming. Directory changes invalidate old handles
 Text commands accept UTF-8 without NUL bytes. Line numbers start at 1 and the end
 is inclusive. CRLF is normalized in the JSON line text. Search is a literal
 substring, not a regular expression. A page contains at most 200 lines / 12 KiB
-of text; `next_line` and `truncated` identify continuation on the SAME file ID.
+of encoded line records; `next_line` and `truncated` identify continuation on the SAME file ID.
 Oversized or binary lines require byte-range reading instead. One source file is
 at most 64 MiB, a byte request at most 48 KiB, and retained files share a bounded
 256 MiB store. Reads use independent offsets, not a shared cursor.
+
+Directory `search` captures at most 32 immediate regular files in the selected
+directory. It does not recurse, follow links or download whole files to the
+requester. Results contain share-relative paths, line numbers and fixed file
+IDs. Binary/oversized text files appear in `skipped_files` with a reason.
+Resume a truncated response with `--manifest-id MANIFEST --file-index NEXT_FILE
+--start-line NEXT_LINE`, keeping the same query; file indexes start at zero.
+The fixed capture survives subsequent source edits/deletion. Source directory
+changes detected during capture reject it. Failed unpublished captures release
+their snapshots without deleting unrelated or task-pinned files.
 
 ## Fixed file sets
 
@@ -88,7 +99,7 @@ HTTP endpoint. JSON fields are:
 
 - `operation`: required. `targets`, `export`, `get`, `input_info`, `input_read`,
   `share_discover`, `share_capabilities`, `share_list`, `share_stat`, `share_open`,
-  `share_info`, `share_read`, `share_lines`, `share_grep`, `share_manifest`,
+  `share_info`, `share_read`, `share_lines`, `share_grep`, `share_search`, `share_manifest`,
   `share_manifest_get`.
 - `project`, `session_key`: the current authorized source or receiving chat.
 - `target`: exact bound `project@instance` for shared files; not `to`.
@@ -99,6 +110,7 @@ HTTP endpoint. JSON fields are:
 - `offset`, `length`: byte range. Omitted length retains the legacy one-chunk
   response; explicit length is 0-49152 and must fit in the file.
 - `start_line`, `end_line`, `query`: text-page selection and literal search.
+- `file_index`: zero-based continuation file in a directory-search manifest.
 - `paths`: explicit relative files for manifest creation.
 - `task_id`: exact task for input or artifact operations.
 

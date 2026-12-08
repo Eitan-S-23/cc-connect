@@ -44,6 +44,7 @@ type remoteDescription struct {
 	HighWater                        int64
 }
 type relayWireRequest struct {
+	FileIndex int               `json:"file_index,omitempty"`
 	Source    string            `json:"source"`
 	Target    string            `json:"target"`
 	Task      relaytask.Request `json:"task"`
@@ -494,7 +495,7 @@ func (rm *RelayManager) handlePeer(ctx context.Context, c *relaypeer.Connection,
 		permission = "input"
 	case "file_read":
 		permission = "artifact"
-	case "share_list", "share_stat", "share_open", "share_read", "share_info", "share_lines", "share_grep", "share_manifest", "share_manifest_get", "share_discover", "share_capabilities":
+	case "share_list", "share_stat", "share_open", "share_read", "share_info", "share_lines", "share_grep", "share_search", "share_manifest", "share_manifest_get", "share_discover", "share_capabilities":
 		permission = "read"
 	}
 	guard := func(fn func() error) error { return rm.peers.Guard(c, req.Source, req.Target, permission, fn) }

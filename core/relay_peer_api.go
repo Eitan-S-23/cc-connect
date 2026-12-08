@@ -247,7 +247,7 @@ func (s *APIServer) handleRelayFiles(w http.ResponseWriter, r *http.Request) {
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&req); err != nil {
-		http.Error(w, "invalid file request: use operation, project, session_key, target, share, path, file_id, offset, length, start_line, end_line, query, paths or task_id; see relay share --help", http.StatusBadRequest)
+		http.Error(w, "invalid file request: use operation, project, session_key, target, share, path, file_id, offset, length, start_line, end_line, file_index, query, paths or task_id; see relay share --help", http.StatusBadRequest)
 		return
 	}
 	var out any
@@ -261,7 +261,7 @@ func (s *APIServer) handleRelayFiles(w http.ResponseWriter, r *http.Request) {
 		out, err = s.relay.ExportArtifact(req.Project, req.Session, req.Task, req.Path)
 	case "get":
 		out, err = s.relay.ArtifactPaths(r.Context(), req.Project, req.Session, req.Task)
-	case "share_list", "share_stat", "share_open", "share_read", "share_info", "share_lines", "share_grep", "share_manifest", "share_manifest_get", "share_discover", "share_capabilities":
+	case "share_list", "share_stat", "share_open", "share_read", "share_info", "share_lines", "share_grep", "share_search", "share_manifest", "share_manifest_get", "share_discover", "share_capabilities":
 		rm := s.relay
 		err = rm.ensurePeers()
 		if err != nil {
@@ -277,10 +277,10 @@ func (s *APIServer) handleRelayFiles(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		var data json.RawMessage
-		err = rm.peers.Call(r.Context(), binding.Node, req.Operation, relayWireRequest{Source: binding.SourceProject, Target: binding.Project, Share: req.Share, Path: req.Path, ID: req.FileID, Offset: req.Offset, Length: req.Length, StartLine: req.StartLine, EndLine: req.EndLine, Query: req.Query, Paths: req.Paths}, &data)
+		err = rm.peers.Call(r.Context(), binding.Node, req.Operation, relayWireRequest{Source: binding.SourceProject, Target: binding.Project, Share: req.Share, Path: req.Path, ID: req.FileID, Offset: req.Offset, Length: req.Length, StartLine: req.StartLine, EndLine: req.EndLine, FileIndex: req.FileIndex, Query: req.Query, Paths: req.Paths}, &data)
 		out = data
 	default:
-		err = errors.New("relay: unknown file operation; expected targets, export, get, input_info, input_read, share_discover, share_capabilities, share_list, share_stat, share_open, share_info, share_read, share_lines, share_grep, share_manifest or share_manifest_get")
+		err = errors.New("relay: unknown file operation; expected targets, export, get, input_info, input_read, share_discover, share_capabilities, share_list, share_stat, share_open, share_info, share_read, share_lines, share_grep, share_search, share_manifest or share_manifest_get")
 	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)

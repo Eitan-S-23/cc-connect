@@ -73,6 +73,13 @@ func TestRelayShareReviewRangesDiscoveryAndAuthorizationRevision(t *testing.T) {
 	if err := call("share_grep", &page); err != nil || len(page.Lines) != 1 || page.Lines[0].Number != 2 {
 		t.Fatal(page, err)
 	}
+	fileID := wire.ID
+	wire.ID, wire.Path = "", "."
+	var search relayfiles.SearchPage
+	if err := call("share_search", &search); err != nil || len(search.Hits) != 1 || search.Hits[0].Path != "code.txt" || search.Hits[0].Number != 2 {
+		t.Fatal(search, err)
+	}
+	wire.ID, wire.Path = fileID, "code.txt"
 	share.Path = t.TempDir()
 	if err := right.rm.addShare(share); err != nil {
 		t.Fatal(err)
@@ -90,7 +97,7 @@ func TestRelayShareReviewRangesDiscoveryAndAuthorizationRevision(t *testing.T) {
 	if err := right.rm.peers.SetGrants(left.rm.peers.Node(), []relaypeer.Scope{{Source: "b", Target: "b", Operations: []string{"submit"}}}, func([]relaypeer.Scope) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	for _, op := range []string{"share_discover", "share_open", "share_info", "share_read", "share_lines", "share_grep", "share_manifest", "share_manifest_get"} {
+	for _, op := range []string{"share_discover", "share_open", "share_info", "share_read", "share_lines", "share_grep", "share_search", "share_manifest", "share_manifest_get"} {
 		var response json.RawMessage
 		if err := call(op, &response); err == nil {
 			t.Fatalf("read revoke did not stop %s", op)
