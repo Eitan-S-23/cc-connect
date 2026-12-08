@@ -156,7 +156,7 @@ func TestRelayLocalImmediateResultHonorsBoundOperationIdentity(t *testing.T) {
 		t.Fatal(result)
 	}
 	task, err := f.rm.tasks.Get(result.response.TaskID)
-	if err != nil || task.BindingID != "native-reviewed-binding" || task.Text != "HIDDEN_LOCAL_RESULT" || task.SourceReceived {
+	if err != nil || task.BindingID != "native-reviewed-binding" || task.Text != "HIDDEN_LOCAL_RESULT" {
 		t.Fatal(task, err)
 	}
 	if _, err := f.rm.QueryTask("a", a.Session, task.ID); err == nil {

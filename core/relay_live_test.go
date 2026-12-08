@@ -368,12 +368,10 @@ func TestRelayLiveSwitchIsGlobalPersistentAndDoesNotInterrupt(t *testing.T) {
 	if f.a.relayManager.LiveEnabled() || f.b.relayManager.LiveEnabled() {
 		t.Fatal("switch not global")
 	}
-	loaded := NewRelayManager(filepath.Dir(f.rm.livePath))
-	t.Cleanup(func() {
-		if err := loaded.Close(); err != nil {
-			t.Error(err)
-		}
-	})
+	// Reload the setting without opening a second task store: its crash recovery
+	// would otherwise interrupt the still-running task in the first manager.
+	loaded := &RelayManager{livePath: f.rm.livePath}
+	loaded.loadLive()
 	loaded.SetLiveDefault(true)
 	if loaded.LiveEnabled() {
 		t.Fatal("explicit off lost after restart")
