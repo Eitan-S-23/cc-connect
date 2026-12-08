@@ -52,6 +52,12 @@ with an explicit error. Do not clear the ID or retry with a fresh conversation.
 An inbox that has never acquired an agent session may initialize its first one.
 Ordinary chat and explicitly isolated restricted tasks retain their own policy.
 
+Both typed `/new` and the new-session card close the old execution and select
+a separate empty session record. Preserve the old backend ID, history and
+Provider choice so listing and explicit switching still work after restart.
+Do not clear the old record as part of creating the new one. `/cancel` retains
+its separate explicit discard semantics.
+
 Claude validation, listing, deletion and history lookup must use the child's
 effective session store: inherited environment, project environment, active
 Provider environment, then injected session environment. CLAUDE_CONFIG_DIR takes

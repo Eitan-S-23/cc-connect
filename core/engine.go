@@ -7927,12 +7927,8 @@ func (e *Engine) cmdNew(p Platform, msg *Message, args []string) {
 	e.cleanupInteractiveState(interactiveKey)
 	slog.Info("cmdNew: cleanup done, creating new session", "session_key", msg.SessionKey)
 
-	// Clear old session's agent session ID so it cannot be resumed
-	old := sessions.GetOrCreateActive(msg.SessionKey)
-	old.SetAgentSessionID("", "")
-	old.ClearHistory()
-	sessions.Save()
-
+	// NewSession selects a fresh record; the previous conversation must remain
+	// available to /list, /switch and /history, including local-only history.
 	name := ""
 	if len(args) > 0 {
 		name = strings.Join(args, " ")

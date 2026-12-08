@@ -28,6 +28,10 @@ events, and assert actual target output before producing the final EventResult.
 - Delayed inbox delivery: new user turns are rejected without queueing; both
   successful and failed delivery leave the next normal turn free of stale input.
 - Legacy relay tests continue to pass with default off.
+- `/new` archival journey: chat, new, list, fresh chat, restart, list, switch and
+  history must preserve the original record without polluting either conversation.
+  Cover native listings, empty/unavailable listings and agents without backend
+  IDs. Exercise ReceiveMessage and rendered cards; prove old clearing code fails.
 - Configured Claude stores: a project HOME or CLAUDE_CONFIG_DIR must remain
   resumable after Stop. Verify Provider/session override precedence, inherited
   and relative config paths, and reject other homes/workspaces. Listing, history
