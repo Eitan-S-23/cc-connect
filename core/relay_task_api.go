@@ -31,6 +31,8 @@ func (s *APIServer) handleRelayTask(w http.ResponseWriter, r *http.Request) {
 	var result any
 	var err error
 	switch req.Operation {
+	case "received":
+		result, err = s.relay.ReceivedTask(req.From, req.Session, req.ID)
 	case "pending":
 		result, err = s.relay.PendingTasks(req.From, req.Session)
 	case "query":

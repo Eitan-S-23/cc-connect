@@ -12,6 +12,8 @@ describe contracts, not permission to build, install, restart or write elsewhere
   atomic idle admission and normal conversation output.
 - [Managed collaboration](relay-management.md): directed approval batches,
   recovery checkpoints, task isolation and native form navigation.
+- [File review](relay-file-review.md): scoped discovery, stdout/range reads,
+  immutable review handles and recipient-only task/input retrieval.
 - [Provider management](provider-management.md): native edit/delete forms,
   configuration revisions, secret handling and affected-session isolation.
 - [Project creation](project-creation.md): same-agent templates, sequential bot

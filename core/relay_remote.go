@@ -33,7 +33,7 @@ type remoteBinding struct {
 	Inbox          string
 	Source         relayInbox
 }
-type relaySharedRoot struct{ Node, Source, Project, Name, Path string }
+type relaySharedRoot struct{ Node, Source, Project, Name, Path, Revision string }
 type remoteState struct {
 	Bindings map[string]map[string]remoteBinding
 	Aliases  map[string]string // external alias -> actual local project
@@ -50,6 +50,11 @@ type relayWireRequest struct {
 	ID        string            `json:"id,omitempty"`
 	File      relaytask.File    `json:"file,omitempty"`
 	Offset    int64             `json:"offset,omitempty"`
+	Length    *int64            `json:"length,omitempty"`
+	StartLine int               `json:"start_line,omitempty"`
+	EndLine   int               `json:"end_line,omitempty"`
+	Query     string            `json:"query,omitempty"`
+	Paths     []string          `json:"paths,omitempty"`
 	Data      []byte            `json:"data,omitempty"`
 	Share     string            `json:"share,omitempty"`
 	Path      string            `json:"path,omitempty"`
@@ -489,7 +494,7 @@ func (rm *RelayManager) handlePeer(ctx context.Context, c *relaypeer.Connection,
 		permission = "input"
 	case "file_read":
 		permission = "artifact"
-	case "share_list", "share_stat", "share_open", "share_read":
+	case "share_list", "share_stat", "share_open", "share_read", "share_info", "share_lines", "share_grep", "share_manifest", "share_manifest_get", "share_discover", "share_capabilities":
 		permission = "read"
 	}
 	guard := func(fn func() error) error { return rm.peers.Guard(c, req.Source, req.Target, permission, fn) }
@@ -516,6 +521,9 @@ func (rm *RelayManager) handlePeer(ctx context.Context, c *relaypeer.Connection,
 	if permission == "input" || permission == "artifact" || permission == "read" {
 		if err := guard(func() error { return nil }); err != nil {
 			return nil, err
+		}
+		if strings.HasPrefix(op, "share_") {
+			return rm.handlePeerShare(ctx, c, op, req)
 		}
 		return rm.handlePeerFiles(c, op, req)
 	}

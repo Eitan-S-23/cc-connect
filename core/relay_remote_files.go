@@ -130,39 +130,6 @@ func (rm *RelayManager) handlePeerFiles(c *relaypeer.Connection, op string, req 
 			return nil, errors.New("relay: artifact not exported")
 		}
 		return rm.files.Read(owner, req.ID, req.Offset)
-	case "share_list", "share_stat", "share_open", "share_read":
-		owner.Scope = "share:" + req.Share
-		rm.peersMu.Lock()
-		root := ""
-		for _, share := range rm.remote.Shares {
-			if share.Node == c.Node && share.Source == req.Source && share.Project == req.Target && share.Name == req.Share {
-				root = share.Path
-			}
-		}
-		rm.peersMu.Unlock()
-		if root == "" {
-			return nil, errors.New("relay: share not authorized")
-		}
-		if op == "share_list" {
-			return relayfiles.List(root, req.Path)
-		}
-		if op == "share_stat" {
-			f, err := relayfiles.OpenStrict(root, req.Path, false)
-			if err != nil {
-				return nil, err
-			}
-			defer func() { _ = f.Close() }()
-			info, err := f.Stat()
-			if err != nil {
-				return nil, err
-			}
-			return relayfiles.Entry{Name: relayfiles.SafeName(req.Path), Size: info.Size(), Modified: info.ModTime()}, nil
-		}
-		if op == "share_open" {
-			snapshot, err := rm.files.SnapshotRoot(owner, root, req.Path)
-			return snapshot.File, err
-		}
-		return rm.files.Read(owner, req.ID, req.Offset)
 	}
 	return nil, errors.New("relay: unknown operation")
 }
@@ -358,6 +325,10 @@ func (rm *RelayManager) addShare(share relaySharedRoot) error {
 	next := rm.copyRemoteLocked()
 	for i, v := range next.Shares {
 		if v.Node == share.Node && v.Source == share.Source && v.Project == share.Project && v.Name == share.Name {
+			if filepath.Clean(v.Path) == filepath.Clean(share.Path) {
+				return nil
+			}
+			share.Revision = relaytask.NewID()
 			next.Shares[i] = share
 			return rm.saveRemoteLocked(next)
 		}
@@ -365,6 +336,7 @@ func (rm *RelayManager) addShare(share relaySharedRoot) error {
 	if len(next.Shares) >= 128 {
 		return errors.New("relay: share limit reached")
 	}
+	share.Revision = relaytask.NewID()
 	next.Shares = append(next.Shares, share)
 	return rm.saveRemoteLocked(next)
 }

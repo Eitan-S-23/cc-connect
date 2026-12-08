@@ -109,6 +109,12 @@ func writeRelayOutput(path string, b []byte) error {
 	return f.Sync()
 }
 func runRelayFiles(kind string, args []string) {
+	if kind == "share" {
+		if err := runRelayShare(args, os.Stdout, os.Stderr, relayJSON); err != nil {
+			relayFatal(err)
+		}
+		return
+	}
 	if len(args) == 0 {
 		fmt.Println("Usage: cc-connect relay artifact export|get --task ID [--file PATH]\n       cc-connect relay share list|stat|read --to PROJECT@NODE --share NAME --path RELATIVE [--output NEW_FILE]")
 		return

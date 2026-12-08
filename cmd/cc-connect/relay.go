@@ -21,7 +21,11 @@ func runRelay(args []string) {
 		runRelayPeer(args[1:])
 	case "artifact", "share":
 		runRelayFiles(args[0], args[1:])
-	case "query", "stop", "pending", "ack":
+	case "input":
+		if err := runRelayInput(args[1:]); err != nil {
+			relayFatal(err)
+		}
+	case "query", "stop", "pending", "ack", "received":
 		runRelayTask(args[0], args[1:])
 	case "send":
 		runRelaySend(args[1:])
@@ -35,88 +39,21 @@ func runRelay(args []string) {
 }
 
 func runRelaySend(args []string) {
-	var from, to, sessionKey, message, dataDir string
-
-	var positional, inputs []string
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "--input":
-			if i+1 >= len(args) {
-				relayFatal(fmt.Errorf("--input requires a path"))
-			}
-			i++
-			inputs = append(inputs, args[i])
-		case "--from", "-f":
-			if i+1 < len(args) {
-				i++
-				from = args[i]
-			}
-		case "--to", "-t":
-			if i+1 < len(args) {
-				i++
-				to = args[i]
-			}
-		case "--session-key", "--session", "-s":
-			if i+1 < len(args) {
-				i++
-				sessionKey = args[i]
-			}
-		case "--message", "-m":
-			if i+1 < len(args) {
-				i++
-				message = args[i]
-			}
-		case "--data-dir":
-			if i+1 < len(args) {
-				i++
-				dataDir = args[i]
-			}
-		case "--help", "-h":
-			printRelaySendUsage()
-			return
-		default:
-			positional = append(positional, args[i])
-		}
-	}
-
-	if from == "" {
-		from = os.Getenv("CC_PROJECT")
-	}
-	if sessionKey == "" {
-		sessionKey = os.Getenv("CC_SESSION_KEY")
-	}
-	if message == "" && len(positional) > 0 {
-		if to == "" && len(positional) >= 2 {
-			to = positional[0]
-			message = strings.Join(positional[1:], " ")
-		} else {
-			message = strings.Join(positional, " ")
-		}
-	}
-
-	if to == "" || message == "" {
-		fmt.Fprintln(os.Stderr, "Error: target project (--to) and message are required")
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		printRelaySendUsage()
-		os.Exit(1)
+		return
 	}
-	if sessionKey == "" {
-		fmt.Fprintln(os.Stderr, "Error: session key is required (set CC_SESSION_KEY or use --session-key)")
-		os.Exit(1)
+	request, err := parseRelayMessage(args, os.Stdin, os.Getenv)
+	if err != nil {
+		relayFatal(err)
 	}
-
-	sockPath := resolveSocketPath(dataDir)
+	sockPath := resolveSocketPath(request.DataDir)
 	if _, err := os.Stat(sockPath); os.IsNotExist(err) {
 		fmt.Fprintf(os.Stderr, "Error: cc-connect is not running (socket not found: %s)\n", sockPath)
 		os.Exit(1)
 	}
 
-	payload, _ := json.Marshal(map[string]any{
-		"input_paths": inputs,
-		"from":        from,
-		"to":          to,
-		"session_key": sessionKey,
-		"message":     message,
-	})
+	payload, _ := json.Marshal(request)
 
 	resp, err := apiPost(sockPath, "/relay/send", payload)
 	if err != nil {
@@ -152,12 +89,14 @@ func printRelayUsage() {
 Commands:
   send      Send a message to another bot via relay
   query     Read a durable result by task ID
+  received  Read the complete task and input manifest received in this chat
   pending   List unacknowledged tasks in the current source chat
   stop      Request cancellation of exactly one task
   ack       Acknowledge that the model has read a task result
   peer      Manage authenticated direct instance connections
   probe     Verify external WSS and pinned identity without browser cookies
   artifact  Export or retrieve immutable task artifacts
+  input     Read an input attached to a task received in this chat
   share     List, stat or read an authorized remote directory
 
 Run 'cc-connect relay <command> --help' for details.`)
@@ -174,6 +113,7 @@ Options:
   -t, --to <project>         Target bot project name
   -s, --session-key <key>    Session key (auto-detected from CC_SESSION_KEY env)
   -m, --message <text>       Message to send
+      --message-file <path> Read complete UTF-8 text from a file, or - for stdin
       --data-dir <path>      Data directory (default: ~/.cc-connect)
   -h, --help                 Show this help
 

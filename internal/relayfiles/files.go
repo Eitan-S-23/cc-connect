@@ -225,8 +225,11 @@ func (s *Store) infoLocked(owner Owner, id string) (Snapshot, error) {
 	if err = json.Unmarshal(b, &meta); err != nil {
 		return meta, err
 	}
-	if meta.Owner != owner || time.Now().After(meta.Expires) {
-		return Snapshot{}, errors.New("relay: file expired or unauthorized")
+	if meta.Owner != owner {
+		return Snapshot{}, errors.New("relay: file handle is not authorized for this project and share")
+	}
+	if time.Now().After(meta.Expires) {
+		return Snapshot{}, errors.New("relay: file handle expired; open the shared file again and verify its SHA-256 before resuming")
 	}
 	return meta, nil
 }
@@ -279,6 +282,19 @@ func (s *Store) Pin(owner Owner, task string, files []relaytask.File) ([]string,
 	return paths, nil
 }
 func (s *Store) Read(owner Owner, id string, offset int64) ([]byte, error) {
+	return s.readRange(owner, id, offset, -1)
+}
+
+// ReadRange returns exactly length bytes, including an explicitly empty range.
+// Read retains the legacy single-chunk behavior when no length is supplied.
+func (s *Store) ReadRange(owner Owner, id string, offset, length int64) ([]byte, error) {
+	if length < 0 || length > ChunkSize {
+		return nil, errors.New("relay: length must be between 0 and 49152 bytes per request")
+	}
+	return s.readRange(owner, id, offset, length)
+}
+
+func (s *Store) readRange(owner Owner, id string, offset, length int64) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	meta, err := s.infoLocked(owner, id)
@@ -288,12 +304,18 @@ func (s *Store) Read(owner Owner, id string, offset int64) ([]byte, error) {
 	if offset < 0 || offset > meta.Size {
 		return nil, errors.New("relay: invalid offset")
 	}
+	if length < 0 {
+		length = min(int64(ChunkSize), meta.Size-offset)
+	}
+	if length > meta.Size-offset {
+		return nil, errors.New("relay: requested range extends beyond the file; inspect its size with share info")
+	}
 	f, err := os.Open(s.path(id))
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	b := make([]byte, min(int64(ChunkSize), meta.Size-offset))
+	b := make([]byte, length)
 	n, err := f.ReadAt(b, offset)
 	if err != nil || n != len(b) {
 		return nil, errors.New("relay: fixed snapshot truncated or unreadable")

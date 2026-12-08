@@ -399,7 +399,16 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *rel
 		}()
 		defer func() { _ = turn.finish("", fmt.Errorf("%s", e.i18n.T(MsgRelayLiveInterrupted)), false) }()
 		sendCtx, cancel := context.WithTimeout(e.ctx, 15*time.Second)
-		err := p.Send(sendCtx, replyCtx, e.i18n.Tf(MsgRelayLiveReceived, from, truncateRelay(prompt, 1500)))
+		notice := e.i18n.Tf(MsgRelayLiveReceived, from, truncateRelay(prompt, 1500))
+		if len([]rune(prompt)) > 1500 {
+			notice += "\n" + e.i18n.Tf("relay_full_task_notice", turn.id)
+		}
+		err := p.Send(sendCtx, replyCtx, notice)
+		if err == nil && len([]rune(prompt)) > 1500 {
+			if sender, ok := p.(FileSender); ok {
+				err = sender.SendFile(sendCtx, replyCtx, FileAttachment{FileName: "relay-" + turn.id + ".txt", Data: []byte(turn.request.Message)})
+			}
+		}
 		cancel()
 		if err != nil {
 			_ = turn.finish("", fmt.Errorf("relay: target delivery failed: %w", err), false)

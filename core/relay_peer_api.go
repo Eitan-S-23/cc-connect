@@ -243,29 +243,25 @@ func (s *APIServer) handleRelayFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
-	var req struct {
-		Operation string `json:"operation"`
-		Project   string `json:"project"`
-		Session   string `json:"session_key"`
-		Task      string `json:"task_id"`
-		Path      string `json:"path"`
-		Target    string `json:"target"`
-		Share     string `json:"share"`
-		FileID    string `json:"file_id"`
-		Offset    int64  `json:"offset"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "invalid file request", http.StatusBadRequest)
+	var req relayFilesRequest
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&req); err != nil {
+		http.Error(w, "invalid file request: use operation, project, session_key, target, share, path, file_id, offset, length, start_line, end_line, query, paths or task_id; see relay share --help", http.StatusBadRequest)
 		return
 	}
 	var out any
 	var err error
 	switch req.Operation {
+	case "targets":
+		out, err = s.relay.BoundTargets(req.Project, req.Session)
+	case "input_info", "input_read":
+		out, err = s.relay.receivedInput(req)
 	case "export":
 		out, err = s.relay.ExportArtifact(req.Project, req.Session, req.Task, req.Path)
 	case "get":
 		out, err = s.relay.ArtifactPaths(r.Context(), req.Project, req.Session, req.Task)
-	case "share_list", "share_stat", "share_open", "share_read":
+	case "share_list", "share_stat", "share_open", "share_read", "share_info", "share_lines", "share_grep", "share_manifest", "share_manifest_get", "share_discover", "share_capabilities":
 		rm := s.relay
 		err = rm.ensurePeers()
 		if err != nil {
@@ -273,7 +269,7 @@ func (s *APIServer) handleRelayFiles(w http.ResponseWriter, r *http.Request) {
 		}
 		_, binding, ok := rm.findRemoteBinding(req.Project, req.Session, req.Target)
 		if !ok {
-			err = errors.New("relay: target not bound")
+			err = rm.fileTargetError(req.Project, req.Session, req.Target)
 			break
 		}
 		err = rm.sourceAuthorized(req.Project, binding.Source)
@@ -281,10 +277,10 @@ func (s *APIServer) handleRelayFiles(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		var data json.RawMessage
-		err = rm.peers.Call(r.Context(), binding.Node, req.Operation, relayWireRequest{Source: binding.SourceProject, Target: binding.Project, Share: req.Share, Path: req.Path, ID: req.FileID, Offset: req.Offset}, &data)
+		err = rm.peers.Call(r.Context(), binding.Node, req.Operation, relayWireRequest{Source: binding.SourceProject, Target: binding.Project, Share: req.Share, Path: req.Path, ID: req.FileID, Offset: req.Offset, Length: req.Length, StartLine: req.StartLine, EndLine: req.EndLine, Query: req.Query, Paths: req.Paths}, &data)
 		out = data
 	default:
-		err = errors.New("relay: unknown file operation")
+		err = errors.New("relay: unknown file operation; expected targets, export, get, input_info, input_read, share_discover, share_capabilities, share_list, share_stat, share_open, share_info, share_read, share_lines, share_grep, share_manifest or share_manifest_get")
 	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)

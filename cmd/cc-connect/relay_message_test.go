@@ -1,0 +1,26 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestRelayMessageRejectsPreviouslyDiscardedTrailingArguments(t *testing.T) {
+	_, err := parseRelayMessage([]string{"--to", "claude2@huawei1", "--message", "partial text", "lost remainder"}, strings.NewReader(""), func(string) string { return "fixture" })
+	if err == nil || !strings.Contains(err.Error(), "nothing was sent") {
+		t.Fatal(err)
+	}
+}
+
+func TestRelayMessageStdinPreservesExactText(t *testing.T) {
+	text := "A quoted \"task\"\nWindows D:\\repo\\file\nUnicode: \u4e2d\u6587\n"
+	req, err := parseRelayMessage([]string{"--to", "b@pc", "--message-file", "-"}, strings.NewReader(text), func(string) string { return "fixture" })
+	if err != nil || req.Message != text {
+		t.Fatal(req.Message, err)
+	}
+	for _, invalid := range []string{strings.Repeat("x", 33<<10), strings.Repeat("\n", 20<<10), string([]byte{255}), "  "} {
+		if _, err := parseRelayMessage([]string{"--to", "b@pc", "--message-file", "-"}, strings.NewReader(invalid), func(string) string { return "fixture" }); err == nil {
+			t.Fatal("invalid message accepted")
+		}
+	}
+}
