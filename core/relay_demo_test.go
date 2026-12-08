@@ -51,14 +51,14 @@ func TestRelayDemoExportsNativeCardFixtures(t *testing.T) {
 	if os.Getenv("RELAY_DEMO_EXPORT") != "1" {
 		t.Skip("explicit CI export only")
 	}
-	left, right, owner, lroot, rroot := sharingFixture(t)
-	left.b.sessions.GetOrCreateActive(owner.Session).SetAgentSessionID("demo-existing-conversation", left.b.agent.Name())
-	left.rm.SetInstanceAdmins([]RelayInstanceAdmin{{Project: owner.Project, Platform: owner.Platform, User: owner.User}})
-	if err := os.Mkdir(filepath.Join(lroot, "docs"), 0700); err != nil {
-		t.Fatal(err)
-	}
 	output := map[string]map[string]relayDemoCard{}
 	for _, language := range []Language{LangEnglish, LangChinese} {
+		left, right, owner, lroot, rroot := sharingFixture(t)
+		left.b.sessions.GetOrCreateActive(owner.Session).SetAgentSessionID("demo-existing-conversation", left.b.agent.Name())
+		left.rm.SetInstanceAdmins([]RelayInstanceAdmin{{Project: owner.Project, Platform: owner.Platform, User: owner.User}})
+		if err := os.Mkdir(filepath.Join(lroot, "docs"), 0700); err != nil {
+			t.Fatal(err)
+		}
 		left.b.i18n.SetLang(language)
 		right.b.i18n.SetLang(language)
 		pages := map[string]relayDemoCard{}
@@ -73,6 +73,32 @@ func TestRelayDemoExportsNativeCardFixtures(t *testing.T) {
 		add("bindings", left.b.relayBindingsCard(owner, 0), nil)
 		card, err := left.b.bindingEditCard(owner)
 		add("binding-edit", card, err)
+		var editForm CardForm
+		for _, element := range card.Elements {
+			if f, ok := element.(CardForm); ok {
+				editForm = f
+			}
+		}
+		var selectedBindings []string
+		for _, f := range editForm.Fields {
+			if f.Name == "items" {
+				for _, o := range f.Options {
+					selectedBindings = append(selectedBindings, o.Value)
+				}
+			}
+		}
+		bulk, err := left.rm.saveBulkForm(owner, &CardFormSubmission{ID: editForm.ID, Values: map[string]string{"items": strings.Join(selectedBindings, ","), "action": "permission", "value": "read", "decision": "deny"}}, "bulk-preview")
+		if err != nil {
+			t.Fatal(err)
+		}
+		preview, err := left.rm.bulkBindingBatch(bulk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		card, err = left.b.bindingBatchCard(preview.ID, owner)
+		add("binding-preview", card, err)
+		card, err = left.b.relayComposeCard(owner)
+		add("compose", card, err)
 		draft, err := left.rm.selectionDraft(owner, true)
 		if err != nil {
 			t.Fatal(err)
@@ -90,6 +116,20 @@ func TestRelayDemoExportsNativeCardFixtures(t *testing.T) {
 		left.rm.pollBindingEdges()
 		card, err = left.b.approvalsCard(owner)
 		add("approvals", card, err)
+		var approvalForm CardForm
+		for _, element := range card.Elements {
+			if f, ok := element.(CardForm); ok {
+				approvalForm = f
+			}
+		}
+		bulk, err = left.rm.saveBulkForm(owner, &CardFormSubmission{ID: approvalForm.ID, Values: map[string]string{"action": "approve"}}, "bulk-all")
+		if err != nil {
+			t.Fatal(err)
+		}
+		add("approval-preview", left.b.bulkCard(bulk), nil)
+		applied := bulk
+		applied.State = "applied"
+		add("applied", left.b.bulkCard(applied), nil)
 		add("instances", left.b.relayInstancesCard(), nil)
 		add("access", left.b.accessCard(owner), nil)
 		card, err = left.b.accessFormCard(owner, false)
@@ -119,17 +159,68 @@ func TestRelayDemoExportsNativeCardFixtures(t *testing.T) {
 		left.rm.peersMu.Unlock()
 		card, err = left.b.shareDirectoryCard(owner, bindingValueSnapshot(root))
 		add("directory", card, err)
+		var directoryForm CardForm
+		for _, element := range card.Elements {
+			if f, ok := element.(CardForm); ok {
+				directoryForm = f
+			}
+		}
+		card, err = left.b.previewShareDirectory(owner, &CardFormSubmission{ID: directoryForm.ID, Values: map[string]string{"directory": "parent", "action": "change"}})
+		add("directory-preview", card, err)
+		card, err = left.b.relayDraftsCard(owner, 0)
+		add("drafts", card, err)
 		card, err = left.b.relaySetupAction(context.Background(), owner, "setup-inject", nil)
 		add("setup", card, err)
+		card, err = left.b.relaySetupAction(context.Background(), owner, "setup-view", nil)
+		add("setup-view", card, err)
+		state, err := left.rm.managementSnapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for id, op := range state.Setups {
+			if op.Owner != owner {
+				continue
+			}
+			op.State = "confirmed"
+			if err := left.rm.updateManagement(func(s *relayManagementState) error { s.Setups[id] = op; return nil }); err != nil {
+				t.Fatal(err)
+			}
+			card, err = left.b.relaySetupAction(context.Background(), owner, "setup-status", []string{id})
+			add("setup-confirmed", card, err)
+			break
+		}
+		state, err = right.rm.managementSnapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := state.ShareRequests[share.ID]
+		if r.Canonical != "" {
+			r = state.ShareRequests[r.Canonical]
+		}
+		if err := right.rm.reviewSharingRequest(owner, r.Intent.ID, r.Revision, true); err != nil {
+			t.Fatal(err)
+		}
+		card, err = left.b.sharingAction(context.Background(), owner, "share-status", []string{share.ID}, nil)
+		add("share-approved", card, err)
+		card, err = left.b.sharingHome(owner)
+		add("sharing-saved", card, err)
+		raw, err := json.Marshal(pages)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(raw)
+		for source, replacement := range map[string]string{lroot: "D:/Demo/current-project", rroot: "/workspace/demo-project"} {
+			encoded, _ := json.Marshal(source)
+			text = strings.ReplaceAll(text, string(encoded[1:len(encoded)-1]), replacement)
+		}
+		if err := json.Unmarshal([]byte(text), &pages); err != nil {
+			t.Fatal(err)
+		}
 		output[string(language)] = pages
 	}
 	data, err := json.Marshal(output)
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := strings.ReplaceAll(string(data), lroot, "D:/Demo/current-project")
-	text = strings.ReplaceAll(text, rroot, "/workspace/demo-project")
-	text = strings.ReplaceAll(text, strings.ReplaceAll(lroot, "\\", "\\\\"), "D:/Demo/current-project")
-	text = strings.ReplaceAll(text, strings.ReplaceAll(rroot, "\\", "\\\\"), "/workspace/demo-project")
-	fmt.Println("RELAY_DEMO_FIXTURES=" + base64.StdEncoding.EncodeToString([]byte(text)))
+	fmt.Println("RELAY_DEMO_FIXTURES=" + base64.StdEncoding.EncodeToString(data))
 }

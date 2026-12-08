@@ -131,6 +131,8 @@ func (e *Engine) bulkCard(f relayBulkForm) *Card {
 		field := CardFormField{Name: "value", Label: e.i18n.T("relay_field_preset"), DefaultValue: f.Value, Required: true}
 		if f.Kind == "bindings" {
 			field.Label = e.i18n.T("relay_single_operation")
+		} else if f.Kind == "access" {
+			field.Label = e.i18n.T("relay_access_role")
 		}
 		for _, value := range values {
 			label := "relay_" + value
