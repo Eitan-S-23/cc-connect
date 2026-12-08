@@ -78,3 +78,7 @@ jobs:
         run: bash .github/relay-sandbox-check.sh
       - name: Verify Agy conversation continuity and terminal events
         run: bash .github/ci-command.sh agy-contracts go test -race -count=1 -timeout 2m ./agent/antigravity
+      - name: Export native card fixtures for offline layout review
+        env:
+          RELAY_DEMO_EXPORT: '1'
+        run: bash .github/ci-command.sh relay-demo-fixtures go test -tags 'goolm,no_web' -v -count=1 -timeout 60s ./core -run '^TestRelayDemoExportsNativeCardFixtures$'
