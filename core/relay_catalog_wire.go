@@ -9,10 +9,11 @@ import (
 )
 
 type relayCatalogProject struct {
-	Project    string
-	Presets    []string
-	Authorized bool
-	InboxReady bool
+	InboxGeneration string
+	Project         string
+	Presets         []string
+	Authorized      bool
+	InboxReady      bool
 }
 
 func (rm *RelayManager) visiblePeerCatalog(c *relaypeer.Connection, source string) []relayCatalogProject {
@@ -41,7 +42,11 @@ func (rm *RelayManager) visiblePeerCatalog(c *relaypeer.Connection, source strin
 			continue
 		}
 		ready := registered && engine.isAdmin(inbox.UserID) && !engine.relayCommandDisabled("bind", inbox.UserID)
-		projects = append(projects, relayCatalogProject{Project: alias, Presets: relayExecutionPresets(engine.agent), Authorized: authorized, InboxReady: ready})
+		generation := ""
+		if ready {
+			generation = rm.inboxGeneration(name)
+		}
+		projects = append(projects, relayCatalogProject{Project: alias, Presets: relayExecutionPresets(engine.agent), Authorized: authorized, InboxReady: ready, InboxGeneration: generation})
 	}
 	return projects
 }
@@ -56,7 +61,11 @@ func (rm *RelayManager) projectCatalog(ctx context.Context, owner relaypeer.Owne
 			_, ready := rm.live.Inboxes[project]
 			rm.mu.RUnlock()
 			if e != nil {
-				projects = append(projects, relayCatalogProject{Project: alias, Presets: relayExecutionPresets(e.agent), InboxReady: ready})
+				generation := ""
+				if ready {
+					generation = rm.inboxGeneration(project)
+				}
+				projects = append(projects, relayCatalogProject{Project: alias, Presets: relayExecutionPresets(e.agent), InboxReady: ready, InboxGeneration: generation})
 			}
 		}
 		return projects, nil

@@ -365,7 +365,7 @@ func (rm *RelayManager) taskDeliveryLoop() {
 	var workers sync.WaitGroup
 	// Remote recovery, file delivery and pairing have independent budgets; a slow
 	// remote or file transfer cannot suppress an already durable chat notice.
-	for _, fn := range []func(){rm.pollPairRequests, rm.pollRemote, rm.deliverTaskFiles, rm.enforceRelayExecution, rm.pollBindingEdges, rm.deliverBindingNotices, rm.deliverAccessNotices, rm.pollRelaySetups} {
+	for _, fn := range []func(){rm.pollPairRequests, rm.pollRemote, rm.deliverTaskFiles, rm.enforceRelayExecution, rm.pollBindingEdges, rm.deliverBindingNotices, rm.deliverAccessNotices, rm.pollRelaySetups, rm.deliverSharingNotices} {
 		workers.Add(1)
 		go func(fn func()) {
 			defer workers.Done()

@@ -6027,6 +6027,9 @@ func (i *I18n) T(key MsgKey) string {
 		msg, ok = relayManagementMessages[key]
 	}
 	if !ok {
+		msg, ok = relaySharingMessages[key]
+	}
+	if !ok {
 		msg, ok = projectCreationMessages[key]
 	}
 	if ok {

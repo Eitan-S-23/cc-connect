@@ -37,7 +37,7 @@ func (rm *RelayManager) buildRelaySetupGuide(ctx context.Context, op relaySetupO
 			continue
 		}
 		checked++
-		req := relayWireRequest{Source: binding.SourceProject, Target: binding.Project}
+		req := relayWireRequest{Source: binding.SourceProject, Target: binding.Project, SourceGeneration: rm.inboxGeneration(op.Owner.Project)}
 		var caps struct {
 			Version    int      `json:"version"`
 			Operations []string `json:"operations"`

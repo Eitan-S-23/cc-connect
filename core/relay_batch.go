@@ -100,14 +100,16 @@ type relaySelectionDraft struct {
 }
 
 type relayManagementState struct {
-	Setups  map[string]relaySetupOperation
-	Forms   map[string]relayBulkForm
-	Compose map[string]relayComposeDraft
-	Version int
-	Batches map[string]relayBindingBatch
-	Edges   map[string]relayManagedEdge
-	Drafts  map[string]relaySelectionDraft
-	Notices map[string]pairNoticeReceipt
+	Sharing       map[string]relaySharingDraft
+	ShareRequests map[string]relaySharingRequest
+	Setups        map[string]relaySetupOperation
+	Forms         map[string]relayBulkForm
+	Compose       map[string]relayComposeDraft
+	Version       int
+	Batches       map[string]relayBindingBatch
+	Edges         map[string]relayManagedEdge
+	Drafts        map[string]relaySelectionDraft
+	Notices       map[string]pairNoticeReceipt
 }
 
 func (rm *RelayManager) loadManagementLocked() error {
@@ -142,6 +144,12 @@ func (rm *RelayManager) loadManagementLocked() error {
 	}
 	if rm.management.Setups == nil {
 		rm.management.Setups = map[string]relaySetupOperation{}
+	}
+	if rm.management.Sharing == nil {
+		rm.management.Sharing = map[string]relaySharingDraft{}
+	}
+	if rm.management.ShareRequests == nil {
+		rm.management.ShareRequests = map[string]relaySharingRequest{}
 	}
 	return rm.managementErr
 }

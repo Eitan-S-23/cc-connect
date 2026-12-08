@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -34,11 +35,14 @@ func (rm *RelayManager) handlePeerShare(ctx context.Context, c *relaypeer.Connec
 	rm.peersMu.Lock()
 	var authorized []relaySharedRoot
 	for _, share := range rm.remote.Shares {
-		if share.Node == c.Node && share.Source == req.Source && share.Project == req.Target {
+		if share.Node == c.Node && share.Source == req.Source && share.Project == req.Target && (share.ReaderGeneration == "" || share.ReaderGeneration == req.SourceGeneration) {
 			authorized = append(authorized, share)
 		}
 	}
 	rm.peersMu.Unlock()
+	authorized = slices.DeleteFunc(authorized, func(share relaySharedRoot) bool {
+		return share.ProviderGeneration != "" && share.ProviderGeneration != rm.inboxGeneration(rm.localProject(share.Project))
+	})
 	if op == "share_capabilities" {
 		return struct {
 			Version    int      `json:"version"`

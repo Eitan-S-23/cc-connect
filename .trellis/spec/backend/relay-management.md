@@ -22,6 +22,30 @@ transport contracts and the release-first gate continue to apply.
 
 ## 3. Contracts
 
+File-sharing forms snapshot project catalogs and opaque inbox generations.
+Source and provider labels always carry instance identity. The default root is
+the provider project's effective directory in its verified receiving chat.
+Project sharing requires the provider administrator; instance sharing requires
+instance authority and selects one local directory. Current reader projects are
+expanded explicitly; future projects are excluded. Read-operation grants are
+distinct from the concrete shared roots and never grant task execution.
+
+Bidirectional sharing persists its local effect and a separate remote request.
+Only the remote owner may review its actual local directories and approve its
+side. Incoming requests are authenticated, scoped, bounded and idempotent by
+original ID/content/generation. No private route or absolute remote root is
+sent to the coordinator. Missing recipient inbox never causes guessed delivery.
+Managed shares pin provider/reader inbox generations, so a replacement identity
+cannot inherit old file access. Changes rotate the share revision; old handles
+stay unusable even if a directory is later changed back.
+
+The directory card offers only enumerated children, the parent and effective
+project root. Browsing/preview changes no root. Confirmation checks the original
+share value and current authority before changing or revoking exactly that root.
+All native submission names are registered in IsNativeFormCommand. Tests cover
+two-node independent approvals and actual reads, identity replacement, directory
+preview/commit and stale handles, and instance-role restrictions.
+
 `/relay setup` and the home instruction button create a durable, bounded setup
 operation owned by the exact verified chat administrator. It pins the active
 local and Agent session IDs, workspace, guide version and binding/peer snapshot.

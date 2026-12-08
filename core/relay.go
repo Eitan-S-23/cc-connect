@@ -43,6 +43,7 @@ type RelayManager struct {
 	managementPollMu      sync.Mutex
 	managementNoticeMu    sync.Mutex
 	setupMu               sync.Mutex
+	sharingMu             sync.Mutex
 	setupRun              string
 	management            relayManagementState
 	managementLoaded      bool

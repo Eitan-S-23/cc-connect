@@ -34,7 +34,10 @@ type remoteBinding struct {
 	Inbox            string
 	Source           relayInbox
 }
-type relaySharedRoot struct{ Node, Source, Project, Name, Path, Revision string }
+type relaySharedRoot struct {
+	Node, Source, Project, Name, Path, Revision string
+	Scope, ReaderGeneration, ProviderGeneration string
+}
 type remoteState struct {
 	Bindings map[string]map[string]remoteBinding
 	Aliases  map[string]string // external alias -> actual local project
@@ -45,23 +48,24 @@ type remoteDescription struct {
 	HighWater                        int64
 }
 type relayWireRequest struct {
-	FileIndex int               `json:"file_index,omitempty"`
-	Source    string            `json:"source"`
-	Target    string            `json:"target"`
-	Task      relaytask.Request `json:"task"`
-	ID        string            `json:"id,omitempty"`
-	File      relaytask.File    `json:"file,omitempty"`
-	Offset    int64             `json:"offset,omitempty"`
-	Length    *int64            `json:"length,omitempty"`
-	StartLine int               `json:"start_line,omitempty"`
-	EndLine   int               `json:"end_line,omitempty"`
-	Query     string            `json:"query,omitempty"`
-	Paths     []string          `json:"paths,omitempty"`
-	Data      []byte            `json:"data,omitempty"`
-	Share     string            `json:"share,omitempty"`
-	Path      string            `json:"path,omitempty"`
-	Preset    string            `json:"execution_preset,omitempty"`
-	BindingID string            `json:"binding_id,omitempty"`
+	SourceGeneration string            `json:"source_generation,omitempty"`
+	FileIndex        int               `json:"file_index,omitempty"`
+	Source           string            `json:"source"`
+	Target           string            `json:"target"`
+	Task             relaytask.Request `json:"task"`
+	ID               string            `json:"id,omitempty"`
+	File             relaytask.File    `json:"file,omitempty"`
+	Offset           int64             `json:"offset,omitempty"`
+	Length           *int64            `json:"length,omitempty"`
+	StartLine        int               `json:"start_line,omitempty"`
+	EndLine          int               `json:"end_line,omitempty"`
+	Query            string            `json:"query,omitempty"`
+	Paths            []string          `json:"paths,omitempty"`
+	Data             []byte            `json:"data,omitempty"`
+	Share            string            `json:"share,omitempty"`
+	Path             string            `json:"path,omitempty"`
+	Preset           string            `json:"execution_preset,omitempty"`
+	BindingID        string            `json:"binding_id,omitempty"`
 }
 
 // Only public execution fields cross the wire; routes/actors stay local.
@@ -447,6 +451,9 @@ func (rm *RelayManager) reconcileRemote(ctx context.Context, node, target string
 }
 
 func (rm *RelayManager) handlePeer(ctx context.Context, c *relaypeer.Connection, op string, data json.RawMessage) (any, error) {
+	if strings.HasPrefix(op, "sharing_") {
+		return rm.handleSharingControl(c, op, data)
+	}
 	if strings.HasPrefix(op, "provider_sync_") {
 		return rm.handleProviderSync(c, op, data)
 	}

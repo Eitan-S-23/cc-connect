@@ -15,6 +15,7 @@ import (
 func (e *Engine) relayHomeCard(owner relaypeer.Owner) *Card {
 	cb := NewCard().Title(e.i18n.T("relay_home"), "blue").ButtonsEqual(PrimaryBtn(e.i18n.T("relay_collaborate"), "cmd:/relay manage compose")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_tasks"), "cmd:/relay manage tasks")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_instances"), "cmd:/relay manage instances"))
 	cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_bindings"), "cmd:/relay manage bindings"))
+	cb.ButtonsEqual(DefaultBtn(e.i18n.T("sharing_title"), "cmd:/relay manage share-home"))
 	if setup, err := e.relayManager.prepareRelaySetup(owner); err == nil {
 		cb.Note(e.i18n.T("relay_setup_help")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_setup_inject"), "cmd:/relay manage setup-inject "+setup.ID)).ButtonsEqual(DefaultBtn(e.i18n.T("relay_setup_view"), "cmd:/relay manage setup-view "+setup.ID))
 	} else {
@@ -179,6 +180,7 @@ func (e *Engine) approvalsCard(owner relaypeer.Owner, selectedPage ...int) (*Car
 func (e *Engine) relayInstancesCard() *Card {
 	rm := e.relayManager
 	cb := NewCard().Title(e.i18n.T("relay_instances"), "blue").ButtonsEqual(DefaultBtn(e.i18n.T("relay_local"), "cmd:/relay manage local")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_access"), "cmd:/relay manage access"))
+	cb.ButtonsEqual(DefaultBtn(e.i18n.T("sharing_title"), "cmd:/relay manage share-home"))
 	peers := rm.peers.Peers()
 	sort.Slice(peers, func(i, j int) bool { return peers[i].Alias < peers[j].Alias })
 	for _, peer := range peers {
@@ -255,6 +257,8 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 	var card *Card
 	var err error
 	switch action {
+	case "share-home", "share-new", "share-preview", "share-all", "share-confirm", "share-status", "share-request", "share-approve", "share-reject", "share-directory", "share-dir-preview":
+		card, err = e.sharingAction(ctx, owner, action, args[1:], msg.Form)
 	case "setup-inject", "setup-view", "setup-status", "setup-cancel":
 		card, err = e.relaySetupAction(ctx, owner, action, args[1:])
 	case "inbox-check":
