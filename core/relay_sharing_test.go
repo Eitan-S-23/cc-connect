@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chenhg5/cc-connect/internal/relayfiles"
 	"github.com/chenhg5/cc-connect/internal/relaypeer"
@@ -181,5 +182,88 @@ func TestRelaySharingInstanceNeedsRoleAndNativeFilesIncludeReaderGeneration(t *t
 	var page relayfiles.TextPage
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &page) != nil || len(page.Lines) != 1 {
 		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+func TestRelaySharingIndependentReviewersKeepSelectionSnapshots(t *testing.T) {
+	left, right, owner, _, _ := sharingFixture(t)
+	a, b := workflowOwners(right)
+	right.a.agent = &stubWorkDirAgent{workDir: t.TempDir()}
+	right.command(right.a, right.pa, "a-chat", "/bind here")
+	if err := right.rm.peers.EditGrants(left.rm.tasks.Node, []relaypeer.Scope{{Source: "b", Target: "a", Operations: []string{"request"}}}, false, func([]relaypeer.Scope) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	peer, _ := left.rm.peers.Peer(right.rm.tasks.Node)
+	intent := relaySharingIntent{ID: relaytask.NewID(), Source: "b", Scope: "project", Generation: peer.Generation, Providers: []string{"a", "b"}, Readers: []relaySharingReader{{"b", left.rm.inboxGeneration("b")}}, Expires: time.Now().Add(time.Hour)}
+	var status map[string]string
+	if err := left.rm.peers.Call(context.Background(), right.rm.tasks.Node, "sharing_request", intent, &status); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := right.b.sharingRequestCard(b, intent.ID); err != nil {
+		t.Fatal(err)
+	}
+	state, _ := right.rm.managementSnapshot()
+	first := state.ShareRequests[intent.ID].Revision
+	if _, err := right.a.sharingRequestCard(a, intent.ID); err != nil {
+		t.Fatal(err)
+	}
+	state, _ = right.rm.managementSnapshot()
+	second := state.ShareRequests[intent.ID].Revision
+	if first == second {
+		t.Fatal("reviews did not have distinct versions")
+	}
+	if err := right.rm.reviewSelectedSharingRequest(b, intent.ID, first, true, []string{"a"}); err != nil {
+		t.Fatal("other reviewer invalidated this preview", err)
+	}
+	if err := right.rm.reviewSelectedSharingRequest(a, intent.ID, second, false, []string{"b"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := left.rm.peers.Call(context.Background(), right.rm.tasks.Node, "sharing_status", intent, &status); err != nil || status["a"] != "approved" || status["b"] != "rejected" {
+		t.Fatal(status, err)
+	}
+	if err := right.rm.reviewSelectedSharingRequest(b, intent.ID, first, true, []string{"a"}); err != nil {
+		t.Fatal("duplicate approval did not recover", err)
+	}
+	if err := right.rm.reviewSelectedSharingRequest(b, intent.ID, first, true, []string{"unoffered"}); err == nil {
+		t.Fatal("unoffered project approved")
+	}
+	if err := right.rm.reviewSelectedSharingRequest(b, intent.ID, first, true, []string{}); err == nil {
+		t.Fatal("empty selection silently approved all")
+	}
+	if err := right.rm.reviewSelectedSharingRequest(b, intent.ID, first, true, []string{"b"}); err == nil {
+		t.Fatal("rejected decision was reversed by an old card")
+	}
+	card := left.b.sharingDraftCard(relaySharingDraft{Owner: owner, Node: right.rm.tasks.Node, State: "pending", Mode: "reverse", Remote: []string{"a", "b"}, RemoteState: sharingAggregate(status), RemoteStates: status})
+	if !strings.Contains(card.RenderText(), "a@right") || !strings.Contains(card.RenderText(), "b@right") || !strings.Contains(card.RenderText(), "rejected") {
+		t.Fatal(card.RenderText())
+	}
+}
+
+func TestRelaySharingHomePaginatesAndLegacyCommandOpensWizard(t *testing.T) {
+	left, _, owner, _, _ := sharingFixture(t)
+	if err := left.rm.updateManagement(func(s *relayManagementState) error {
+		for i := 0; i < 20; i++ {
+			id := relaytask.NewID()
+			s.Sharing[id] = relaySharingDraft{ID: id, Owner: owner, State: "complete"}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	card, err := left.b.sharingHome(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(card.RenderText(), "Sharing status") > 8 || !strings.Contains(card.RenderText(), "Next page") {
+		t.Fatal(card.RenderText())
+	}
+	last, err := left.b.sharingHome(owner, 100)
+	if err != nil || strings.Contains(last.RenderText(), "Next page") {
+		t.Fatal(last, err)
+	}
+	left.command(left.b, left.pb, "b-chat", "/relay peer share")
+	text := strings.Join(left.pb.getSent(), "\n")
+	if !strings.Contains(text, "File sharing") || strings.Contains(text, "Absolute shared directory") {
+		t.Fatal(text)
 	}
 }

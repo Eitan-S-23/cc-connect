@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/chenhg5/cc-connect/internal/relaypeer"
 )
 
 type relayDemoElement struct {

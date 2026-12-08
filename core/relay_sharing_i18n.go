@@ -2,6 +2,10 @@ package core
 
 var relaySharingMessages = map[MsgKey]map[Language]string{
 	"sharing_title":             relayWords("File sharing", "文件共享", "檔案共享", "ファイル共有", "Archivos compartidos"),
+	"sharing_select_all":        relayWords("Select this scope", "全选当前范围", "全選目前範圍", "この範囲を全選択", "Seleccionar este alcance"),
+	"sharing_clear":             relayWords("Clear selection", "清空选择", "清空選擇", "選択を解除", "Limpiar seleccion"),
+	"sharing_rejected":          relayWords("File access rejected.", "文件共享已拒绝。", "檔案共享已拒絕。", "共有が拒否されました。", "Acceso rechazado."),
+	"sharing_binding_required":  relayWords("Readers also need an existing project binding. Sharing authorizes files only; it does not create a binding or allow tasks.", "读取方还需要已有项目绑定。共享仅授权文件，不自动建立绑定或允许派单。", "讀取方仍需已有專案綁定；共享不建立綁定或允許派單。", "閲覧側には既存の紐付けも必要です。共有はタスクを許可しません。", "Los lectores necesitan un enlace de proyecto existente. Compartir no crea enlaces ni autoriza tareas."),
 	"sharing_help":              relayWords("Choose projects with their instance names. Files are read-only. Each file owner confirms its own directory. This does not grant task execution. Current projects only; future projects are excluded.", "按项目和实例选择，文件只读共享，各文件所属方分别确认目录；不授予派单权限。仅包含所选现有项目，默认不含未来项目。", "依專案與實例選擇，只讀共享，由檔案所屬方確認；不授予工作執行權。僅包含所選現有專案。", "対象と接続先を選び、所有者が読み取り専用の共有を確認します。将来の対象は含みません。", "Elige proyectos e instancias. Solo lectura; cada propietario confirma su directorio. No autoriza tareas ni incluye proyectos futuros."),
 	"sharing_new":               relayWords("Set up sharing", "设置共享", "設定共享", "共有を設定", "Configurar uso compartido"),
 	"sharing_review":            relayWords("Review file access", "审批文件共享", "核准檔案共享", "共有を確認", "Revisar acceso"),

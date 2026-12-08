@@ -169,6 +169,7 @@ func (e *Engine) approvalsCard(owner relaypeer.Owner, selectedPage ...int) (*Car
 		return nil, err
 	}
 	cb := &CardBuilder{card: *card}
+	cb.ButtonsEqual(DefaultBtn(e.i18n.T("sharing_review"), "cmd:/relay manage share-home"))
 	for _, invite := range e.relayManager.peers.Pending() {
 		if invite.Owner == owner {
 			cb.Markdown(e.pairSummary(invite)).ButtonsEqual(PrimaryBtn(e.i18n.T("relay_pair_approve"), "cmd:/relay peer decide "+invite.ID+" approve")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_pair_reject"), "cmd:/relay peer decide "+invite.ID+" reject"))
@@ -257,7 +258,7 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 	var card *Card
 	var err error
 	switch action {
-	case "share-home", "share-new", "share-preview", "share-all", "share-confirm", "share-status", "share-request", "share-approve", "share-reject", "share-directory", "share-dir-preview":
+	case "share-home", "share-new", "share-preview", "share-all", "share-confirm", "share-status", "share-request", "share-approve", "share-reject", "share-review-all", "share-review-clear", "share-directory", "share-dir-preview":
 		card, err = e.sharingAction(ctx, owner, action, args[1:], msg.Form)
 	case "setup-inject", "setup-view", "setup-status", "setup-cancel", "setup-new":
 		card, err = e.relaySetupAction(ctx, owner, action, args[1:])

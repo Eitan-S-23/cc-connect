@@ -15,13 +15,15 @@ import (
 	"github.com/chenhg5/cc-connect/internal/relaytask"
 )
 
-func (e *Engine) sharingHome(owner relaypeer.Owner) (*Card, error) {
+func (e *Engine) sharingHome(owner relaypeer.Owner, requestedPage ...int) (*Card, error) {
 	rm := e.relayManager
-	cb := NewCard().Title(e.i18n.T("sharing_title"), "blue").Note(e.i18n.T("sharing_help"))
+	cb := NewCard().Title(e.i18n.T("sharing_title"), "blue").Note(e.i18n.T("sharing_help")).Note(e.i18n.T("sharing_binding_required"))
+	type row struct{ key, text, label, action string }
+	var rows []row
 	peers := rm.peers.Peers()
 	sort.Slice(peers, func(i, j int) bool { return peers[i].Alias < peers[j].Alias })
 	for _, peer := range peers {
-		cb.ButtonsEqual(DefaultBtn(e.i18n.T("sharing_new")+" · "+peer.Alias, "cmd:/relay manage share-new "+peer.Node))
+		rows = append(rows, row{"0:" + peer.Alias, "", e.i18n.T("sharing_new") + " · " + peer.Alias, "cmd:/relay manage share-new " + peer.Node})
 	}
 	state, err := rm.managementSnapshot()
 	if err != nil {
@@ -40,12 +42,12 @@ func (e *Engine) sharingHome(owner relaypeer.Owner) (*Card, error) {
 		}
 	}
 	sort.Strings(ids)
-	for _, id := range ids[:min(len(ids), 20)] {
-		cb.ButtonsEqual(PrimaryBtn(e.i18n.T("sharing_review")+" · "+id[:8], "cmd:/relay manage share-request "+id))
+	for _, id := range ids {
+		rows = append(rows, row{"1:" + id, "", e.i18n.T("sharing_review") + " · " + id[:8], "cmd:/relay manage share-request " + id})
 	}
 	for id, d := range state.Sharing {
 		if d.Owner == owner && d.State != "draft" && d.Edit == nil {
-			cb.ButtonsEqual(DefaultBtn(e.i18n.T("sharing_progress")+" · "+id[:8], "cmd:/relay manage share-status "+id))
+			rows = append(rows, row{"3:" + id, "", e.i18n.T("sharing_progress") + " · " + id[:8], "cmd:/relay manage share-status " + id})
 		}
 	}
 	rm.peersMu.Lock()
@@ -58,14 +60,32 @@ func (e *Engine) sharingHome(owner relaypeer.Owner) (*Card, error) {
 		if rm.sharingAuthority(owner, root.Project, root.Scope) != nil {
 			continue
 		}
-		cb.Markdown(root.Project + "@" + e.i18n.T("relay_local") + " → " + root.Source + "@" + rm.peerDisplayName(root.Node) + "\n" + root.Name + " · " + root.Path)
-		cb.ButtonsEqual(DefaultBtn(e.i18n.T("sharing_edit_directory"), "cmd:/relay manage share-directory "+bindingValueSnapshot(root)))
+		id := bindingValueSnapshot(root)
+		rows = append(rows, row{"2:" + root.Project + ":" + id, root.Project + "@" + e.i18n.T("relay_local") + " → " + root.Source + "@" + rm.peerDisplayName(root.Node) + "\n" + root.Name + " · " + root.Path, e.i18n.T("sharing_edit_directory"), "cmd:/relay manage share-directory " + id})
 	}
-	return cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_refresh"), "cmd:/relay manage share-home")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build(), nil
+	sort.Slice(rows, func(i, j int) bool { return rows[i].key < rows[j].key })
+	page := 0
+	pages := max(1, (len(rows)+7)/8)
+	if len(requestedPage) > 0 {
+		page = max(0, min(requestedPage[0], pages-1))
+	}
+	for _, item := range rows[min(page*8, len(rows)):min((page+1)*8, len(rows))] {
+		if item.text != "" {
+			cb.Markdown(item.text)
+		}
+		cb.ButtonsEqual(DefaultBtn(item.label, item.action))
+	}
+	if page > 0 {
+		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_previous"), "cmd:/relay manage share-home "+strconv.Itoa(page-1)))
+	}
+	if page+1 < pages {
+		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_next"), "cmd:/relay manage share-home "+strconv.Itoa(page+1)))
+	}
+	return cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_refresh"), "cmd:/relay manage share-home "+strconv.Itoa(page))).ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build(), nil
 }
 
 func (e *Engine) sharingDraftCard(d relaySharingDraft) *Card {
-	cb := NewCard().Title(e.i18n.T("sharing_title"), "blue").Note(e.i18n.T("sharing_help"))
+	cb := NewCard().Title(e.i18n.T("sharing_title"), "blue").Note(e.i18n.T("sharing_help")).Note(e.i18n.T("sharing_binding_required"))
 	if d.State == "draft" {
 		local, remote := []CardSelectOption{}, []CardSelectOption{}
 		for _, name := range d.LocalOffered {
@@ -100,6 +120,11 @@ func (e *Engine) sharingDraftCard(d relaySharingDraft) *Card {
 		if d.RemoteState != "" {
 			cb.Note(e.i18n.T(MsgKey("sharing_" + d.RemoteState)))
 		}
+		for _, project := range d.Remote {
+			if status := d.RemoteStates[project]; status != "" {
+				cb.Markdown(project + "@" + e.relayManager.peerDisplayName(d.Node) + " · " + e.i18n.T(MsgKey("sharing_"+status)))
+			}
+		}
 	}
 	if d.State == "preview" {
 		cb.ButtonsEqual(PrimaryBtn(e.i18n.T("relay_confirm"), "cmd:/relay manage share-confirm "+d.ID))
@@ -126,8 +151,7 @@ func (e *Engine) sharingRequestCard(owner relaypeer.Owner, id string) (*Card, er
 			return nil, errors.New("relay: original sharing request expired")
 		}
 	}
-	cb := NewCard().Title(e.i18n.T("sharing_review"), "blue").Note(e.i18n.T("sharing_help"))
-	count := 0
+	review := relaySharingReview{Paths: map[string]string{}, Snapshots: map[string]string{}}
 	for _, project := range r.Intent.Providers {
 		if r.States[project] != "pending" || rm.sharingAuthority(owner, project, r.Intent.Scope) != nil {
 			continue
@@ -136,29 +160,53 @@ func (e *Engine) sharingRequestCard(owner relaypeer.Owner, id string) (*Card, er
 		if err != nil {
 			return nil, err
 		}
-		r.Paths[project], r.Snapshots[project] = root, generation
-		cb.Markdown(project + "@" + e.i18n.T("relay_local") + " · " + root)
-		count++
+		review.Paths[project], review.Snapshots[project] = root, generation
+		review.Projects = append(review.Projects, project)
 	}
-	if count == 0 {
+	if len(review.Projects) == 0 {
 		return nil, errors.New("relay: no sharing approvals for this administrator")
 	}
-	for _, reader := range r.Intent.Readers {
-		cb.Markdown("→ " + reader.Project + "@" + rm.peerDisplayName(r.Origin))
-	}
 	r.Revision++
-	r.ReviewedBy = owner
+	review.Revision = r.Revision
+	if r.Reviews == nil {
+		r.Reviews = map[string]relaySharingReview{}
+	}
+	r.Reviews[bindingValueSnapshot(owner)] = review
 	if err := rm.updateManagement(func(s *relayManagementState) error { s.ShareRequests[id] = r; return nil }); err != nil {
 		return nil, err
 	}
-	action := id + " " + strconv.Itoa(r.Revision)
-	return cb.Note(e.i18n.T("sharing_directory_confirm")).ButtonsEqual(PrimaryBtn(e.i18n.T("relay_approve"), "cmd:/relay manage share-approve "+action)).ButtonsEqual(DefaultBtn(e.i18n.T("relay_reject"), "cmd:/relay manage share-reject "+action)).ButtonsEqual(DefaultBtn(e.i18n.T("relay_back"), "cmd:/relay manage share-home")).Build(), nil
+	return e.sharingReviewSelectionCard(id, r, review, review.Projects), nil
+}
+
+func (e *Engine) sharingReviewSelectionCard(id string, r relaySharingRequest, review relaySharingReview, selected []string) *Card {
+	cb := NewCard().Title(e.i18n.T("sharing_review"), "blue").Note(e.i18n.T("sharing_help")).Note(e.i18n.T("sharing_binding_required"))
+	var options []CardSelectOption
+	for _, project := range review.Projects {
+		label := project + "@" + e.i18n.T("relay_local")
+		options = append(options, CardSelectOption{Text: label, Value: project})
+		cb.Markdown(label + " · " + review.Paths[project])
+	}
+	for _, reader := range r.Intent.Readers {
+		cb.Markdown("→ " + reader.Project + "@" + e.relayManager.peerDisplayName(r.Origin))
+	}
+	action := id + " " + strconv.Itoa(review.Revision)
+	return cb.Note(e.i18n.T("sharing_directory_confirm")).Form(CardForm{
+		ID: id + ":" + strconv.Itoa(review.Revision), StackButtons: true,
+		Fields:       []CardFormField{{Name: "projects", Label: e.i18n.T("sharing_local_projects"), Multi: true, Options: options, DefaultValue: strings.Join(selected, ",")}},
+		Submit:       PrimaryBtn(e.i18n.T("relay_approve"), "cmd:/relay manage share-approve "+action),
+		Cancel:       DefaultBtn(e.i18n.T("relay_back"), "cmd:/relay manage share-home"),
+		ExtraSubmits: []CardButton{DefaultBtn(e.i18n.T("relay_reject"), "cmd:/relay manage share-reject "+action), DefaultBtn(e.i18n.T("sharing_select_all"), "cmd:/relay manage share-review-all "+action), DefaultBtn(e.i18n.T("sharing_clear"), "cmd:/relay manage share-review-clear "+action)},
+	}).Build()
 }
 
 func (e *Engine) sharingAction(ctx context.Context, owner relaypeer.Owner, action string, args []string, sub *CardFormSubmission) (*Card, error) {
 	rm := e.relayManager
 	if action == "share-home" {
-		return e.sharingHome(owner)
+		page := 0
+		if len(args) > 0 {
+			page, _ = strconv.Atoi(args[0])
+		}
+		return e.sharingHome(owner, page)
 	}
 	if action == "share-preview" || action == "share-all" {
 		if action == "share-all" {
@@ -217,6 +265,7 @@ func (e *Engine) sharingAction(ctx context.Context, owner relaypeer.Owner, actio
 			var status map[string]string
 			if err := rm.peers.Call(ctx, d.Node, "sharing_status", *d.Intent, &status); err == nil {
 				d.RemoteState = sharingAggregate(status)
+				d.RemoteStates = status
 			} else {
 				d.RemoteState = "unknown"
 			}
@@ -224,7 +273,7 @@ func (e *Engine) sharingAction(ctx context.Context, owner relaypeer.Owner, actio
 		return e.sharingDraftCard(d), nil
 	case "share-request":
 		return e.sharingRequestCard(owner, args[0])
-	case "share-approve", "share-reject":
+	case "share-approve", "share-reject", "share-review-all", "share-review-clear":
 		if len(args) != 2 {
 			return nil, errors.New("relay: sharing review version required")
 		}
@@ -232,7 +281,26 @@ func (e *Engine) sharingAction(ctx context.Context, owner relaypeer.Owner, actio
 		if err != nil {
 			return nil, err
 		}
-		if err := rm.reviewSharingRequest(owner, args[0], version, action == "share-approve"); err != nil {
+		if action == "share-review-all" || action == "share-review-clear" {
+			state, err := rm.managementSnapshot()
+			if err != nil {
+				return nil, err
+			}
+			r := state.ShareRequests[args[0]]
+			review, ok := r.Reviews[bindingValueSnapshot(owner)]
+			if !ok || review.Revision != version || time.Now().After(r.Intent.Expires) {
+				return nil, errors.New("relay: sharing review expired")
+			}
+			selected := review.Projects
+			if action == "share-review-clear" {
+				selected = nil
+			}
+			return e.sharingReviewSelectionCard(args[0], r, review, selected), nil
+		}
+		if sub == nil || sub.ID != args[0]+":"+args[1] {
+			return nil, errors.New("relay: sharing review form required")
+		}
+		if err := rm.reviewSelectedSharingRequest(owner, args[0], version, action == "share-approve", strings.Split(sub.Values["projects"], ",")); err != nil {
 			return nil, err
 		}
 		return e.sharingHome(owner)

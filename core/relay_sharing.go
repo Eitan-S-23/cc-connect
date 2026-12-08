@@ -33,6 +33,12 @@ type relaySharingRequest struct {
 	Paths      map[string]string
 	Snapshots  map[string]string
 	Notice     map[string]pairNoticeReceipt
+	Reviews    map[string]relaySharingReview
+}
+type relaySharingReview struct {
+	Revision         int
+	Projects         []string
+	Paths, Snapshots map[string]string
 }
 type relaySharingDraft struct {
 	Edit                                                  *relaySharedRoot
@@ -49,6 +55,7 @@ type relaySharingDraft struct {
 	Intent                                                *relaySharingIntent
 	Created                                               time.Time
 	Applied                                               bool
+	RemoteStates                                          map[string]string
 }
 
 func (rm *RelayManager) sharingAuthority(owner relaypeer.Owner, project, scope string) error {
@@ -94,6 +101,13 @@ func (rm *RelayManager) newSharingDraft(ctx context.Context, owner relaypeer.Own
 	peer, ok := rm.peers.Peer(node)
 	if !ok || peer.Paused {
 		return relaySharingDraft{}, errors.New("relay: select an available paired instance")
+	}
+	var capability struct{ Version int }
+	if err := rm.peers.Call(ctx, node, "sharing_capabilities", struct{}{}, &capability); err != nil {
+		return relaySharingDraft{}, errors.New("relay: cannot verify peer file-sharing support; check its connection and upgrade the peer before retrying")
+	}
+	if capability.Version != 1 {
+		return relaySharingDraft{}, errors.New("relay: peer does not support this file-sharing workflow; upgrade the peer")
 	}
 	local, err := rm.projectCatalog(ctx, owner, rm.tasks.Node)
 	if err != nil {
@@ -186,8 +200,8 @@ func (rm *RelayManager) previewSharing(owner relaypeer.Owner, sub *CardFormSubmi
 	if len(d.Local)*len(d.Remote) > 64 {
 		return d, errors.New("relay: sharing batch expands beyond 64 directed project pairs")
 	}
-	if d.Scope == "instance" && len(d.Local) != 1 {
-		return d, errors.New("relay: instance share uses one local directory project; select its directory once")
+	if d.Scope == "instance" && (d.Mode != "reverse" && len(d.Local) != 1 || d.Mode != "forward" && len(d.Remote) != 1) {
+		return d, errors.New("relay: select one directory-providing project per instance; readers may include multiple projects")
 	}
 	d.Roots, d.RootGenerations = map[string]string{}, map[string]string{}
 	for _, name := range d.Local {
@@ -313,6 +327,7 @@ func (rm *RelayManager) confirmSharing(ctx context.Context, owner relaypeer.Owne
 			d.RemoteState = "unknown"
 		} else {
 			d.RemoteState = sharingAggregate(status)
+			d.RemoteStates = status
 		}
 		if err := rm.updateManagement(func(s *relayManagementState) error { s.Sharing[id] = d; return nil }); err != nil {
 			return d, err
@@ -333,6 +348,9 @@ func sharingAggregate(states map[string]string) string {
 	}
 	if approved == len(states) && approved > 0 {
 		return "approved"
+	}
+	if rejected == len(states) && rejected > 0 {
+		return "rejected"
 	}
 	if approved+rejected == len(states) && len(states) > 0 {
 		return "partial"
@@ -425,6 +443,10 @@ func sharingIntentScope(intent relaySharingIntent) string {
 }
 
 func (rm *RelayManager) reviewSharingRequest(owner relaypeer.Owner, id string, revision int, approve bool) error {
+	return rm.reviewSelectedSharingRequest(owner, id, revision, approve, nil)
+}
+
+func (rm *RelayManager) reviewSelectedSharingRequest(owner relaypeer.Owner, id string, revision int, approve bool, selected []string) error {
 	rm.sharingMu.Lock()
 	defer rm.sharingMu.Unlock()
 	state, err := rm.managementSnapshot()
@@ -438,17 +460,35 @@ func (rm *RelayManager) reviewSharingRequest(owner relaypeer.Owner, id string, r
 	if r.Canonical != "" {
 		return errors.New("relay: review the original linked sharing request")
 	}
-	if r.Revision != revision || r.ReviewedBy != owner {
+	review, reviewed := r.Reviews[bindingValueSnapshot(owner)]
+	if !reviewed || review.Revision != revision {
 		return errors.New("relay: sharing approval preview changed; reopen it")
 	}
+	if selected != nil {
+		var err error
+		selected, err = selectedSharingProjects(strings.Join(selected, ","), review.Projects)
+		if err != nil {
+			return err
+		}
+		review.Projects = selected
+	}
 	var providers []string
-	for _, project := range r.Intent.Providers {
+	for _, project := range review.Projects {
 		if r.States[project] == "pending" && rm.sharingAuthority(owner, project, r.Intent.Scope) == nil {
 			providers = append(providers, project)
 		}
 	}
 	if len(providers) == 0 {
-		return errors.New("relay: no sharing approval belongs to this administrator")
+		wanted := "rejected"
+		if approve {
+			wanted = "approved"
+		}
+		for _, project := range review.Projects {
+			if r.States[project] != wanted || rm.sharingAuthority(owner, project, r.Intent.Scope) != nil {
+				return errors.New("relay: sharing decision changed; refresh")
+			}
+		}
+		return nil
 	}
 	roots, generations := map[string]string{}, map[string]string{}
 	if approve {
@@ -457,7 +497,7 @@ func (rm *RelayManager) reviewSharingRequest(owner relaypeer.Owner, id string, r
 			if err != nil {
 				return err
 			}
-			if r.Paths[project] != root || r.Snapshots[project] != generation {
+			if review.Paths[project] != root || review.Snapshots[project] != generation {
 				return errors.New("relay: review the current receiving-side directories before approving")
 			}
 			roots[project], generations[project] = root, generation

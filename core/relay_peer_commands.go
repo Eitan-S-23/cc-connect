@@ -116,9 +116,16 @@ func (e *Engine) cmdRelayPeer(p Platform, msg *Message, args []string) {
 			err = errors.New(e.i18n.T(MsgRelayPeerInvalidField))
 			break
 		}
+		if args[1] == "share" {
+			e.cmdRelayManagement(p, msg, []string{"share-home"})
+			return
+		}
 		e.openPeerForm(p, msg, args[1], nil, "", "new")
 		return
-	case "listen", "connect", "share", "alias", "address", "approval", "peer_rename":
+	case "share":
+		e.cmdRelayManagement(p, msg, []string{"share-home"})
+		return
+	case "listen", "connect", "alias", "address", "approval", "peer_rename":
 		e.openPeerForm(p, msg, args[0], nil, "")
 		return
 	case "grant":
