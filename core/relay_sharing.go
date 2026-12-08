@@ -473,6 +473,9 @@ func (rm *RelayManager) handleSharingControl(c *relaypeer.Connection, operation 
 	request := relaySharingRequest{Intent: intent, Origin: c.Node, States: map[string]string{}, Paths: map[string]string{}, Snapshots: map[string]string{}, Notice: map[string]pairNoticeReceipt{}}
 	for _, project := range intent.Providers {
 		request.States[project] = "pending"
+		if rm.sharingAlreadyGranted(c, intent.Scope, project, intent.Readers) {
+			request.States[project] = "approved"
+		}
 	}
 	err = rm.updateManagement(func(s *relayManagementState) error {
 		if len(s.ShareRequests) >= 128 {
@@ -496,6 +499,27 @@ func (rm *RelayManager) handleSharingControl(c *relaypeer.Connection, operation 
 		return nil
 	})
 	return request.States, err
+}
+
+func (rm *RelayManager) sharingAlreadyGranted(c *relaypeer.Connection, scope, provider string, readers []relaySharingReader) bool {
+	path, generation, err := rm.sharingProjectRoot(provider)
+	if err != nil {
+		return false
+	}
+	rm.peersMu.Lock()
+	roots := append([]relaySharedRoot(nil), rm.remote.Shares...)
+	rm.peersMu.Unlock()
+	for _, reader := range readers {
+		if !slices.ContainsFunc(roots, func(root relaySharedRoot) bool {
+			return !root.Revoked && root.Node == c.Node && root.Project == provider && root.Source == reader.Project && root.Name == sharingName(scope, provider) && root.Scope == scope && root.Path == path && root.ProviderGeneration == generation && root.ReaderGeneration == reader.Generation
+		}) {
+			return false
+		}
+		if rm.peers.Guard(c, reader.Project, provider, "read", func() error { return nil }) != nil {
+			return false
+		}
+	}
+	return len(readers) > 0
 }
 
 func sharingIntentScope(intent relaySharingIntent) string {

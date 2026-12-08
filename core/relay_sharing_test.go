@@ -77,6 +77,11 @@ func TestRelaySharingBothDirectionsRequiresIndependentOwnerApproval(t *testing.T
 	if err := left.rm.peers.Call(context.Background(), right.rm.tasks.Node, "sharing_status", duplicate, &duplicateStatus); err != nil || duplicateStatus["b"] != "approved" {
 		t.Fatal("duplicate progress lost canonical outcome", duplicateStatus, err)
 	}
+	repeated := *d.Intent
+	repeated.ID = relaytask.NewID()
+	if err := left.rm.peers.Call(context.Background(), right.rm.tasks.Node, "sharing_request", repeated, &duplicateStatus); err != nil || duplicateStatus["b"] != "approved" {
+		t.Fatal("effective identical sharing requested another approval", duplicateStatus, err)
+	}
 	wire.Share, wire.Path = sharingName("project", "b"), "review.txt"
 	var meta relayShareFile
 	if err := left.rm.peers.Call(context.Background(), right.rm.tasks.Node, "share_open", wire, &meta); err != nil {
@@ -93,6 +98,16 @@ func TestRelaySharingBothDirectionsRequiresIndependentOwnerApproval(t *testing.T
 	}
 	if err := right.rm.reviewSharingRequest(owner, d.ID, request.Revision+1, true); err == nil {
 		t.Fatal("unreviewed version approved")
+	}
+	right.rm.peersMu.Lock()
+	root := right.rm.remote.Shares[0]
+	right.rm.peersMu.Unlock()
+	if err := right.rm.changeSharedDirectory(root, root.Path, true, "revoke-before-request"); err != nil {
+		t.Fatal(err)
+	}
+	repeated.ID = relaytask.NewID()
+	if err := left.rm.peers.Call(context.Background(), right.rm.tasks.Node, "sharing_request", repeated, &duplicateStatus); err != nil || duplicateStatus["b"] != "pending" {
+		t.Fatal("revoked sharing reused historical approval", duplicateStatus, err)
 	}
 }
 
