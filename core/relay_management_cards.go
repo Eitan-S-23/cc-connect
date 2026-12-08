@@ -167,7 +167,7 @@ func (e *Engine) approvalsCard(owner relaypeer.Owner, selectedPage ...int) (*Car
 
 func (e *Engine) relayInstancesCard() *Card {
 	rm := e.relayManager
-	cb := NewCard().Title(e.i18n.T("relay_instances"), "blue").ButtonsEqual(DefaultBtn(e.i18n.T("relay_local"), "cmd:/relay manage local"))
+	cb := NewCard().Title(e.i18n.T("relay_instances"), "blue").ButtonsEqual(DefaultBtn(e.i18n.T("relay_local"), "cmd:/relay manage local")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_access"), "cmd:/relay manage access"))
 	peers := rm.peers.Peers()
 	sort.Slice(peers, func(i, j int) bool { return peers[i].Alias < peers[j].Alias })
 	for _, peer := range peers {

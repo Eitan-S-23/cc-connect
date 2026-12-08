@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -68,8 +69,12 @@ func TestProviderSyncPairedInstancesRequireSeparateGrantAndDoNotReplay(t *testin
 		t.Fatal(err)
 	}
 	blocked, err := left.prepareProviderSync(context.Background(), owner, query)
-	if err != nil || blocked.Targets[1].State != "blocked" || len(blocked.Targets[1].Results) != 0 {
+	if err != nil || blocked.Targets[1].State != "permission_required" || len(blocked.Targets[1].Results) != 0 {
 		t.Fatal("pairing/directory granted provider discovery", err)
+	}
+	card := fixtures[0].b.providerSyncCard(blocked, "", 0)
+	if !strings.Contains(card.RenderText(), "Provider sync permission missing") || !strings.Contains(card.RenderText(), "Ask the administrator on") {
+		t.Fatal("missing actionable authority explanation", card.RenderText())
 	}
 	permission := relaypeer.Scope{Source: "*", Target: "*", Instance: true, Future: true, BindingID: "provider-sync", Operations: []string{"provider_sync"}}
 	grant := func(op string) {
@@ -123,6 +128,24 @@ func TestProviderSyncPairedInstancesRequireSeparateGrantAndDoNotReplay(t *testin
 	}
 	if _, err := left.refreshProviderSync(context.Background(), preview.ID, unprivileged); err == nil {
 		t.Fatal("another project read a private sync receipt")
+	}
+}
+
+func TestProviderSyncPreviewDistinguishesLegacyPermissionVersionAndTransport(t *testing.T) {
+	for message, want := range map[string]string{
+		"provider sync permission unavailable":                            "permission_required",
+		"provider sync connection changed":                                "stale",
+		"invalid provider sync operation":                                 "version_unsupported",
+		"provider sync unavailable; check permission, version or preview": "preview_failed",
+		"relay: disconnected; query the original task ID":                 "offline",
+		"unknown private transport error":                                 "unverified",
+	} {
+		if got := providerSyncPreviewFailure(errors.New(message)); got != want {
+			t.Fatal(message, got, want)
+		}
+	}
+	if got := providerSyncPreviewFailure(context.DeadlineExceeded); got != "offline" {
+		t.Fatal(got)
 	}
 }
 

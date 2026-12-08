@@ -55,7 +55,7 @@ var relayManagementMessages = map[MsgKey]map[Language]string{
 	"relay_approve_batch":                 relayWords("Approve batch", "同意本批次", "同意本批次", "一括承認", "Aprobar lote"),
 	"relay_batch_review":                  relayWords("Review batch", "查看批次", "查看批次", "申請を確認", "Revisar lote"),
 	"relay_reused":                        relayWords("Reused", "已复用", "已重用", "再利用済み", "Reutilizado"),
-	"relay_access":                        relayWords("Instance access", "实例权限", "實例權限", "インスタンス権限", "Acceso a instancia"),
+	"relay_access":                        relayWords("Access & admins", "项目访问与管理员", "專案存取與管理員", "アクセスと管理者", "Acceso y administradores"),
 	"relay_access_help":                   relayWords("Directory access lists local projects and permits collaboration requests. Instance administrators also manage instance connections and access roles. These roles do not grant task execution or copy bindings. Each project uses its own verified platform identity.", "目录权限允许查看本机项目和申请协作。实例管理员还可管理实例连接与角色。授予角色不等于授予任务执行权限，也不复制绑定；各项目使用独立核验的平台身份。", "目錄權限允許查看本機專案並申請協作。實例管理員還可管理連線與角色。授予角色不會授予工作執行權限或複製綁定；各專案使用獨立核驗的身分。", "一覧権限は表示と連携申請を許可します。管理者は接続と役割も管理します。実行権限や関連付けはコピーされません。", "El acceso al directorio permite listar proyectos y solicitar colaboracion. Los administradores gestionan conexiones y roles. No concede ejecucion ni copia vinculos."),
 	"relay_access_edit":                   relayWords("Grant or revoke", "授予或撤销", "授予或撤銷", "付与・取消", "Conceder o revocar"),
 	"relay_access_requests":               relayWords("Review requests", "审批申请", "核准申請", "申請を確認", "Revisar solicitudes"),

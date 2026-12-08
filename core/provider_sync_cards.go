@@ -157,6 +157,11 @@ func (e *Engine) providerSyncCard(batch providerSyncBatch, formID string, page i
 	for _, row := range rows[page*pageSize : min((page+1)*pageSize, len(rows))] {
 		cb.Markdown(row)
 	}
+	for _, target := range batch.Targets {
+		if target.State == "permission_required" {
+			cb.Note(e.i18n.Tf("provider_sync_permission_help", target.Alias, e.relayManager.peers.Alias()))
+		}
+	}
 	command := "sync-status"
 	if formID != "" && batch.State == "preview" {
 		command = "sync-preview"

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -198,9 +199,32 @@ func (rm *RelayManager) applyProviderSyncReceiptGuarded(origin, generation strin
 	return receipt, rm.tasks.SetMeta("provider_sync_in_"+request.ID, receipt)
 }
 
+type providerSyncCapabilities struct {
+	Version    int  `json:"version"`
+	Authorized bool `json:"authorized"`
+}
+
+func providerSyncPreviewFailure(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || strings.HasPrefix(err.Error(), "relay: disconnected") {
+		return "offline"
+	}
+	switch err.Error() {
+	case "provider sync permission unavailable":
+		return "permission_required"
+	case "provider sync connection changed":
+		return "stale"
+	case "invalid provider sync operation":
+		return "version_unsupported"
+	case "provider sync unavailable; check permission, version or preview", "invalid provider sync preview":
+		return "preview_failed"
+	default:
+		return "unverified"
+	}
+}
+
 func (rm *RelayManager) handleProviderSync(c *relaypeer.Connection, operation string, data json.RawMessage) (any, error) {
 	var request providerSyncWire
-	if json.Unmarshal(data, &request) != nil || !validProviderSyncID(request.ID) || !slices.Contains([]string{"provider_sync_prepare", "provider_sync_apply", "provider_sync_status"}, operation) {
+	if json.Unmarshal(data, &request) != nil || !validProviderSyncID(request.ID) || !slices.Contains([]string{"provider_sync_capabilities", "provider_sync_prepare", "provider_sync_apply", "provider_sync_status"}, operation) {
 		return nil, errors.New("invalid provider sync operation")
 	}
 	peer, ok := rm.peers.Peer(c.Node)
@@ -211,6 +235,9 @@ func (rm *RelayManager) handleProviderSync(c *relaypeer.Connection, operation st
 		return rm.peers.GuardProviderSync(c, peer.Generation, peer.PermissionVersion, commit)
 	}
 	check := func() error { return nil }
+	if operation == "provider_sync_capabilities" {
+		return providerSyncCapabilities{Version: 1, Authorized: guard(check) == nil}, nil
+	}
 	if err := guard(check); err != nil {
 		return nil, errors.New("provider sync permission unavailable")
 	}
@@ -278,8 +305,22 @@ func (rm *RelayManager) prepareProviderSync(ctx context.Context, owner relaypeer
 			callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
 			var reply providerSyncTarget
-			if rm.peers.Call(callCtx, target.Node, "provider_sync_prepare", providerSyncWire{ID: batch.ID, Generation: target.Generation, Query: query}, &reply) != nil {
-				target.State = "blocked"
+			var capability providerSyncCapabilities
+			capabilityErr := rm.peers.Call(callCtx, target.Node, "provider_sync_capabilities", providerSyncWire{ID: batch.ID, Generation: target.Generation}, &capability)
+			if capabilityErr == nil {
+				if capability.Version < 1 {
+					target.State = "version_unsupported"
+					return
+				}
+				if !capability.Authorized {
+					target.State = "permission_required"
+					return
+				}
+			}
+			// Older peers support Provider sync but not the status-only probe.
+			// Their explicit prepare error can still distinguish permission denial.
+			if err := rm.peers.Call(callCtx, target.Node, "provider_sync_prepare", providerSyncWire{ID: batch.ID, Generation: target.Generation, Query: query}, &reply); err != nil {
+				target.State = providerSyncPreviewFailure(err)
 				return
 			}
 			target.State, target.Results = reply.State, reply.Results
