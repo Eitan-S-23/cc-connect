@@ -43,6 +43,16 @@ execution; ordinary card dispatch rejects those old bindings until explicitly
 changed. `/stop` in the verified receiver inbox resolves its active task, including
 an isolated legacy task, without reaching another chat or clearing conversation ID.
 
+Binding bulk edits select multiple targets and ONE operation with allow/block.
+`DeniedOperations` is a durable source-chat restriction intersected with receiver
+authorization, never an authority grant. Clearing read denial still requires a
+concrete receiver-approved share. Query, Stop, input upload, artifact retrieval,
+shared reads and automatic result delivery enforce the corresponding operation.
+Blocking submit cancels active execution; editing query/read alone does not
+invalidate an otherwise unchanged running conversation. Stop remains usable
+independently of query permission and returns status without forbidden results.
+Old full/blocked form submissions remain readable for compatibility.
+
 `relayBulkForm` snapshots owner, revision, offered IDs and binding/intent values.
 Native multiselect pagination saves choices; confirmation rechecks authority and
 saved state. Bindings modify one permission across selected targets or unbind

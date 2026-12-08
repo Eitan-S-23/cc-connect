@@ -145,7 +145,7 @@ func (rm *RelayManager) submitComposedTask(ctx context.Context, owner relaypeer.
 	}
 	for _, task := range tasks {
 		if task.SourceRoute.ComposeID == form.ID {
-			if _, err := rm.ownedTask(owner.Project, owner.Session, task.ID); err == nil {
+			if _, err := rm.QueryTask(owner.Project, owner.Session, task.ID); err == nil {
 				return task.ID, nil
 			}
 		}

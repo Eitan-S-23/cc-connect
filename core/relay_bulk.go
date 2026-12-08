@@ -22,6 +22,7 @@ type relayBulkItem struct {
 }
 
 type relayBulkForm struct {
+	Decision                                      string
 	ID, Kind, Batch, State, Action, Value, Result string
 	Owner                                         relaypeer.Owner
 	Revision, Page                                int
@@ -32,9 +33,11 @@ type relayBulkForm struct {
 }
 
 type relayBindingToggle struct {
-	Before   relayBindingRemoval
-	Disabled bool
-	Applied  bool
+	Before    relayBindingRemoval
+	Operation string
+	Denied    bool
+	Disabled  bool
+	Applied   bool
 }
 
 const relayBulkPageSize = 40
@@ -69,7 +72,14 @@ func (e *Engine) bulkCard(f relayBulkForm) *Card {
 	if f.State == "preview" {
 		cb.Note(e.i18n.T(MsgKey("relay_action_" + f.Action)))
 		if f.Value != "" {
-			cb.Note(e.i18n.T(MsgKey("relay_" + f.Value)))
+			label := "relay_" + f.Value
+			if slices.Contains(relayBindingOperations, f.Value) {
+				label = "relay_operation_" + f.Value
+			}
+			cb.Note(e.i18n.T(MsgKey(label)))
+		}
+		if f.Decision != "" {
+			cb.Note(e.i18n.T(MsgKey("relay_decision_" + f.Decision)))
 		}
 		for _, item := range f.Items {
 			if slices.Contains(f.Selected, item.ID) {
@@ -98,7 +108,7 @@ func (e *Engine) bulkCard(f relayBulkForm) *Card {
 	var actions, values []string
 	switch f.Kind {
 	case "bindings":
-		actions, values = []string{"permission", "unbind"}, []string{RelayFullAccess, "blocked"}
+		actions, values = []string{"permission", "unbind"}, relayBindingOperations
 		cb.Note(e.i18n.T("relay_bulk_bindings_help"))
 	case "approvals", "requests":
 		actions = []string{"approve", "reject"}
@@ -119,13 +129,27 @@ func (e *Engine) bulkCard(f relayBulkForm) *Card {
 	form.Fields = append(form.Fields, actionField)
 	if len(values) > 0 {
 		field := CardFormField{Name: "value", Label: e.i18n.T("relay_field_preset"), DefaultValue: f.Value, Required: true}
+		if f.Kind == "bindings" {
+			field.Label = e.i18n.T("relay_single_operation")
+		}
 		for _, value := range values {
-			field.Options = append(field.Options, CardSelectOption{Text: e.i18n.T(MsgKey("relay_" + value)), Value: value})
+			label := "relay_" + value
+			if f.Kind == "bindings" {
+				label = "relay_operation_" + value
+			}
+			field.Options = append(field.Options, CardSelectOption{Text: e.i18n.T(MsgKey(label)), Value: value})
 		}
 		if field.DefaultValue == "" {
 			field.DefaultValue = values[0]
 		}
 		form.Fields = append(form.Fields, field)
+	}
+	if f.Kind == "bindings" {
+		decision := f.Decision
+		if decision == "" {
+			decision = "allow"
+		}
+		form.Fields = append(form.Fields, CardFormField{Name: "decision", Label: e.i18n.T("relay_permission_decision"), DefaultValue: decision, Options: []CardSelectOption{{Text: e.i18n.T("relay_decision_allow"), Value: "allow"}, {Text: e.i18n.T("relay_decision_deny"), Value: "deny"}}})
 	}
 	if f.Page > 0 {
 		form.ExtraSubmits = append(form.ExtraSubmits, DefaultBtn(e.i18n.T("relay_save_previous"), "cmd:/relay manage bulk-previous"))
@@ -171,7 +195,11 @@ func (rm *RelayManager) saveBulkForm(owner relaypeer.Owner, sub *CardFormSubmiss
 			}
 		}
 		f.Action, f.Value = sub.Values["action"], sub.Values["value"]
-		valid := f.Kind == "bindings" && slices.Contains([]string{"permission", "unbind"}, f.Action) && slices.Contains([]string{RelayFullAccess, "blocked"}, f.Value) ||
+		f.Decision = sub.Values["decision"]
+		if f.Decision == "" {
+			f.Decision = "allow"
+		}
+		valid := f.Kind == "bindings" && slices.Contains([]string{"permission", "unbind"}, f.Action) && (slices.Contains([]string{RelayFullAccess, "blocked"}, f.Value) || slices.Contains(relayBindingOperations, f.Value)) && slices.Contains([]string{"allow", "deny"}, f.Decision) ||
 			(f.Kind == "approvals" || f.Kind == "requests") && slices.Contains([]string{"approve", "reject"}, f.Action) ||
 			f.Kind == "access" && slices.Contains([]string{"grant", "revoke"}, f.Action) && slices.Contains([]string{"directory", "administrator"}, f.Value)
 		if !valid {
@@ -229,6 +257,10 @@ func (rm *RelayManager) bulkBindingBatch(f relayBulkForm) (relayBindingBatch, er
 			removals = append(removals, b)
 			continue
 		}
+		if slices.Contains(relayBindingOperations, f.Value) {
+			f.Toggles = append(f.Toggles, relayBindingToggle{Before: b, Operation: f.Value, Denied: f.Decision == "deny"})
+			continue
+		}
 		preset := ""
 		if b.Local != nil {
 			preset = b.Local.Preset
@@ -261,7 +293,15 @@ func (rm *RelayManager) applyBindingToggles(batch *relayBindingBatch) error {
 				if !ok || current != *b.Local && current.ChangeID != batch.ID {
 					return errors.New("relay: binding changed after preview")
 				}
-				current.Disabled, current.ChangeID = toggle.Disabled, batch.ID
+				if toggle.Operation != "" {
+					current.DeniedOperations = setOperationDenied(current.DeniedOperations, toggle.Operation, toggle.Denied)
+					if toggle.Operation == "submit" && !toggle.Denied {
+						current.Disabled = false
+					}
+				} else {
+					current.Disabled = toggle.Disabled
+				}
+				current.ChangeID = batch.ID
 				s.Links[key][b.Key] = current
 				return nil
 			})
@@ -272,7 +312,15 @@ func (rm *RelayManager) applyBindingToggles(batch *relayBindingBatch) error {
 			if !ok || current != *b.Remote && current.ChangeID != batch.ID {
 				err = errors.New("relay: binding changed after preview")
 			} else {
-				current.Disabled, current.ChangeID = toggle.Disabled, batch.ID
+				if toggle.Operation != "" {
+					current.DeniedOperations = setOperationDenied(current.DeniedOperations, toggle.Operation, toggle.Denied)
+					if toggle.Operation == "submit" && !toggle.Denied {
+						current.Disabled = false
+					}
+				} else {
+					current.Disabled = toggle.Disabled
+				}
+				current.ChangeID = batch.ID
 				next.Bindings[key][b.Key] = current
 				err = rm.saveRemoteLocked(next)
 			}

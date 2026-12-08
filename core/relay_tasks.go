@@ -214,6 +214,9 @@ func taskRoute(inbox relayInbox) relaytask.Route {
 }
 
 func (rm *RelayManager) taskResponse(task *relaytask.Task) *RelayResponse {
+	if rm.taskOperationAllowed(task, "query") != nil {
+		return &RelayResponse{TaskID: task.ID, State: task.State, Response: "Result access is blocked for this project binding."}
+	}
 	return &RelayResponse{Response: task.Text, TaskID: task.ID, State: task.State,
 		SourceReceived: task.SourceReceived, ChatDelivered: task.SourceChat == "delivered",
 		ModelRead: task.ModelRead, ToolReturned: task.ToolReturned}
@@ -244,11 +247,18 @@ func (rm *RelayManager) ownedTask(from, session, id string) (*relaytask.Task, er
 }
 
 func (rm *RelayManager) QueryTask(from, session, id string) (*relaytask.Task, error) {
-	return rm.ownedTask(from, session, id)
+	t, err := rm.ownedTask(from, session, id)
+	if err == nil {
+		err = rm.taskOperationAllowed(t, "query")
+	}
+	return t, err
 }
 
 func (rm *RelayManager) StopTask(from, session, id string) (*relaytask.Task, error) {
 	t, err := rm.ownedTask(from, session, id)
+	if err == nil {
+		err = rm.taskOperationAllowed(t, "stop")
+	}
 	if err == nil && t.TargetNode != rm.tasks.Node && !t.Terminal() {
 		if err := rm.ensurePeers(); err != nil {
 			return nil, err
@@ -334,7 +344,7 @@ func (rm *RelayManager) PendingTasks(from, session string) ([]relaytask.Task, er
 	var result []relaytask.Task
 	for _, t := range tasks {
 		if t.SourceRoute.Session == session && !t.ModelRead {
-			if _, err := rm.ownedTask(from, session, t.ID); err == nil {
+			if _, err := rm.QueryTask(from, session, t.ID); err == nil {
 				result = append(result, t)
 			}
 		}
@@ -459,6 +469,15 @@ func (rm *RelayManager) recordTaskDelivery(id string, source bool, deliveryErr e
 }
 
 func (rm *RelayManager) deliverTaskChat(t relaytask.Task, source, files bool) error {
+	if source {
+		operation := "query"
+		if files {
+			operation = "artifact"
+		}
+		if err := rm.taskOperationAllowed(&t, operation); err != nil {
+			return err
+		}
+	}
 	project, route := t.TargetProject, t.TargetRoute
 	if source {
 		project, route = t.SourceProject, t.SourceRoute

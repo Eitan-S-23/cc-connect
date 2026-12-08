@@ -89,6 +89,17 @@ func (e *Engine) bindingBatchCard(id string, owner relaypeer.Owner, selectedPage
 		cb.Markdown(e.i18n.T("relay_remove_binding") + " · " + e.projectRefLabel(removal.Target))
 	}
 	for _, toggle := range b.Toggles {
+		if toggle.Operation != "" {
+			decision := "allow"
+			if toggle.Denied {
+				decision = "deny"
+			}
+			cb.Markdown(e.projectRefLabel(toggle.Before.Target) + " -> " + e.i18n.T(MsgKey("relay_operation_"+toggle.Operation)) + ": " + e.i18n.T(MsgKey("relay_decision_"+decision)))
+			if toggle.Operation == "read" && !toggle.Denied {
+				cb.Note(e.i18n.T("relay_read_requires_share"))
+			}
+			continue
+		}
 		permission := "relay_full"
 		if toggle.Disabled {
 			permission = "relay_blocked"
@@ -506,16 +517,17 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 
 func (e *Engine) relayTaskCard(p Platform, msg *Message, args []string) (*Card, error) {
 	rm := e.relayManager
+	if len(args) > 1 && args[0] == "task-stop" {
+		task, err := rm.StopTask(e.name, msg.SessionKey, args[1])
+		if err != nil {
+			return nil, err
+		}
+		return NewCard().Title(e.i18n.T("relay_tasks"), "blue").Note(relayStateText(e.i18n, task.State)).ButtonsEqual(DefaultBtn(e.i18n.T("relay_tasks"), "cmd:/relay manage tasks")).Build(), nil
+	}
 	if len(args) > 1 {
 		task, err := rm.QueryTask(e.name, msg.SessionKey, args[1])
 		if err != nil {
 			return nil, err
-		}
-		if args[0] == "task-stop" {
-			task, err = rm.StopTask(e.name, msg.SessionKey, task.ID)
-			if err != nil {
-				return nil, err
-			}
 		}
 		if args[0] == "task-continue" {
 			if !task.Terminal() {

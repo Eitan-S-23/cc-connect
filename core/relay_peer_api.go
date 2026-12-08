@@ -276,6 +276,10 @@ func (s *APIServer) handleRelayFiles(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			break
 		}
+		if operationDenied(binding.DeniedOperations, "read") {
+			err = errors.New("relay: shared-file reading is blocked for this project binding; review /relay project bindings")
+			break
+		}
 		var data json.RawMessage
 		err = rm.peers.Call(r.Context(), binding.Node, req.Operation, relayWireRequest{Source: binding.SourceProject, Target: binding.Project, Share: req.Share, Path: req.Path, ID: req.FileID, Offset: req.Offset, Length: req.Length, StartLine: req.StartLine, EndLine: req.EndLine, FileIndex: req.FileIndex, Query: req.Query, Paths: req.Paths}, &data)
 		out = data

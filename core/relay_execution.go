@@ -78,7 +78,7 @@ func (rm *RelayManager) enforceRelayExecution() {
 		valid := false
 		rm.peersMu.Lock()
 		for _, binding := range rm.remote.Bindings[relaySourceKey(project, task.SourceRoute.Session)] {
-			if !binding.Disabled && binding.Node == task.TargetNode && binding.Project == task.TargetProject && binding.Preset == task.Preset && binding.BindingID == task.BindingID {
+			if !binding.Disabled && !operationDenied(binding.DeniedOperations, "submit") && binding.Node == task.TargetNode && binding.Project == task.TargetProject && binding.Preset == task.Preset && binding.BindingID == task.BindingID {
 				valid = true
 				break
 			}

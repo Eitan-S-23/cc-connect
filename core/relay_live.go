@@ -22,12 +22,13 @@ type relayInbox struct {
 }
 
 type relayLiveLink struct {
-	Disabled  bool       `json:"disabled,omitempty"`
-	ChangeID  string     `json:"change_id,omitempty"`
-	BindingID string     `json:"binding_id,omitempty"`
-	Source    relayInbox `json:"source"`
-	Target    relayInbox `json:"target"`
-	Preset    string     `json:"execution_preset,omitempty"`
+	DeniedOperations string     `json:"denied_operations,omitempty"`
+	Disabled         bool       `json:"disabled,omitempty"`
+	ChangeID         string     `json:"change_id,omitempty"`
+	BindingID        string     `json:"binding_id,omitempty"`
+	Source           relayInbox `json:"source"`
+	Target           relayInbox `json:"target"`
+	Preset           string     `json:"execution_preset,omitempty"`
 }
 
 type relayLiveState struct {
@@ -199,7 +200,7 @@ func (rm *RelayManager) sendLive(ctx context.Context, req RelayRequest) (*RelayR
 	if source == nil {
 		return nil, fmt.Errorf("relay: source project is unavailable")
 	}
-	if !bound || link.Disabled || !registered || inbox != link.Target || req.From == req.To {
+	if !bound || link.Disabled || operationDenied(link.DeniedOperations, "submit") || !registered || inbox != link.Target || req.From == req.To {
 		return nil, fmt.Errorf("%s", source.i18n.Tf(MsgRelayLiveNotBound, strings.Join(rm.liveTargets(req.From, req.SessionKey), ", ")))
 	}
 	if target == nil || target.ctx.Err() != nil {
@@ -227,7 +228,7 @@ func (rm *RelayManager) sendLive(ctx context.Context, req RelayRequest) (*RelayR
 		rm.mu.RLock()
 		defer rm.mu.RUnlock()
 		current, ok := rm.live.Links[relaySourceKey(req.From, req.SessionKey)][req.To]
-		if !ok || current != link || !target.isAdmin(link.Target.UserID) || !source.isAdmin(link.Source.UserID) || target.relayCommandDisabled("bind", link.Target.UserID) || source.relayCommandDisabled("bind", link.Source.UserID) {
+		if !ok || !sameLiveExecutionLink(current, link) || !target.isAdmin(link.Target.UserID) || !source.isAdmin(link.Source.UserID) || target.relayCommandDisabled("bind", link.Target.UserID) || source.relayCommandDisabled("bind", link.Source.UserID) {
 			return fmt.Errorf("relay: execution authorization changed")
 		}
 		return nil

@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/chenhg5/cc-connect/internal/relaypeer"
 )
@@ -20,15 +21,18 @@ func (e *Engine) relayBindingsCard(owner relaypeer.Owner, page int) *Card {
 	}
 	for _, binding := range bindings[min(len(bindings), page*20):min(len(bindings), (page+1)*20)] {
 		preset := ""
+		denied := ""
 		status := e.i18n.T("relay_binding_saved")
 		if binding.Local != nil {
 			preset = binding.Local.Preset
+			denied = binding.Local.DeniedOperations
 			if binding.Local.Disabled {
 				status = e.i18n.T("relay_blocked")
 			}
 		}
 		if binding.Remote != nil {
 			preset = binding.Remote.Preset
+			denied = binding.Remote.DeniedOperations
 			if peer, ok := rm.peers.Peer(binding.Target.Node); !ok {
 				status = e.i18n.T("relay_pair_required")
 			} else if peer.Paused {
@@ -45,6 +49,9 @@ func (e *Engine) relayBindingsCard(owner relaypeer.Owner, page int) *Card {
 			permission = e.i18n.T(MsgKey("relay_" + preset))
 		}
 		cb.Markdown(owner.Project + " → " + e.projectRefLabel(binding.Target) + "\n" + permission + " · " + status)
+		for _, op := range strings.Fields(denied) {
+			cb.Note(e.i18n.T(MsgKey("relay_operation_"+op)) + ": " + e.i18n.T("relay_decision_deny"))
+		}
 	}
 	if page > 0 {
 		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_previous"), fmt.Sprintf("cmd:/relay manage bindings %d", page-1)))

@@ -21,17 +21,18 @@ import (
 )
 
 type remoteBinding struct {
-	Disabled       bool
-	ChangeID       string
-	ManagedID      string
-	PeerGeneration string
-	BindingID      string
-	Preset         string
-	SourceProject  string // Stable external source alias selected when binding.
-	Node           string
-	Project        string
-	Inbox          string
-	Source         relayInbox
+	DeniedOperations string
+	Disabled         bool
+	ChangeID         string
+	ManagedID        string
+	PeerGeneration   string
+	BindingID        string
+	Preset           string
+	SourceProject    string // Stable external source alias selected when binding.
+	Node             string
+	Project          string
+	Inbox            string
+	Source           relayInbox
 }
 type relaySharedRoot struct{ Node, Source, Project, Name, Path, Revision string }
 type remoteState struct {
@@ -288,11 +289,14 @@ func (rm *RelayManager) sendRemote(ctx context.Context, req RelayRequest) (*Rela
 		return nil, err
 	}
 	_, binding, ok := rm.findRemoteBinding(req.From, req.SessionKey, req.To)
-	if binding.Disabled {
+	if binding.Disabled || operationDenied(binding.DeniedOperations, "submit") {
 		return nil, errors.New("relay: outgoing collaboration is blocked for this binding")
 	}
 	if !ok {
 		return nil, errors.New("relay: remote target is not bound in this chat")
+	}
+	if len(req.InputPaths) > 0 && operationDenied(binding.DeniedOperations, "input") {
+		return nil, errors.New("relay: input upload is blocked for this binding")
 	}
 	rm.peersMu.Lock()
 	lockKey := binding.Node + "\n" + binding.Project

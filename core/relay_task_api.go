@@ -40,7 +40,7 @@ func (s *APIServer) handleRelayTask(w http.ResponseWriter, r *http.Request) {
 	case "stop":
 		result, err = s.relay.StopTask(req.From, req.Session, req.ID)
 	case "ack":
-		_, err = s.relay.ownedTask(req.From, req.Session, req.ID)
+		_, err = s.relay.QueryTask(req.From, req.Session, req.ID)
 		if err == nil {
 			err = s.relay.tasks.Update(req.ID, func(t *relaytask.Task) error {
 				if !t.Terminal() || !t.SourceReceived {

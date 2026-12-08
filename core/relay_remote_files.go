@@ -308,6 +308,9 @@ func (rm *RelayManager) ArtifactPaths(ctx context.Context, from, session, id str
 	if !task.Terminal() {
 		return nil, errors.New("relay: artifact manifest is not sealed")
 	}
+	if err := rm.taskOperationAllowed(task, "artifact"); err != nil {
+		return nil, err
+	}
 	return rm.cacheArtifacts(ctx, *task)
 }
 
