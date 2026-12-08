@@ -1,0 +1,165 @@
+name: Recover beta28 Release publication
+
+on:
+  push:
+    branches: ['ops/recover-relay-beta28']
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_TAG: fork-v1.5.1-beta.28+relay-review.1
+  RELEASE_SHA: ba5e6ede2c321efc745272f09a9f06f225820a71
+  BUILD_RUN: '48168035156'
+  DRAFT_ID: '474385217'
+  HOME: ${{ github.workspace }}/.cache/home
+  TMPDIR: ${{ github.workspace }}/.cache/tmp
+  TEMP: ${{ github.workspace }}/.cache/tmp
+  TMP: ${{ github.workspace }}/.cache/tmp
+  GH_CONFIG_DIR: ${{ github.workspace }}/.cache/gh-config
+  GH_CACHE_DIR: ${{ github.workspace }}/.cache/gh-cache
+  XDG_CACHE_HOME: ${{ github.workspace }}/.cache/xdg-cache
+  GIT_CONFIG_GLOBAL: /dev/null
+  GIT_CONFIG_NOSYSTEM: '1'
+  GH_NO_UPDATE_NOTIFIER: '1'
+  GH_NO_EXTENSION_UPDATE_NOTIFIER: '1'
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  publish-verified-draft:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/fork-v1.5.1-beta.28+relay-review.1
+          persist-credentials: false
+          set-safe-directory: false
+      - name: Verify exact source, completed build and failed publication step
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = Eitan-S-23/cc-connect
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          test "$(git describe --tags --exact-match HEAD)" = "$RELEASE_TAG"
+          for output in "$HOME" "$TMPDIR" "$GH_CONFIG_DIR" "$GH_CACHE_DIR" "$XDG_CACHE_HOME"; do
+            case "$(realpath -m "$output")" in "$GITHUB_WORKSPACE"/*) ;; *) exit 1 ;; esac
+            mkdir -p "$output"
+          done
+          python3 -B - <<'PY'
+          import json, os, urllib.request
+          base = 'https://api.github.com/repos/Eitan-S-23/cc-connect/'
+          headers = {'Authorization': 'Bearer ' + os.environ['GH_TOKEN'], 'User-Agent': 'cc-connect-release-recovery'}
+          def get(endpoint):
+              with urllib.request.urlopen(urllib.request.Request(base + endpoint, headers=headers), timeout=30) as r:
+                  return json.load(r)
+          run = get('actions/runs/' + os.environ['BUILD_RUN'])
+          assert run['head_sha'] == os.environ['RELEASE_SHA'] and run['head_branch'] == os.environ['RELEASE_TAG']
+          assert run['name'] == 'Release (fork)' and run['status'] == 'completed' and run['conclusion'] == 'failure'
+          jobs = get('actions/runs/' + os.environ['BUILD_RUN'] + '/jobs?per_page=100')['jobs']
+          for name in ['verify', 'windows_verify / windows']:
+              assert next(j for j in jobs if j['name'] == name)['conclusion'] == 'success'
+          builds = [j for j in jobs if j['name'].startswith('build (')]
+          assert len(builds) == 6 and all(j['conclusion'] == 'success' for j in builds)
+          release = next(j for j in jobs if j['name'] == 'release')
+          assert release['conclusion'] == 'failure'
+          failed = [s['name'] for s in release['steps'] if s['conclusion'] == 'failure']
+          assert failed == ['Create complete draft and publish Release']
+          assert next(s for s in release['steps'] if s['name'] == 'Verify updater contracts against all release archives')['conclusion'] == 'success'
+          for identity, name in [('48165296266', 'Release (fork)'), ('48165296280', 'Relay Live Verification')]:
+              previous = get('actions/runs/' + identity)
+              assert previous['head_sha'] == os.environ['RELEASE_SHA'] and previous['name'] == name and previous['conclusion'] == 'success'
+          print('Exact tagged source, all checks, six builds and archive contracts verified.')
+          PY
+      - name: Download only the original Actions build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48168035156
+          path: dist
+          pattern: cc-connect-*
+          merge-multiple: true
+      - name: Verify draft bytes, publish with bounded retries and verify public assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd dist
+          shopt -s nullglob
+          archives=(*.tar.gz *.zip)
+          test "${#archives[@]}" -eq 6
+          sha256sum -- *.tar.gz *.zip > checksums.txt
+          cd ..
+          python3 -B - <<'PY'
+          import hashlib, json, os, pathlib, time, urllib.error, urllib.parse, urllib.request
+          base = 'https://api.github.com/repos/Eitan-S-23/cc-connect/'
+          headers = {'Authorization': 'Bearer ' + os.environ['GH_TOKEN'], 'User-Agent': 'cc-connect-release-recovery', 'Accept': 'application/vnd.github+json'}
+          class AssetRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, response_headers, newurl):
+                  target = urllib.parse.urlparse(newurl)
+                  assert target.scheme == 'https'
+                  redirected = super().redirect_request(req, fp, code, msg, response_headers, newurl)
+                  if target.netloc != urllib.parse.urlparse(req.full_url).netloc:
+                      redirected.remove_header('Authorization')
+                  return redirected
+          opener = urllib.request.build_opener(AssetRedirect())
+          def request(endpoint, data=None, binary=False):
+              h = {**headers, 'Accept': 'application/octet-stream' if binary else 'application/vnd.github+json'}
+              if data is not None:
+                  h['Content-Type'] = 'application/json'
+              req = urllib.request.Request(base + endpoint, headers=h, data=None if data is None else json.dumps(data).encode(), method='GET' if data is None else 'PATCH')
+              with opener.open(req, timeout=45) as response:
+                  value = response.read(100 << 20)
+              return value if binary else json.loads(value)
+          expected = {p.name: (p.stat().st_size, hashlib.sha256(p.read_bytes()).hexdigest()) for p in pathlib.Path('dist').iterdir() if p.is_file()}
+          assert len(expected) == 7 and 'checksums.txt' in expected
+          tag = os.environ['RELEASE_TAG']
+          obj = request('git/ref/tags/' + urllib.parse.quote(tag, safe=''))['object']
+          if obj['type'] == 'tag':
+              obj = request('git/tags/' + obj['sha'])['object']
+          assert obj['type'] == 'commit' and obj['sha'] == os.environ['RELEASE_SHA']
+          endpoint = 'releases/' + os.environ['DRAFT_ID']
+          release = request(endpoint)
+          def verify(release, download):
+              assert str(release['id']) == os.environ['DRAFT_ID'] and release['tag_name'] == tag and release['prerelease']
+              assert len(release['assets']) == 7 and {a['name'] for a in release['assets']} == set(expected)
+              for asset in release['assets']:
+                  size, digest = expected[asset['name']]
+                  assert asset['state'] == 'uploaded' and asset['size'] == size and asset['digest'] == 'sha256:' + digest
+                  if download:
+                      body = request('releases/assets/' + str(asset['id']), binary=True)
+                      assert len(body) == size and hashlib.sha256(body).hexdigest() == digest
+          verify(release, True)
+          for attempt in range(3):
+              if not release['draft']:
+                  break
+              try:
+                  request(endpoint, {'draft': False})
+              except urllib.error.HTTPError as error:
+                  if error.code not in [429, 500, 502, 503, 504]:
+                      raise
+                  print('Publish returned HTTP', error.code, 'attempt', attempt + 1)
+              except (TimeoutError, urllib.error.URLError):
+                  print('Publication result uncertain; checking the same release ID.')
+              release = request(endpoint)
+              if release['draft'] and attempt < 2:
+                  time.sleep(10)
+          assert release['draft'] is False
+          verify(release, False)
+          public = urllib.request.Request(base + 'releases/tags/' + urllib.parse.quote(tag, safe=''), headers={'User-Agent': 'cc-connect-release-recovery'})
+          with urllib.request.urlopen(public, timeout=30) as response:
+              published = json.load(response)
+          verify(published, False)
+          for asset in published['assets']:
+              with urllib.request.urlopen(urllib.request.Request(asset['browser_download_url'], headers={'User-Agent': 'cc-connect-release-recovery'}), timeout=45) as response:
+                  value = response.read(100 << 20)
+              size, digest = expected[asset['name']]
+              assert len(value) == size and hashlib.sha256(value).hexdigest() == digest
+          print(json.dumps({'tag': tag, 'sha': os.environ['RELEASE_SHA'], 'build_run': os.environ['BUILD_RUN'], 'release_id': published['id'], 'draft': False, 'verified_assets': 7, 'assets_replaced': False}))
+          PY
