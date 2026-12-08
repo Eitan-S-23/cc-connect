@@ -49,7 +49,7 @@ var relayManagementMessages = map[MsgKey]map[Language]string{
 	"relay_bulk_access":                   relayWords("Manage access", "管理权限", "管理權限", "権限管理", "Gestionar acceso"),
 	"relay_bulk_applied":                  relayWords("The selected changes were processed. Other projects were preserved.", "所选变更已处理，其他项目保持原状。", "所選變更已處理，其他專案保持原狀。", "選択した変更を処理しました。他のプロジェクトは維持されます。", "Se procesaron los cambios seleccionados. Los demas proyectos se conservaron."),
 	"relay_bulk_action":                   relayWords("Action", "操作", "操作", "操作", "Accion"),
-	"relay_action_permission":             relayWords("Execution permission", "修改执行权限", "修改執行權限", "実行権限の変更", "Permiso de ejecucion"),
+	"relay_action_permission":             relayWords("Change one operation", "调整单项权限", "調整單項權限", "一つの操作を変更", "Cambiar una operacion"),
 	"relay_action_unbind":                 relayWords("Unbind", "解绑", "解除綁定", "関連付け解除", "Desvincular"),
 	"relay_action_approve":                relayWords("Approve", "同意", "同意", "承認", "Aprobar"),
 	"relay_action_reject":                 relayWords("Reject", "拒绝", "拒絕", "拒否", "Rechazar"),
