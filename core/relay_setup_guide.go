@@ -36,6 +36,10 @@ func (rm *RelayManager) buildRelaySetupGuide(ctx context.Context, op relaySetupO
 		if !ok || binding.Disabled || rm.sourceAuthorized(op.Owner.Project, binding.Source) != nil {
 			continue
 		}
+		if operationDenied(binding.DeniedOperations, "read") {
+			fmt.Fprintf(&b, "%q: file reading is blocked in this chat's project binding; ask its administrator to review /relay project bindings.\n", target)
+			continue
+		}
 		checked++
 		req := relayWireRequest{Source: binding.SourceProject, Target: binding.Project, SourceGeneration: rm.inboxGeneration(op.Owner.Project)}
 		var caps struct {
@@ -63,7 +67,9 @@ List a granted directory: cc-connect relay share list --to TARGET --share SHARE 
 Open a fixed file snapshot: cc-connect relay share open --to TARGET --share SHARE --path relative/file.txt
 Read without creating a recipient output file: cc-connect relay share read --to TARGET --share SHARE --file-id FILE_ID --output - --offset 0 --length 4096
 Offsets and lengths are bytes. Reuse the SAME file ID and original range after interruption. A provider-side snapshot may be stored on disk. A new open can contain changed bytes. Expired or revoked handles must not be silently reopened.
-If the peer advertises lines/grep/manifest, use the corresponding relay share commands and --help for bounded review. Line numbers start at 1. The manifest is a fixed captured collection with a capture window, not an atomic filesystem snapshot.
+If the peer advertises lines/grep/search/manifest, use the corresponding relay share commands and --help for bounded review. For example: cc-connect relay share lines --to TARGET --share SHARE --file-id FILE_ID --start-line 100 --end-line 130
+Directory search: cc-connect relay share search --to TARGET --share SHARE --path relative/dir --query TEXT
+Directory search covers up to 32 immediate regular files, not recursive descendants. Continue with the returned --manifest-id, --file-index and --start-line; check skipped_files. Line numbers start at 1. The manifest is a fixed captured collection with a capture window, not an atomic filesystem snapshot.
 For remote files always communicate TARGET + SHARE + relative path, or explicitly attach an input file. A D:\ path or /workspace path from the other machine is not a local path.
 Only when the user requests actual work: cc-connect relay send --to TARGET --message-file PATH
 --message-file - accepts UTF-8 on stdin without shell quoting loss. Oversized text must be sent as an explicitly authorized input attachment; never silently truncate.

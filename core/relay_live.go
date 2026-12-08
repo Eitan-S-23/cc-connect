@@ -219,7 +219,7 @@ func (rm *RelayManager) sendLive(ctx context.Context, req RelayRequest) (*RelayR
 	}
 	route := taskRoute(link.Source)
 	route.ComposeID = req.composeID
-	task, err := rm.tasks.Allocate(relaytask.Request{TargetNode: rm.tasks.Node, TargetProject: req.To, SourceProject: req.From, Generation: rm.tasks.Generation, Message: req.Message, Preset: link.Preset}, route, 0)
+	task, err := rm.tasks.Allocate(relaytask.Request{TargetNode: rm.tasks.Node, TargetProject: req.To, SourceProject: req.From, Generation: rm.tasks.Generation, Message: req.Message, Preset: link.Preset, BindingID: link.BindingID}, route, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -245,13 +245,13 @@ func (rm *RelayManager) sendLive(ctx context.Context, req RelayRequest) (*RelayR
 	defer cancel()
 	select {
 	case outcome := <-result:
-		_ = rm.tasks.Update(task.ID, func(t *relaytask.Task) error { t.ToolReturned = true; t.SourceReceived = true; return nil })
+		canRead := rm.taskOperationAllowed(task, "query") == nil
+		_ = rm.tasks.Update(task.ID, func(t *relaytask.Task) error { t.ToolReturned = true; t.SourceReceived = canRead; return nil })
 		saved, err := rm.tasks.Get(task.ID)
 		if err != nil {
 			return nil, err
 		}
 		response := rm.taskResponse(saved)
-		response.Response = outcome.text
 		return response, outcome.err
 	case <-waitCtx.Done():
 		saved, err := rm.tasks.Get(task.ID)
@@ -375,6 +375,11 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *rel
 	turn.mu.Unlock()
 	msg.relayTurn = turn
 	msg.Content = e.i18n.Tf(MsgRelayTaskContext, turn.id) + "\n" + prompt
+	pathHint := ""
+	if turn.request.SourceNode != turn.request.TargetNode && hasRelaySourcePath(turn.request.Message) {
+		pathHint = e.i18n.T("relay_source_path_hint")
+		msg.Content += "\n\n" + pathHint
+	}
 	// Admission is durable before returning. The slow platform operation holds
 	// only the project reservation, never a session lock or admission mutex.
 	reservationOwned = false
@@ -408,6 +413,9 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *rel
 		defer func() { _ = turn.finish("", fmt.Errorf("%s", e.i18n.T(MsgRelayLiveInterrupted)), false) }()
 		sendCtx, cancel := context.WithTimeout(e.ctx, 15*time.Second)
 		notice := e.i18n.Tf(MsgRelayLiveReceived, from, truncateRelay(prompt, 1500))
+		if pathHint != "" {
+			notice += "\n" + pathHint
+		}
 		if len([]rune(prompt)) > 1500 {
 			notice += "\n" + e.i18n.Tf("relay_full_task_notice", turn.id)
 		}

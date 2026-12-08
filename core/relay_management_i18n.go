@@ -5,6 +5,7 @@ func relayWords(en, zh, tw, ja, es string) map[Language]string {
 }
 
 var relayManagementMessages = map[MsgKey]map[Language]string{
+	"relay_source_path_hint":              relayWords("This task mentions an absolute machine path. A path on the sender's instance is not automatically available here. Ask for target + share + relative path, or an explicitly authorized input attachment; do not guess or upload directories.", "任务包含机器绝对路径。发起实例的路径不代表当前实例可直接访问；请使用目标项目@实例、共享名和相对路径，或明确授权的输入附件，不要猜目录或擅自上传。", "任務含機器絕對路徑，不代表本實例可讀；請使用目標、共享名及相對路徑，或明確授權的附件。", "送信元の絶対パスはこの接続先で利用できるとは限りません。対象・共有名・相対パスか承認済み添付を指定してください。", "Una ruta absoluta del remitente no esta disponible aqui automaticamente. Solicita destino, recurso y ruta relativa o un adjunto autorizado; no adivines ni subas directorios."),
 	"relay_setup_new":                     relayWords("Prepare another request", "新建说明申请", "新增說明申請", "別の説明申請を作成", "Preparar otra solicitud"),
 	"relay_setup_title":                   relayWords("Relay instructions", "Relay 使用说明", "Relay 使用說明", "Relay の使い方", "Instrucciones de Relay"),
 	"relay_setup_inject":                  relayWords("Teach this Agent", "注入 Relay 说明", "注入 Relay 說明", "Agent に説明を送信", "Informar al Agent"),

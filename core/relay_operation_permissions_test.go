@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chenhg5/cc-connect/internal/relaytask"
 )
@@ -124,5 +125,69 @@ func TestRelayStopDoesNotRevealBlockedQueryResults(t *testing.T) {
 	api.handleRelayTask(w, httptest.NewRequest("POST", "/relay/task", strings.NewReader(string(request))))
 	if w.Code != 200 || strings.Contains(w.Body.String(), "PRIVATE_RESULT") || !strings.Contains(w.Body.String(), task.ID) {
 		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+func TestRelayLocalImmediateResultHonorsBoundOperationIdentity(t *testing.T) {
+	f := newLiveFixture(t)
+	f.setup()
+	f.rm.SetTimeout(time.Second)
+	a, _ := workflowOwners(f)
+	if err := f.rm.updateLive(func(s *relayLiveState) error {
+		key := relaySourceKey("a", a.Session)
+		link := s.Links[key]["b"]
+		link.BindingID = "native-reviewed-binding"
+		link.DeniedOperations = "query"
+		s.Links[key]["b"] = link
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	type outcome struct {
+		response *RelayResponse
+		err      error
+	}
+	done := make(chan outcome, 1)
+	go func() { response, err := f.rm.Send(context.Background(), f.request()); done <- outcome{response, err} }()
+	liveAwaitPrompt(t, f.as)
+	f.as.events <- Event{Type: EventResult, Content: "HIDDEN_LOCAL_RESULT", Done: true}
+	result := <-done
+	if result.err != nil || result.response == nil || strings.Contains(result.response.Response, "HIDDEN_LOCAL_RESULT") {
+		t.Fatal(result)
+	}
+	task, err := f.rm.tasks.Get(result.response.TaskID)
+	if err != nil || task.BindingID != "native-reviewed-binding" || task.Text != "HIDDEN_LOCAL_RESULT" || task.SourceReceived {
+		t.Fatal(task, err)
+	}
+	if _, err := f.rm.QueryTask("a", a.Session, task.ID); err == nil {
+		t.Fatal("query bypassed the source restriction")
+	}
+}
+
+func TestRelaySetupGuideDoesNotDiscoverSharesWhenReadIsBlocked(t *testing.T) {
+	left, right, owner, _, rroot := sharingFixture(t)
+	if err := right.rm.addShare(relaySharedRoot{Node: left.rm.tasks.Node, Source: "b", Project: "b", Name: "PRIVATE_SHARE", Path: rroot}); err != nil {
+		t.Fatal(err)
+	}
+	left.rm.peersMu.Lock()
+	key := relaySourceKey(owner.Project, owner.Session)
+	for name, binding := range left.rm.remote.Bindings[key] {
+		binding.DeniedOperations = "read"
+		left.rm.remote.Bindings[key][name] = binding
+	}
+	left.rm.peersMu.Unlock()
+	guide, _, err := left.rm.buildRelaySetupGuide(context.Background(), relaySetupOperation{ID: "guide-check", Owner: owner})
+	if err != nil || strings.Contains(guide, "PRIVATE_SHARE") || !strings.Contains(guide, "file reading is blocked") {
+		t.Fatal(guide, err)
+	}
+	left.rm.peersMu.Lock()
+	for name, binding := range left.rm.remote.Bindings[key] {
+		binding.Disabled = true
+		left.rm.remote.Bindings[key][name] = binding
+	}
+	left.rm.peersMu.Unlock()
+	targets, err := left.rm.BoundTargets(owner.Project, owner.Session)
+	if err != nil || len(targets) != 0 {
+		t.Fatal(targets, err)
 	}
 }

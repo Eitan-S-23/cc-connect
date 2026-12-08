@@ -19,6 +19,8 @@ cc-connect relay share search --to codex2@pc --share E-Track --path lib --query 
 
 Use names returned for your own chat; example names are not authorization.
 Paths are relative to the named share, not the provider's absolute OS path.
+Remote tasks that mention a machine path receive an explanatory hint outside
+the original saved message. CC Connect does not automatically remap or upload it.
 The file owner must grant both the read operation and the exact share.
 Project catalog access, pairing and task submission do not grant file access.
 
@@ -129,3 +131,33 @@ new length semantics to an old receiver that would ignore the field. Missing
 read permission and missing version support must be investigated separately.
 Run `relay share --help` for CLI options. For authorization, use the file owner's
 Relay file-sharing UI; a requester cannot grant itself access.
+
+## Native sharing and instruction cards
+
+Open `/relay`, then **File sharing**. The legacy chat command `/relay peer share`
+opens this same wizard; the local administrative CLI remains compatible.
+Choose one paired instance, local and remote projects, direction and scope.
+Project shares default to each providing project's effective current directory.
+An instance share needs an instance administrator and one directory-providing
+project on each providing side. Readers may include multiple existing projects.
+The confirmed directory stays fixed if the project's working directory changes.
+New projects are excluded until explicitly selected in another preview.
+
+Each file owner confirms its own directories. A reverse request does not give
+the requester authority to approve it. Receiving administrators can select
+projects, select the fixed current scope, clear it, approve or reject. Independent
+reviewers keep separate previews; the sender sees individual project decisions.
+Existing task/project bindings are still required for file access. The sharing
+wizard grants read only and never creates task execution bindings.
+
+The directory editor offers the shared directory, its parent, immediate child
+directories and the project's current directory. Preview changes no permission;
+confirmation changes the selected share and invalidates prior file handles.
+To move further, repeat the selection from the confirmed directory. Revoke
+removes file access without removing the project binding or task history.
+
+`/relay setup` and **Teach this Agent** inject the current instructions into the
+saved conversation. They never create a replacement conversation or write memory
+files. Busy conversations wait in a bounded queue. The status distinguishes
+submission from a real Agent acknowledgement. The guide cannot grant permissions,
+and it omits share discovery when this chat's read operation is blocked.

@@ -202,7 +202,7 @@ func readRelayShare(dir string, req map[string]any, id string, offset, length in
 			return err
 		}
 		if int64(len(chunk)) != n {
-			return errors.New("invalid share chunk length; no output emitted")
+			return errors.New("invalid file chunk length; no output emitted")
 		}
 		data.Write(chunk)
 	}

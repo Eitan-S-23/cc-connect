@@ -151,7 +151,7 @@ func (rm *RelayManager) BoundTargets(project, session string) ([]string, error) 
 	}
 	rm.peersMu.Unlock()
 	for _, binding := range remote {
-		if rm.sourceAuthorized(project, binding.Source) == nil {
+		if !binding.Disabled && rm.sourceAuthorized(project, binding.Source) == nil {
 			if peer, ok := rm.peers.Peer(binding.Node); ok {
 				names = append(names, binding.Project+"@"+peer.Alias)
 			}

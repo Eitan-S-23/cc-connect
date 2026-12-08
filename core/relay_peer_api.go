@@ -276,7 +276,7 @@ func (s *APIServer) handleRelayFiles(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			break
 		}
-		if operationDenied(binding.DeniedOperations, "read") {
+		if binding.Disabled || operationDenied(binding.DeniedOperations, "read") {
 			err = errors.New("relay: shared-file reading is blocked for this project binding; review /relay project bindings")
 			break
 		}
