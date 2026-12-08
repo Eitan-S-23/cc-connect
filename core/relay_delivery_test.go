@@ -113,6 +113,10 @@ func TestRelaySlowBulkTransferKeepsResultsAndStopResponsive(t *testing.T) {
 	if task, err := left.rm.QueryTask("b", "test:b-chat:admin", r.TaskID); err != nil || task.AttachmentChat == "delivered" {
 		t.Fatal("stop did not complete during file transfer", err)
 	}
+	// The slow-link/control-overlap assertion is complete. Let the remaining
+	// bytes drain without synthetic latency; race-instrumented CI still checks
+	// the entire artifact and exactly-once delivery below.
+	delay.Store(0)
 	await(45*time.Second, func() bool {
 		task, err := left.rm.QueryTask("b", "test:b-chat:admin", r.TaskID)
 		return err == nil && task.AttachmentChat == "delivered" && !task.ModelRead
