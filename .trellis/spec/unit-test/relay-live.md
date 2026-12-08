@@ -18,6 +18,10 @@ events, and assert actual target output before producing the final EventResult.
 - Authorization: group/unknown private metadata, missing/non-admin actors,
   allowlists and revoked roles fail closed, including card callbacks.
 - Persistence failure: runtime state and links remain unchanged.
+- Result-cache expiry: use `testing/synctest` around the real SQLite fixture so
+  durable writes cannot exhaust a millisecond expiry before the first read.
+  Keep assertions for pre-expiry reads, cached expiry rejection, write
+  invalidation, independent returned values and pruning.
 - Original-session failure: wrong-workspace validation and backend resume errors
   finish delegated tasks explicitly, preserve the saved ID and never retry with
   an empty ID. Keep valid resume and first-use inbox journeys passing.

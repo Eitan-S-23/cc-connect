@@ -4,6 +4,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -205,6 +206,12 @@ func TestExpiredRecordDoesNotBreakRestartOrAllowReplay(t *testing.T) {
 }
 
 func TestDurableResultReadsAreIndependentAndRespectUpdatesExpiryAndPruning(t *testing.T) {
+	// Journal fsync must not consume the fixture's readable lifetime. Virtual
+	// time still exercises the real store and the cached result's expiry check.
+	synctest.Test(t, testDurableResultReads)
+}
+
+func testDurableResultReads(t *testing.T) {
 	s := openTest(t, t.TempDir())
 	r := request(s, 1)
 	r.Inputs = []File{{ID: "input"}}
