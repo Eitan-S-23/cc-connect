@@ -43,7 +43,24 @@ class Publisher:
         except urllib.error.HTTPError as error:
             if error.code != 404:
                 raise
-            return None
+        # The tag endpoint exposes published releases. Authenticated listing
+        # also exposes drafts, including a successful create with a lost reply.
+        matches = {}
+        for page in range(1, 11):
+            releases = self.request('releases?per_page=100&page=' + str(page))
+            for release in releases:
+                if release['tag_name'] == self.tag:
+                    matches[release['id']] = release
+            if len(matches) > 1:
+                raise RuntimeError('Multiple releases use this tag; nothing created or published')
+            if len(releases) < 100:
+                if not matches:
+                    return None
+                release = self.request('releases/' + str(next(iter(matches))))
+                if release['tag_name'] != self.tag:
+                    raise RuntimeError('Release tag changed during draft discovery')
+                return release
+        raise RuntimeError('Release listing exceeded ten pages; absence is not established')
 
     def verify(self, release, download):
         if release['tag_name'] != self.tag or not release['prerelease']:

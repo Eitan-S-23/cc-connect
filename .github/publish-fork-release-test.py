@@ -4,6 +4,7 @@ import importlib.util
 import pathlib
 import unittest
 import urllib.error
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('publisher', pathlib.Path(__file__).with_name('publish-fork-release.py'))
 module = importlib.util.module_from_spec(spec)
@@ -36,6 +37,64 @@ class FakePublisher(module.Publisher):
 
 
 class PublicationTests(unittest.TestCase):
+    def test_draft_found_when_tag_endpoint_returns_404(self):
+        publisher = FakePublisher('success')
+        missing = urllib.error.HTTPError('https://fixture.invalid', 404, 'not published', {}, None)
+        with patch.object(publisher, 'request', side_effect=[missing, [publisher.release], publisher.release]) as request:
+            found = publisher.lookup()
+        self.assertEqual(found['id'], 42)
+        self.assertEqual([call.args[0] for call in request.call_args_list], [
+            'releases/tags/fork-v1', 'releases?per_page=100&page=1', 'releases/42'])
+
+    def test_draft_discovery_paginates_and_does_not_match_other_tags(self):
+        publisher = FakePublisher('success')
+        missing = urllib.error.HTTPError('https://fixture.invalid', 404, 'not published', {}, None)
+        unrelated = [{'id': n + 100, 'tag_name': 'other-' + str(n)} for n in range(100)]
+        with patch.object(publisher, 'request', side_effect=[missing, unrelated, [publisher.release], publisher.release]) as request:
+            self.assertEqual(publisher.lookup()['id'], 42)
+        self.assertEqual(request.call_args_list[2].args[0], 'releases?per_page=100&page=2')
+
+    def test_duplicate_drafts_are_never_selected(self):
+        publisher = FakePublisher('success')
+        missing = urllib.error.HTTPError('https://fixture.invalid', 404, 'not published', {}, None)
+        duplicate = {**publisher.release, 'id': 43}
+        with patch.object(publisher, 'request', side_effect=[missing, [publisher.release, duplicate]]):
+            with self.assertRaisesRegex(RuntimeError, 'Multiple releases'):
+                publisher.lookup()
+        self.assertEqual(publisher.patches, 0)
+
+    def test_creation_requires_exhausted_listing(self):
+        publisher = FakePublisher('success')
+        missing = urllib.error.HTTPError('https://fixture.invalid', 404, 'not published', {}, None)
+        with patch.object(publisher, 'request', side_effect=[missing, []]):
+            self.assertIsNone(publisher.lookup())
+        unrelated = [{'id': n + 100, 'tag_name': 'other-' + str(n)} for n in range(100)]
+        with patch.object(publisher, 'request', side_effect=[missing] + [unrelated] * 10):
+            with self.assertRaisesRegex(RuntimeError, 'absence is not established'):
+                publisher.lookup()
+
+    def test_draft_listing_failure_is_not_absence(self):
+        publisher = FakePublisher('success')
+        missing = urllib.error.HTTPError('https://fixture.invalid', 404, 'not published', {}, None)
+        denied = urllib.error.HTTPError('https://fixture.invalid', 403, 'denied', {}, None)
+        with patch.object(publisher, 'request', side_effect=[missing, denied]):
+            with self.assertRaises(urllib.error.HTTPError):
+                publisher.lookup()
+
+    def test_existing_published_release_needs_no_draft_lookup(self):
+        publisher = FakePublisher('success')
+        publisher.release['draft'] = False
+        with patch.object(publisher, 'request', return_value=publisher.release) as request:
+            self.assertFalse(publisher.lookup()['draft'])
+        self.assertEqual(request.call_count, 1)
+
+    def test_draft_tag_change_is_rejected(self):
+        publisher = FakePublisher('success')
+        missing = urllib.error.HTTPError('https://fixture.invalid', 404, 'not published', {}, None)
+        with patch.object(publisher, 'request', side_effect=[missing, [publisher.release], {**publisher.release, 'tag_name': 'changed'}]):
+            with self.assertRaisesRegex(RuntimeError, 'tag changed'):
+                publisher.lookup()
+
     def test_lost_success_checks_same_release_before_retry(self):
         publisher = FakePublisher('lost_success')
         self.assertFalse(publisher.publish_verified(publisher.release, lambda _: None)['draft'])

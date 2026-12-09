@@ -1,0 +1,85 @@
+name: Recover beta30 Release publication
+
+on:
+  push:
+    branches: ['ops/recover-relay-beta30']
+
+permissions:
+  contents: read
+
+env:
+  TMPDIR: ${{ github.workspace }}/.cache/tmp
+  TEMP: ${{ github.workspace }}/.cache/tmp
+  TMP: ${{ github.workspace }}/.cache/tmp
+  GH_CONFIG_DIR: ${{ github.workspace }}/.cache/gh-config
+  GH_CACHE_DIR: ${{ github.workspace }}/.cache/gh-cache
+  XDG_CACHE_HOME: ${{ github.workspace }}/.cache/xdg-cache
+  GIT_CONFIG_GLOBAL: /dev/null
+  GIT_CONFIG_NOSYSTEM: '1'
+  GH_NO_UPDATE_NOTIFIER: '1'
+  GH_NO_EXTENSION_UPDATE_NOTIFIER: '1'
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  publish-verified-draft:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          set-safe-directory: false
+      - name: Prepare project-local outputs and test draft discovery
+        run: |
+          set -euo pipefail
+          for output in "$TMPDIR" "$GH_CONFIG_DIR" "$GH_CACHE_DIR" "$XDG_CACHE_HOME"; do
+            case "$(realpath -m "$output")" in "$GITHUB_WORKSPACE"/*) ;; *) exit 1 ;; esac
+            mkdir -p "$output"
+          done
+          python3 -B .github/publish-fork-release-test.py
+          python3 -B - <<'PY'
+          import importlib.util, pathlib, subprocess, unittest
+          spec = importlib.util.spec_from_file_location('tests', pathlib.Path('.github/publish-fork-release-test.py'))
+          tests = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(tests)
+          old = subprocess.check_output(['git', 'show', '1d739baf28d9e17723aeb4fa1f8d1d03bf2cfa58:.github/publish-fork-release.py'], text=True)
+          namespace = {'__name__': 'old_publisher'}
+          exec(compile(old, '<original publisher>', 'exec'), namespace)
+          tests.module.Publisher.lookup = namespace['Publisher'].lookup
+          suite = unittest.TestSuite([tests.PublicationTests('test_draft_found_when_tag_endpoint_returns_404')])
+          result = unittest.TestResult()
+          suite.run(result)
+          assert result.testsRun == 1 and not result.wasSuccessful(), 'Old draft lookup unexpectedly passes regression'
+          print('Original publisher reproduces the missing-draft regression.')
+          PY
+      - name: Verify exact source, completed build and failed publication step
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B .github/recover-relay-beta30.py verify
+      - name: Download only the original Actions build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48181866483
+          path: dist
+          pattern: cc-connect-*
+          merge-multiple: true
+      - name: Verify draft bytes, publish with bounded retries and verify public assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd dist
+          shopt -s nullglob
+          archives=(*.tar.gz *.zip)
+          test "${#archives[@]}" -eq 6
+          sha256sum -- *.tar.gz *.zip > checksums.txt
+          cd ..
+          python3 -B .github/recover-relay-beta30.py publish

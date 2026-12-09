@@ -35,6 +35,15 @@ git push --atomic <same-SSH-URL> <same-branch-refspec> <same-tag-refspec>
 - Each archive has exactly the expected version/OS/architecture executable.
   The combined checksums.txt covers exactly six archives. Stage a draft, verify
   all seven assets, then publish; drafts do not satisfy the deployment gate.
+- A tag lookup returning 404 does not prove that no draft exists. Search the
+  authenticated release list with bounded pagination and exact tag matching;
+  reject multiple identities, listing errors or incomplete enumeration. Fetch
+  the selected release by ID, verify all seven original Actions assets, and
+  publish that identity. Never retry creation blindly or overwrite attachments.
+- Publication-only recovery must pin the original source, tag and build run,
+  require all tests/builds/archive contracts to have passed, and record both the
+  original publication failure and recovery success. Recovery-only changes must
+  not alter the program sources or published assets.
 - release-env.sh resolves every chosen cache/home/temp/build output before creating
   it. Controlled outputs stay under GITHUB_WORKSPACE; platform-maintained Actions
   command/state files are not custom evidence paths.
@@ -118,6 +127,9 @@ git push --atomic <same-SSH-URL> <same-branch-refspec> <same-tag-refspec>
 - Compare the six hashes in the exact Actions release-job log with published
   asset digests and downloaded files, then run the offline archive fixture test.
 - Never relabel an older isolated package pass as a new full-repository CI pass.
+- Publisher regressions must reproduce tag-404/draft-list success, pagination,
+  duplicate drafts, incomplete/denied listing and changed tag identity. Restore
+  the old lookup in memory to demonstrate that the missing-draft test fails.
 
 ## 7. Wrong vs Correct
 
