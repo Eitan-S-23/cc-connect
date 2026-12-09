@@ -912,6 +912,7 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 	relayCard := actionVal == "cmd:/relay" || strings.HasPrefix(actionVal, "cmd:/relay ") || actionVal == "cmd:/bind" || strings.HasPrefix(actionVal, "cmd:/bind ")
 	providerTransfer := relayCard || isProviderTransferCardCommand(actionVal) || isProviderNewCardCommand(actionVal) || strings.HasPrefix(actionVal, "cmd:/provider manage") || strings.HasPrefix(actionVal, "cmd:/upgrade auth") || actionVal == "cmd:/project" || strings.HasPrefix(actionVal, "cmd:/project ")
 	requiresActor := providerTransfer || strings.HasPrefix(actionVal, "act:/notify") || strings.HasPrefix(actionVal, "nav:/notify") ||
+		strings.HasPrefix(actionVal, "act:/reasoning") || strings.HasPrefix(actionVal, "nav:/reasoning") ||
 		strings.HasPrefix(actionVal, "act:/display") || strings.HasPrefix(actionVal, "nav:/display") ||
 		strings.HasPrefix(actionVal, "act:/relay") || strings.HasPrefix(actionVal, "nav:/relay") ||
 		strings.HasPrefix(actionVal, "act:/autoretry") || strings.HasPrefix(actionVal, "nav:/autoretry") ||

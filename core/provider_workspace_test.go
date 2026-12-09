@@ -65,17 +65,24 @@ func TestReasoningPerTurnPreservesLiveConversation(t *testing.T) {
 	const key = "test:conversation:user"
 	s := e.sessions.GetOrCreateActive(key)
 	s.SetAgentSessionID("original-conversation", "fixture")
+	s.AddHistory("user", "original question")
+	s.AddHistory("assistant", "original answer")
+	lock, ok := s.TryLock()
+	if !ok {
+		t.Fatal("cannot start the existing turn")
+	}
+	defer s.Unlock(lock)
 	state := &interactiveState{agentSession: &stubAgentSession{}, busySession: s}
 	e.interactiveStates[key] = state
 	e.cmdReasoning(p, &Message{SessionKey: key, ReplyCtx: "ctx"}, []string{"high"})
 	if got := NewProjectStateStore(storePath).AgentPreferences(agent.Name(), "").ReasoningEffort; got != "high" {
 		t.Fatalf("saved reasoning = %q, want high", got)
 	}
-	if s.GetAgentSessionID() != "original-conversation" || e.interactiveStates[key] != state {
+	if s.GetAgentSessionID() != "original-conversation" || s.HistoryLen() != 2 || !s.Busy() || e.interactiveStates[key] != state {
 		t.Fatal("reasoning command interrupted the live conversation")
 	}
 	e.handleCardNav("act:/reasoning low", key)
-	if agent.GetReasoningEffort() != "low" || s.GetAgentSessionID() != "original-conversation" || e.interactiveStates[key] != state {
+	if agent.GetReasoningEffort() != "low" || s.GetAgentSessionID() != "original-conversation" || s.HistoryLen() != 2 || !s.Busy() || e.interactiveStates[key] != state {
 		t.Fatal("reasoning card did not preserve the live conversation")
 	}
 }

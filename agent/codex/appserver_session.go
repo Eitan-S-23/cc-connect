@@ -179,6 +179,9 @@ type appServerSession struct {
 	codexHome         string
 	promptPreamble    string
 
+	nextReasoningEffort func() string
+	appliedEffort       atomic.Pointer[string]
+
 	// requestUserInputTimeout bounds the wait for an AskUserQuestion answer;
 	// <= 0 means defaultRequestUserInputTimeout.
 	requestUserInputTimeout time.Duration
@@ -617,7 +620,15 @@ func (s *appServerSession) startTurn(threadID string, input []map[string]any, tu
 	if model := s.GetModel(); model != "" {
 		params["model"] = model
 	}
-	if effort := s.GetReasoningEffort(); effort != "" {
+	effort := s.GetReasoningEffort()
+	if s.nextReasoningEffort != nil {
+		if selected := s.nextReasoningEffort(); selected != "" {
+			effort = selected
+		}
+	}
+	// Steering an active turn never reaches here; new effort starts next turn.
+	s.appliedEffort.Store(&effort)
+	if effort != "" {
 		params["effort"] = effort
 	}
 	if approval, _ := appServerModeSettings(s.mode); approval != "" {
@@ -1116,6 +1127,9 @@ func (s *appServerSession) GetModel() string {
 }
 
 func (s *appServerSession) GetReasoningEffort() string {
+	if applied := s.appliedEffort.Load(); applied != nil {
+		return *applied
+	}
 	s.runtimeMu.RLock()
 	defer s.runtimeMu.RUnlock()
 	return strings.TrimSpace(s.effort)

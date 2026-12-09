@@ -56,6 +56,8 @@ jobs:
         run: python3 -B .github/publish-fork-release-test.py
       - name: Verify asynchronous matrix fixture cleanup
         run: bash .github/ci-command.sh matrix-cleanup go test -race -tags 'goolm,no_web' -count=30 -timeout 2m ./tests/release_local/engine_matrix
+      - name: Prove Codex reasoning selection preserves the original conversation
+        run: bash .github/codex-reasoning-regression.sh
       - name: Verify delegation, legacy relay and platform callbacks
         run: bash .github/ci-command.sh relay-contracts go test -race -tags 'goolm,no_web' -count=1 -timeout 5m ./core ./platform/feishu ./config ./internal/relaypeer ./internal/relaytask ./agent/codex ./agent/claudecode -run 'Test(Relay|CUJ_Relay|PrivateChat|ConfigRelay|Update|Rich|Display|Pairing)'
       - name: Verify file review, stdout ranges and complete task messages

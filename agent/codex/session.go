@@ -49,6 +49,9 @@ type codexSession struct {
 	cmdMu          sync.Mutex
 	cmds           map[*exec.Cmd]struct{}
 
+	nextReasoningEffort func() string
+	appliedEffort       atomic.Pointer[string]
+
 	pendingMsgs []string // buffered agent_message texts awaiting classification
 
 	runtimeCfgMu       sync.Mutex
@@ -339,8 +342,14 @@ func (cs *codexSession) buildExecArgs(prompt string, imagePaths []string) []stri
 	if cs.baseURL != "" {
 		args = append(args, "-c", fmt.Sprintf("openai_base_url=%q", cs.baseURL))
 	}
-	if cs.effort != "" {
-		args = append(args, "-c", fmt.Sprintf("model_reasoning_effort=%q", cs.effort))
+	effort := cs.effort
+	if cs.nextReasoningEffort != nil {
+		effort = cs.nextReasoningEffort()
+	}
+	// Sample once per launch so later selections cannot relabel the running turn.
+	cs.appliedEffort.Store(&effort)
+	if effort != "" {
+		args = append(args, "-c", fmt.Sprintf("model_reasoning_effort=%q", effort))
 	}
 
 	if isResume {
@@ -904,10 +913,14 @@ func (cs *codexSession) GetModel() string {
 }
 
 func (cs *codexSession) GetReasoningEffort() string {
-	if effort := strings.TrimSpace(cs.effort); effort != "" {
+	effort := cs.effort
+	if applied := cs.appliedEffort.Load(); applied != nil {
+		effort = *applied
+	}
+	if effort = strings.TrimSpace(effort); effort != "" {
 		return effort
 	}
-	_, effort := cs.runtimeConfig()
+	_, effort = cs.runtimeConfig()
 	return effort
 }
 

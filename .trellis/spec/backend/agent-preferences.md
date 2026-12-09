@@ -57,9 +57,14 @@ Storage is the existing `<data_dir>/projects/<sanitized-project>.state.json`:
   workspace errors instead of falling back to the project agent. Both display
   and mutation use the same resolved agent. Navigation and invalid reasoning
   arguments never save a preference.
-- Keep existing successful session behavior: reasoning resets its resolved
-  session; mode updates a capable live session without closing it. Card mode
-  fallback retains its existing session reset behavior.
+- Agents implementing `PerTurnReasoningEffort` preserve their resolved session,
+  backend thread ID, history and active turn on command/card reasoning edits.
+  Codex exec and app-server sample the owning agent's latest persisted selection
+  when starting the next turn; steering an active turn retains its original
+  effort. Session/footer getters report the sampled turn effort, not a later
+  pending selection. Other adapters keep their existing capability behavior.
+  Mode updates a capable live session without closing it; card mode fallback
+  retains its existing session reset behavior.
 - A nil store remains memory-only for embedded engines/tests. Normal CLI
   startup always attaches the project store. Persisted state must remain on
   persistent storage for host/container restarts to retain it.
@@ -77,6 +82,9 @@ Storage is the existing `<data_dir>/projects/<sanitized-project>.state.json`:
 | Missing/old/corrupt/unsupported state | Keep configured defaults; no eager rewrite |
 | Atomic save fails | Roll back settings; retain history, live session and retry |
 | Live mode update succeeds | Keep the running session and its history |
+| Codex reasoning command/card selection | Preserve conversation/history; apply effort on next turn |
+| Repeated Codex reasoning selection | No new thread or history reset |
+| Codex turn already running | No interrupt; steering retains current-turn effort |
 
 ## 5. Good / Base / Bad Cases
 
@@ -95,6 +103,8 @@ not prove real Feishu delivery or authorize upgrading/restarting any instance.
 
 Wrong: `SetReasoningEffort(target)` followed only by `sessions.Save()`.
 
-Correct: save through `setReasoningPreference`, return on failure, then perform
-the existing session reset. Restore through the project store on startup and
-workspace recreation; cover both commands and card callbacks.
+Correct: save through `setReasoningPreference`, return on failure, then honor
+the adapter's per-turn capability. Restore through the project store on startup
+and workspace recreation; cover both commands and card callbacks. Declaring
+per-turn support alone is insufficient: both live Codex transports must consume
+the changed preference on their next actual request while keeping the thread ID.

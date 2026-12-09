@@ -36,3 +36,17 @@ reconstruct the engine, and query both again. Assert user-visible replies.
 Run focused preference tests, all CUJs, the full affected packages, `go vet` and
 compilation with all cache/home/temp outputs inside the authorized project.
 Report platform skips, unrelated baseline failures and live-test gaps separately.
+
+## Codex Conversation Preservation
+
+- Use the real Codex adapter with Engine and a controlled subprocess to assert
+  commands and card actions preserve the local session, backend ID and history;
+  the next `exec resume` carries the same ID and selected effort.
+- Exercise app-server construction and `thread/resume` through a controlled
+  JSON-RPC process. Two turns must retain the thread and carry different selected
+  efforts. Mid-turn steering keeps the first effort and cannot create a thread.
+- Feed the rendered native Feishu select option into the actual callback for
+  both backend configurations. Repeated clicks preserve disk and memory history;
+  an excluded actor cannot change effort and failed persistence rolls it back.
+- The mutation restores the old reset capability and must fail the Engine and
+  native callback regressions before the fixed race suite passes.
