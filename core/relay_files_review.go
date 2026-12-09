@@ -168,3 +168,15 @@ func (rm *RelayManager) fileTargetError(project, session, target string) error {
 	}
 	return fmt.Errorf("relay: target %q is not bound in this chat; available targets: %s; use the exact project@instance name", target, strings.Join(names, ", "))
 }
+
+func relaySharedReadError(err error, project, target string) error {
+	if err == nil {
+		return nil
+	}
+	switch err.Error() {
+	case "relay: project operation not authorized", "relay: project operation explicitly denied":
+		return fmt.Errorf("%w: shared-file read from %s to %s; ask the administrator of %s to review read permission and approve the directory in /relay -> File sharing; project catalog access does not grant file access", err, project, target, target)
+	default:
+		return err
+	}
+}

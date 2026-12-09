@@ -55,3 +55,11 @@ and bytes; unsupported text gets a byte-read instruction. Manifests are bounded
 fixed captured sets with change detection, never atomic filesystem snapshots.
 Missing version, missing authorization and unavailable handles remain errors,
 not empty-success responses. Do not remove permission checks to make discovery work.
+
+Peer read denial occurs before share lookup. The local file API must add the
+already-bound target's instance-qualified name, required read operation and
+file-owner authorization entry for both missing and explicitly denied grants.
+Do not query or disclose private shares to construct that guidance. Preserve
+offline, stale connection, missing share, unsupported operation and invalid
+handle errors as their distinct failures. The CI mutation removes the API
+decoration and must fail the real paired permission-denial regression.

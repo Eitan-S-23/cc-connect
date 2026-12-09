@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -101,6 +102,57 @@ func TestRelayShareReviewRangesDiscoveryAndAuthorizationRevision(t *testing.T) {
 		var response json.RawMessage
 		if err := call(op, &response); err == nil {
 			t.Fatalf("read revoke did not stop %s", op)
+		}
+	}
+}
+
+func TestRelayFilePermissionDenialNamesTargetAndAuthorizationEntry(t *testing.T) {
+	left, right := newLiveFixture(t), newLiveFixture(t)
+	connectFixtures(t, left, right)
+	privateRoot := t.TempDir()
+	if err := right.rm.addShare(relaySharedRoot{Node: left.rm.peers.Node(), Source: "other", Project: "b", Name: "private-share", Path: privateRoot}); err != nil {
+		t.Fatal(err)
+	}
+	api := &APIServer{relay: left.rm}
+	for _, denied := range []bool{false, true} {
+		grants := []relaypeer.Scope{{Source: "b", Target: "b", Operations: []string{"submit"}}}
+		if denied {
+			grants = append(grants, relaypeer.Scope{Source: "b", Target: "b", Operations: []string{"read"}, Deny: true})
+		}
+		if err := right.rm.peers.SetGrants(left.rm.peers.Node(), grants, func([]relaypeer.Scope) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		for _, operation := range []string{"share_capabilities", "share_discover", "share_open", "share_read", "share_lines", "share_search", "share_manifest"} {
+			body, err := json.Marshal(map[string]any{"operation": operation, "project": "b", "session_key": "test:b-chat:admin", "target": "b@right", "share": "requested-share", "path": "example.txt"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := httptest.NewRecorder()
+			api.handleRelayFiles(w, httptest.NewRequest("POST", "/relay/files", strings.NewReader(string(body))))
+			message := w.Body.String()
+			for _, expected := range []string{"shared-file read", "b@right", "administrator of b@right", "/relay -> File sharing", "catalog access does not grant file access"} {
+				if w.Code != 400 || !strings.Contains(message, expected) {
+					t.Fatalf("%s denied=%v: missing %q in HTTP %d: %s", operation, denied, expected, w.Code, message)
+				}
+			}
+			if strings.Contains(message, "private-share") || strings.Contains(message, privateRoot) || strings.Contains(message, "test:b-chat:admin") {
+				t.Fatalf("authorization guidance disclosed private state: %s", message)
+			}
+			if denied && !strings.Contains(message, "explicitly denied") {
+				t.Fatalf("explicit denial was hidden: %s", message)
+			}
+		}
+	}
+}
+
+func TestRelayFileReadGuidancePreservesOtherFailures(t *testing.T) {
+	if relaySharedReadError(nil, "a", "b@right") != nil {
+		t.Fatal("successful read became an error")
+	}
+	for _, message := range []string{"relay: peer offline", "relay: stale connection", "relay: unknown share operation", "relay: share not authorized", "relay: invalid file ID"} {
+		err := errors.New(message)
+		if got := relaySharedReadError(err, "a", "b@right"); got != err {
+			t.Fatalf("unrelated failure was mislabeled as missing read permission: %v", got)
 		}
 	}
 }

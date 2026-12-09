@@ -282,6 +282,7 @@ func (s *APIServer) handleRelayFiles(w http.ResponseWriter, r *http.Request) {
 		}
 		var data json.RawMessage
 		err = rm.peers.Call(r.Context(), binding.Node, req.Operation, relayWireRequest{Source: binding.SourceProject, Target: binding.Project, SourceGeneration: rm.inboxGeneration(req.Project), Share: req.Share, Path: req.Path, ID: req.FileID, Offset: req.Offset, Length: req.Length, StartLine: req.StartLine, EndLine: req.EndLine, FileIndex: req.FileIndex, Query: req.Query, Paths: req.Paths}, &data)
+		err = relaySharedReadError(err, req.Project, req.Target)
 		out = data
 	default:
 		err = errors.New("relay: unknown file operation; expected targets, export, get, input_info, input_read, share_discover, share_capabilities, share_list, share_stat, share_open, share_info, share_read, share_lines, share_grep, share_search, share_manifest or share_manifest_get")
