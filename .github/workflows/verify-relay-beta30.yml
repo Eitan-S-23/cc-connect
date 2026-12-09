@@ -1,0 +1,87 @@
+name: Verify beta30 published binary identities
+
+on:
+  push:
+    branches: ['ops/verify-relay-beta30']
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  TMPDIR: ${{ github.workspace }}/.cache/tmp
+  TEMP: ${{ github.workspace }}/.cache/tmp
+  TMP: ${{ github.workspace }}/.cache/tmp
+  PYTHONDONTWRITEBYTECODE: '1'
+  GIT_CONFIG_GLOBAL: /dev/null
+  GIT_CONFIG_NOSYSTEM: '1'
+
+jobs:
+  inspect-published-archives:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/fork-v1.5.1-beta.30+relay-review.1
+          persist-credentials: false
+          set-safe-directory: false
+      - name: Inspect exact published archives without installing or publishing
+        id: identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = Eitan-S-23/cc-connect
+          test "$(git rev-parse HEAD)" = 1d739baf28d9e17723aeb4fa1f8d1d03bf2cfa58
+          for output in "$TMPDIR" "$GITHUB_WORKSPACE/.cache/identity.json"; do
+            case "$(realpath -m "$output")" in "$GITHUB_WORKSPACE"/*) ;; *) exit 1 ;; esac
+          done
+          mkdir -p "$TMPDIR"
+          python3 -B - <<'PY' > .cache/identity.json
+          import hashlib, importlib.util, io, json, os, pathlib, tarfile, zipfile
+          spec = importlib.util.spec_from_file_location('publisher', pathlib.Path('.github/publish-fork-release.py'))
+          module = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(module)
+          tag = 'fork-v1.5.1-beta.30+relay-review.1'
+          p = module.Publisher('Eitan-S-23/cc-connect', tag, {}, os.environ['GH_TOKEN'])
+          recovery = p.request('actions/runs/48214645394')
+          assert recovery['head_sha'] == '1e682af2992ef5b7d0b5d7902eaa087ecbe153da'
+          assert recovery['status'] == 'completed' and recovery['conclusion'] == 'success'
+          release = p.request('releases/474457082')
+          assert release['tag_name'] == tag and release['draft'] is False and release['prerelease']
+          assets = release['assets']
+          assert len(assets) == 7 and len({a['name'] for a in assets}) == 7
+          data = {}
+          for a in assets:
+              body = p.request('releases/assets/' + str(a['id']), binary=True)
+              assert a['state'] == 'uploaded' and len(body) == a['size']
+              assert 'sha256:' + hashlib.sha256(body).hexdigest() == a['digest']
+              data[a['name']] = body
+          sums = dict((line.split()[1], line.split()[0]) for line in data['checksums.txt'].decode().splitlines())
+          assert len(sums) == 6
+          for name, digest in sums.items():
+              assert hashlib.sha256(data[name]).hexdigest() == digest
+          identities = {}
+          for suffix, key in [('-linux-amd64.tar.gz', 'linux'), ('-windows-amd64.zip', 'windows')]:
+              name = next(n for n in data if n.endswith(suffix))
+              if key == 'linux':
+                  with tarfile.open(fileobj=io.BytesIO(data[name]), mode='r:gz') as z:
+                      members = z.getmembers()
+                      assert len(members) == 1 and members[0].isfile() and members[0].name == name[:-7]
+                      binary = z.extractfile(members[0]).read()
+              else:
+                  with zipfile.ZipFile(io.BytesIO(data[name])) as z:
+                      members = z.infolist()
+                      assert len(members) == 1 and members[0].filename == name[:-4] + '.exe'
+                      binary = z.read(members[0])
+              identities[key] = hashlib.sha256(binary).hexdigest()
+          print(json.dumps({'identities': identities, 'assets': [{'name': a['name'], 'size': a['size'], 'digest': a['digest']} for a in assets], 'verified_assets': 7, 'release_id': release['id'], 'writes_to_production': False}))
+          PY
+          linux_hash="$(python3 -B -c 'import json; print(json.load(open(".cache/identity.json"))["identities"]["linux"])')"
+          windows_hash="$(python3 -B -c 'import json; print(json.load(open(".cache/identity.json"))["identities"]["windows"])')"
+          printf 'linux=%s\nwindows=%s\n' "$linux_hash" "$windows_hash" >> "$GITHUB_OUTPUT"
+      - name: 'Verified binaries ${{ steps.identity.outputs.linux }} ${{ steps.identity.outputs.windows }}'
+        run: test -s .cache/identity.json
