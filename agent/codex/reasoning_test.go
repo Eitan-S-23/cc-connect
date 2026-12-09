@@ -123,8 +123,10 @@ func TestCodexReasoningAppServerStartSessionTracksSelection(t *testing.T) {
 type reasoningPlatform struct {
 	mu   sync.Mutex
 	sent []string
-	nav  func(string, string) *core.Card
+	nav  core.CardNavigationHandler
 }
+
+var _ core.CardNavigable = (*reasoningPlatform)(nil)
 
 func (*reasoningPlatform) Name() string                    { return "reasoning-test" }
 func (*reasoningPlatform) Start(core.MessageHandler) error { return nil }
@@ -138,7 +140,7 @@ func (p *reasoningPlatform) Reply(_ context.Context, _ any, text string) error {
 func (p *reasoningPlatform) Send(ctx context.Context, target any, text string) error {
 	return p.Reply(ctx, target, text)
 }
-func (p *reasoningPlatform) SetCardNavigationHandler(fn func(string, string) *core.Card) { p.nav = fn }
+func (p *reasoningPlatform) SetCardNavigationHandler(fn core.CardNavigationHandler) { p.nav = fn }
 
 func TestCodexReasoningEnginePreservesHistoryAndNextExecTurn(t *testing.T) {
 	bin, err := os.Executable()
@@ -243,6 +245,7 @@ func TestCodexReasoningCLIHelper(t *testing.T) {
 				threadID, turnID := request.Params["threadId"], fmt.Sprintf("turn-%d", turn)
 				text := fmt.Sprintf("THREAD=%v EFFORT=%v", threadID, request.Params["effort"])
 				for _, event := range []any{
+					map[string]any{"method": "turn/started", "params": map[string]any{"threadId": threadID, "turn": map[string]any{"id": turnID, "status": "inProgress"}}},
 					map[string]any{"method": "item/completed", "params": map[string]any{"threadId": threadID, "turnId": turnID, "item": map[string]any{"type": "agentMessage", "text": text}}},
 					map[string]any{"method": "turn/completed", "params": map[string]any{"threadId": threadID, "turn": map[string]any{"id": turnID, "status": "completed"}}},
 				} {
