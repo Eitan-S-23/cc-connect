@@ -68,12 +68,13 @@ func (e *Engine) relayBindingsCard(owner relaypeer.Owner, page int) *Card {
 		reverse, reverseState := e.reverseBindingDirection(owner, ownerRef, binding.Target, state)
 		arrow := "→"
 		relationLabel, relationColor := e.i18n.T(MsgKey(reverseState)), "blue"
-		if reverseState == bindingReverseReady {
+		switch reverseState {
+		case bindingReverseReady:
 			arrow = "↔"
 			relationColor = "green"
-		} else if reverseState == bindingReversePending {
+		case bindingReversePending:
 			relationColor = "orange"
-		} else if reverseState == bindingReverseUnknown {
+		case bindingReverseUnknown:
 			relationColor = "grey"
 		}
 		currentLabel, targetLabel := e.projectRefLabel(ownerRef), e.projectRefLabel(binding.Target)
