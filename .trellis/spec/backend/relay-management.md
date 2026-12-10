@@ -208,9 +208,20 @@ Approvals group display-equivalent intents across batches while retaining each
 original ID and snapshot for independent checks. Select-all is bounded by the
 form's saved offered set; later requests are never included silently. Notice
 receipts aggregate by verified owner, migrate old delivered batch receipts, and
-skip reused edges. Durable platforms patch their saved exact message ID; a
-fallback uses a persisted delivery ID and the original route. An uncertain first
-send older than the deduplication window must not be automatically replayed.
+skip reused edges. Pending-notice identity is the stable source, target/direction
+and execution preset; batch IDs and connection generations do not create duplicate
+requests. Cards list each directed project pair and its permission. Repeated
+identical pending content is suppressed; a changed direction, project or preset
+creates a new notice with a new delivery ID and does not update the old card.
+Durable platforms use their exact returned message ID only for retries of that
+same notice; fallback delivery stays on the verified original route. An uncertain
+first send older than the deduplication window must not be automatically replayed.
+
+The project-bindings card labels the permission and status of each direction
+separately. A bidirectional arrow requires a confirmed reverse live link for a
+local project or a ready reverse managed edge plus its exact current inbound grant
+for a remote peer. Pending or insufficient remote evidence must never be rendered
+as bidirectional; the card says pending or unconfirmed instead.
 
 `createBindingBatchRetaining` excludes only the initiating chat's unchanged
 outgoing bindings, saved in `Retained`, from new approval edges. It never skips

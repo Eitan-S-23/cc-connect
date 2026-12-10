@@ -14,11 +14,20 @@ import (
 )
 
 type bindingNoticeGroup struct {
-	owner    relaypeer.Owner
-	pending  bool
-	requests map[string]bool
-	legacy   map[string]bool
+	owner        relaypeer.Owner
+	pending      bool
+	requests     map[string]bindingNoticeRequest
+	legacy       map[string]bool
+	legacyScopes map[string]map[string]bool
+	legacyAll    map[string]bool
 }
+
+type bindingNoticeRequest struct {
+	source, target relayProjectRef
+	preset         string
+}
+
+const bindingNoticeFingerprintVersion = 1
 
 func bindingNoticeKey(owner relaypeer.Owner, batch string) string {
 	var value any = owner
@@ -36,11 +45,19 @@ func bindingNoticeKey(owner relaypeer.Owner, batch string) string {
 // approval form still verifies every intent and authorization snapshot.
 func bindingNoticeScope(edge relayManagedEdge) string {
 	b, _ := json.Marshal(struct {
+		Source, Target relayProjectRef
+		Preset         string
+	}{
+		edge.Intent.Source, edge.Intent.Target, edge.Intent.Preset,
+	})
+	return fmt.Sprintf("%x", sha256.Sum256(b))
+}
+
+func bindingNoticeLegacyScope(edge relayManagedEdge) string {
+	b, _ := json.Marshal(struct {
 		Source, Target             relayProjectRef
 		Preset, Origin, Generation string
-	}{
-		edge.Intent.Source, edge.Intent.Target, edge.Intent.Preset, edge.Origin, edge.OriginGeneration,
-	})
+	}{edge.Intent.Source, edge.Intent.Target, edge.Intent.Preset, edge.Origin, edge.OriginGeneration})
 	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
 
@@ -53,15 +70,24 @@ func bindingNoticeFingerprint(group bindingNoticeGroup) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(requests, "\n"))))
 }
 
+func bindingNoticeLegacyFingerprint(requests map[string]bool) string {
+	var scopes []string
+	for request := range requests {
+		scopes = append(scopes, request)
+	}
+	sort.Strings(scopes)
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(scopes, "\n"))))
+}
+
 func migratedBindingNotice(group bindingNoticeGroup, state relayManagementState, phase, fingerprint string) pairNoticeReceipt {
-	receipt := pairNoticeReceipt{State: phase, Fingerprint: fingerprint, Sent: true}
+	receipt := pairNoticeReceipt{State: phase, Fingerprint: fingerprint, FingerprintVersion: bindingNoticeFingerprintVersion, Sent: true}
 	for key, pending := range group.legacy {
 		old, ok := state.Notices[key]
 		want := "done"
 		if pending {
 			want = "pending"
 		}
-		if !ok || !old.Sent || old.State != want {
+		if !ok || !old.Sent || old.State != want || old.Fingerprint != "" && old.Fingerprint != bindingNoticeLegacyFingerprint(group.legacyScopes[key]) {
 			receipt.Sent = false
 		}
 		if old.Updated.After(receipt.Updated) {
@@ -69,6 +95,41 @@ func migratedBindingNotice(group bindingNoticeGroup, state relayManagementState,
 		}
 	}
 	return receipt
+}
+
+func bindingNoticeCard(engine *Engine, phase string, group bindingNoticeGroup) *Card {
+	card := NewCard().Title(engine.i18n.T("relay_batch"), "blue").Note(engine.i18n.T(MsgKey("relay_notice_" + phase)))
+	if phase == "pending" {
+		keys := make([]string, 0, len(group.requests))
+		for key := range group.requests {
+			keys = append(keys, key)
+		}
+		sort.Slice(keys, func(i, j int) bool {
+			a, b := group.requests[keys[i]], group.requests[keys[j]]
+			if a.source.key() != b.source.key() {
+				return a.source.key() < b.source.key()
+			}
+			if a.target.key() != b.target.key() {
+				return a.target.key() < b.target.key()
+			}
+			return a.preset < b.preset
+		})
+		const visibleRequests = 20
+		for _, key := range keys[:min(len(keys), visibleRequests)] {
+			request := group.requests[key]
+			permission := engine.i18n.T("relay_legacy")
+			if request.preset != "" {
+				permission = engine.i18n.T(MsgKey("relay_" + request.preset))
+			}
+			card.Markdown(fmt.Sprintf("**%s → %s**\n%s: %s", engine.projectRefLabel(request.source), engine.projectRefLabel(request.target), engine.i18n.T("relay_field_preset"), permission))
+			card.Divider()
+		}
+		if len(keys) > visibleRequests {
+			card.Note(engine.i18n.Tf("relay_notice_more", len(keys)-visibleRequests))
+		}
+	}
+	return card.ButtonsEqual(DefaultBtn(engine.i18n.T("relay_approvals"), "cmd:/relay manage approvals")).
+		ButtonsEqual(DefaultBtn(engine.i18n.T("relay_drafts"), "cmd:/relay manage drafts")).Build()
 }
 
 func (rm *RelayManager) bindingNoticeOwner(ref relayProjectRef, approved *relaypeer.Owner) (relaypeer.Owner, bool) {
@@ -117,15 +178,29 @@ func (rm *RelayManager) deliverBindingNotices() {
 			group := groups[key]
 			group.owner = owner
 			group.pending = group.pending || !managedEdgeTerminal(edge.State)
-			if group.requests == nil {
-				group.requests = map[string]bool{}
+			if group.legacyScopes == nil {
+				group.legacyScopes = map[string]map[string]bool{}
 			}
-			group.requests[bindingNoticeScope(edge)] = true
+			if group.legacyAll == nil {
+				group.legacyAll = map[string]bool{}
+			}
 			if group.legacy == nil {
 				group.legacy = map[string]bool{}
 			}
 			legacy := bindingNoticeKey(owner, edge.Intent.Batch)
 			group.legacy[legacy] = group.legacy[legacy] || !managedEdgeTerminal(edge.State)
+			if group.legacyScopes[legacy] == nil {
+				group.legacyScopes[legacy] = map[string]bool{}
+			}
+			legacyScope := bindingNoticeLegacyScope(edge)
+			group.legacyScopes[legacy][legacyScope] = true
+			group.legacyAll[legacyScope] = true
+			if !managedEdgeTerminal(edge.State) {
+				if group.requests == nil {
+					group.requests = map[string]bindingNoticeRequest{}
+				}
+				group.requests[bindingNoticeScope(edge)] = bindingNoticeRequest{source: edge.Intent.Source, target: edge.Intent.Target, preset: edge.Intent.Preset}
+			}
 			groups[key] = group
 		}
 	}
@@ -154,8 +229,15 @@ func (rm *RelayManager) deliverBindingNotices() {
 				continue
 			}
 		}
-		if receipt.State != phase || receipt.Fingerprint != fingerprint {
-			receipt = pairNoticeReceipt{State: phase, Fingerprint: fingerprint, MessageID: receipt.MessageID}
+		if receipt.FingerprintVersion == 0 && receipt.State == phase && receipt.Fingerprint != "" && receipt.Fingerprint == bindingNoticeLegacyFingerprint(group.legacyAll) {
+			receipt.Fingerprint = fingerprint
+			receipt.FingerprintVersion = bindingNoticeFingerprintVersion
+			if err := rm.updateManagement(func(s *relayManagementState) error { s.Notices[key] = receipt; return nil }); err != nil {
+				continue
+			}
+		}
+		if receipt.State != phase || receipt.Fingerprint != fingerprint || receipt.FingerprintVersion != bindingNoticeFingerprintVersion {
+			receipt = pairNoticeReceipt{State: phase, Fingerprint: fingerprint, FingerprintVersion: bindingNoticeFingerprintVersion}
 		}
 		if receipt.Sent || receipt.Attempts >= 5 || time.Now().Before(receipt.Next) {
 			continue
@@ -184,6 +266,7 @@ func (rm *RelayManager) deliverBindingNotices() {
 			continue
 		}
 		receipt.Attempts++
+		receipt.FingerprintVersion = bindingNoticeFingerprintVersion
 		if receipt.DeliveryID == "" {
 			receipt.DeliveryID = relaytask.NewID()
 		}
@@ -199,7 +282,7 @@ func (rm *RelayManager) deliverBindingNotices() {
 			continue
 		}
 		count++
-		card := NewCard().Title(engine.i18n.T("relay_batch"), "blue").Note(engine.i18n.T(MsgKey("relay_notice_" + phase))).ButtonsEqual(DefaultBtn(engine.i18n.T("relay_approvals"), "cmd:/relay manage approvals")).ButtonsEqual(DefaultBtn(engine.i18n.T("relay_drafts"), "cmd:/relay manage drafts")).Build()
+		card := bindingNoticeCard(engine, phase, group)
 		sendCtx, stop := context.WithTimeout(ctx, 2*time.Second)
 		if sender, ok := platform.(DurableCardSender); ok {
 			receipt.MessageID, err = sender.SendOrUpdateCard(sendCtx, reply, receipt.MessageID, receipt.DeliveryID, card)

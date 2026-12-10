@@ -255,11 +255,11 @@ func TestRelayBindingsCardUsesCurrentChatAndShowsLegacyPermissions(t *testing.T)
 	}
 	owner := relaypeer.Owner{Project: "a", Platform: "test", Session: "test:a-chat:admin", User: "admin"}
 	card := f.a.relayBindingsCard(owner, 0)
-	if text := card.RenderText(); !strings.Contains(text, "a → b@") || !strings.Contains(text, "Existing agent permission mode") {
+	if text := card.RenderText(); !strings.Contains(text, "a@This instance → b@This instance") || !strings.Contains(text, "Existing agent permission mode") {
 		t.Fatal("binding view omitted current targets or invented a restricted preset", text)
 	}
 	owner.Session = "test:other-chat:admin"
-	if text := f.a.relayBindingsCard(owner, 0).RenderText(); strings.Contains(text, "a → b@") {
+	if text := f.a.relayBindingsCard(owner, 0).RenderText(); strings.Contains(text, "a@This instance → b@This instance") {
 		t.Fatal("bindings from another chat leaked into this view")
 	}
 }

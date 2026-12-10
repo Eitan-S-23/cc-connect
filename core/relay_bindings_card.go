@@ -12,6 +12,10 @@ import (
 func (e *Engine) relayBindingsCard(owner relaypeer.Owner, page int) *Card {
 	rm := e.relayManager
 	bindings := rm.selectionBindings(owner)
+	state, err := rm.managementSnapshot()
+	if err != nil {
+		state = relayManagementState{}
+	}
 	cb := NewCard().Title(e.i18n.T("relay_bindings"), "blue").
 		Markdown(e.i18n.Tf("relay_bindings_scope", owner.Project, len(bindings)))
 	pages := max(1, (len(bindings)+19)/20)
@@ -22,17 +26,20 @@ func (e *Engine) relayBindingsCard(owner relaypeer.Owner, page int) *Card {
 	for _, binding := range bindings[min(len(bindings), page*20):min(len(bindings), (page+1)*20)] {
 		preset := ""
 		denied := ""
-		status := e.i18n.T("relay_binding_saved")
+		disabled := false
+		status := e.i18n.T("relay_ready")
 		if binding.Local != nil {
 			preset = binding.Local.Preset
 			denied = binding.Local.DeniedOperations
-			if binding.Local.Disabled {
+			disabled = binding.Local.Disabled
+			if disabled {
 				status = e.i18n.T("relay_blocked")
 			}
 		}
 		if binding.Remote != nil {
 			preset = binding.Remote.Preset
 			denied = binding.Remote.DeniedOperations
+			disabled = binding.Remote.Disabled
 			if peer, ok := rm.peers.Peer(binding.Target.Node); !ok {
 				status = e.i18n.T("relay_pair_required")
 			} else if peer.Paused {
@@ -44,11 +51,46 @@ func (e *Engine) relayBindingsCard(owner relaypeer.Owner, page int) *Card {
 				status = e.i18n.T("relay_blocked")
 			}
 		}
+		blocked := disabled || operationDenied(denied, "submit")
+		if blocked {
+			status = e.i18n.T("relay_blocked")
+		}
+		if id := bindingManagedID(binding); id != "" {
+			if edge, ok := state.Edges[id]; ok {
+				status = e.bindingEdgeDisplayStatus(edge, blocked)
+			}
+		}
 		permission := e.i18n.T("relay_legacy")
 		if preset != "" {
 			permission = e.i18n.T(MsgKey("relay_" + preset))
 		}
-		cb.Markdown(owner.Project + " → " + e.projectRefLabel(binding.Target) + "\n" + permission + " · " + status)
+		ownerRef := bindingOwnerRef(rm, owner)
+		reverse, reverseState := e.reverseBindingDirection(owner, ownerRef, binding.Target, state)
+		arrow := "→"
+		relationLabel, relationColor := e.i18n.T(MsgKey(reverseState)), "blue"
+		if reverseState == bindingReverseReady {
+			arrow = "↔"
+			relationColor = "green"
+		} else if reverseState == bindingReversePending {
+			relationColor = "orange"
+		} else if reverseState == bindingReverseUnknown {
+			relationColor = "grey"
+		}
+		currentLabel, targetLabel := e.projectRefLabel(ownerRef), e.projectRefLabel(binding.Target)
+		cb.Markdown(fmt.Sprintf("%s **%s %s %s**", cardTextTag(relationColor, relationLabel), currentLabel, arrow, targetLabel))
+		cb.Markdown(fmt.Sprintf("**%s → %s**\n%s: %s · %s: %s", currentLabel, targetLabel,
+			e.i18n.T("relay_field_preset"), permission, e.i18n.T("relay_binding_status"), status))
+		if reverse != nil {
+			reversePermission := e.i18n.T("relay_legacy")
+			if reverse.preset != "" {
+				reversePermission = e.i18n.T(MsgKey("relay_" + reverse.preset))
+			}
+			cb.Markdown(fmt.Sprintf("**%s → %s**\n%s: %s · %s: %s", targetLabel, currentLabel,
+				e.i18n.T("relay_field_preset"), reversePermission, e.i18n.T("relay_binding_status"), reverse.status))
+		} else {
+			cb.Markdown(fmt.Sprintf("**%s → %s** · %s", targetLabel, currentLabel, e.i18n.T(MsgKey(reverseState))))
+		}
+		cb.Divider()
 		for _, op := range strings.Fields(denied) {
 			cb.Note(e.i18n.T(MsgKey("relay_operation_"+op)) + ": " + e.i18n.T("relay_decision_deny"))
 		}

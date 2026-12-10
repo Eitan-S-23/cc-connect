@@ -10,15 +10,16 @@ import (
 )
 
 type pairNoticeReceipt struct {
-	State        string
-	Fingerprint  string
-	MessageID    string
-	DeliveryID   string
-	FirstAttempt time.Time
-	Attempts     int
-	Next         time.Time
-	Sent         bool
-	Updated      time.Time
+	State              string
+	Fingerprint        string
+	FingerprintVersion int `json:",omitempty"`
+	MessageID          string
+	DeliveryID         string
+	FirstAttempt       time.Time
+	Attempts           int
+	Next               time.Time
+	Sent               bool
+	Updated            time.Time
 }
 
 func (rm *RelayManager) deliverDurablePairNotice(invite relaypeer.Invitation) {
