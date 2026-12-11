@@ -1,0 +1,88 @@
+name: Recover beta33 Release
+
+on:
+  push:
+    branches:
+      - ops/recover-beta33-release-48597829073
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  recover:
+    if: github.ref == 'refs/heads/ops/recover-beta33-release-48597829073'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate project-local recovery paths
+        run: |
+          set -euo pipefail
+          python3 -B .github/recover-beta33-release.py preflight
+
+      - name: Download original Linux amd64 build
+        uses: actions/download-artifact@v4
+        with:
+          name: cc-connect-linux-amd64
+          path: .cache/beta33-recovery/artifacts/linux-amd64
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 48597829073
+
+      - name: Download original Linux arm64 build
+        uses: actions/download-artifact@v4
+        with:
+          name: cc-connect-linux-arm64
+          path: .cache/beta33-recovery/artifacts/linux-arm64
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 48597829073
+
+      - name: Download original macOS amd64 build
+        uses: actions/download-artifact@v4
+        with:
+          name: cc-connect-darwin-amd64
+          path: .cache/beta33-recovery/artifacts/darwin-amd64
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 48597829073
+
+      - name: Download original macOS arm64 build
+        uses: actions/download-artifact@v4
+        with:
+          name: cc-connect-darwin-arm64
+          path: .cache/beta33-recovery/artifacts/darwin-arm64
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 48597829073
+
+      - name: Download original Windows amd64 build
+        uses: actions/download-artifact@v4
+        with:
+          name: cc-connect-windows-amd64
+          path: .cache/beta33-recovery/artifacts/windows-amd64
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 48597829073
+
+      - name: Download original Windows arm64 build
+        uses: actions/download-artifact@v4
+        with:
+          name: cc-connect-windows-arm64
+          path: .cache/beta33-recovery/artifacts/windows-arm64
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 48597829073
+
+      - name: Replace beta33 draft assets from the verified run and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B .github/recover-beta33-release.py publish
