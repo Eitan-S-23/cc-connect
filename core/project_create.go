@@ -53,13 +53,14 @@ type projectCreationItem struct {
 }
 
 type projectCreationBatch struct {
-	ID, State       string
-	Owner           relaypeer.Owner
-	Created         time.Time
-	Expires         time.Time
-	Items           []projectCreationItem
-	RestartDecision string
-	RestartNotice   pairNoticeReceipt
+	ID, State             string
+	Owner                 relaypeer.Owner
+	Created               time.Time
+	Expires               time.Time
+	Items                 []projectCreationItem
+	RestartDecision       string
+	RestartNotice         pairNoticeReceipt
+	RestartPromptEligible bool
 }
 
 type projectCreationJournal struct {
@@ -211,6 +212,7 @@ func (p *ProjectCreator) confirm(id string, owner relaypeer.Owner, cancel bool) 
 				batch.Items[i].Secrets = ""
 			}
 		}
+		batch.RestartPromptEligible = batch.State == "cancelled"
 		return batch, p.save(batch)
 	}
 	if batch.State != "preview" {
@@ -376,6 +378,7 @@ func (p *ProjectCreator) advance(batch projectCreationBatch) {
 		return
 	}
 	batch.State = "complete"
+	batch.RestartPromptEligible = true
 	for _, item := range batch.Items {
 		if item.State == "cancelled" {
 			batch.State = "cancelled"

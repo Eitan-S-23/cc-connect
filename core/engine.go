@@ -16472,6 +16472,19 @@ func (e *Engine) cmdDoctor(p Platform, msg *Message) {
 }
 
 func (e *Engine) cmdUpgrade(p Platform, msg *Message, args []string) {
+	if len(args) == 1 && args[0] == "command" {
+		service, ok := e.releaseUpdates().(releaseCommandUpdateService)
+		if !ok || !e.isAdmin(msg.UserID) {
+			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgUpgradeUsage))
+			return
+		}
+		if err := service.AlignCommand(CurrentVersion); err != nil {
+			e.reply(p, msg.ReplyCtx, e.upgradeOperationError(err))
+			return
+		}
+		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgUpgradeCommandAligned, CurrentVersion))
+		return
+	}
 	if len(args) > 0 && args[0] == "auth" {
 		e.cmdUpgradeAuth(p, msg, args[1:])
 		return

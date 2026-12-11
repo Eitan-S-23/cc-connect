@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/chenhg5/cc-connect/internal/relaypeer"
@@ -66,7 +67,7 @@ func (p *ProjectCreator) deliverRestartPrompt(previous projectCreationBatch) {
 	defer p.noticeMu.Unlock()
 	p.mu.Lock()
 	batch, err := p.batch(previous.ID, previous.Owner)
-	if err != nil || batch.RestartDecision != "" || batch.RestartNotice.Sent || batch.RestartNotice.Attempts >= 5 || time.Now().Before(batch.RestartNotice.Next) {
+	if err != nil || !batch.RestartPromptEligible || batch.RestartDecision != "" || batch.RestartNotice.Sent || batch.RestartNotice.Attempts >= 5 || time.Now().Before(batch.RestartNotice.Next) {
 		p.mu.Unlock()
 		return
 	}
@@ -137,5 +138,10 @@ func (p *ProjectCreator) deliverRestartPrompt(previous projectCreationBatch) {
 		receipt.Updated = time.Now()
 	}
 	current.RestartNotice = receipt
-	_ = p.save(current)
+	if err != nil {
+		slog.Warn("project creation: restart prompt delivery pending", "batch", batch.ID)
+	}
+	if err := p.save(current); err != nil {
+		slog.Warn("project creation: cannot save restart prompt receipt", "batch", batch.ID)
+	}
 }

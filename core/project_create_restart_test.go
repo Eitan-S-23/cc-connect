@@ -25,7 +25,7 @@ func TestProjectCreationOneRestartPromptAndPersistentChoice(t *testing.T) {
 			p.ctx = context.Background()
 			durable := &durableNoticePlatform{liveTestPlatform: f.pa}
 			f.a.platforms[0] = durable
-			batch := projectCreationBatch{ID: strings.Repeat("c", 48), Owner: a, State: "complete", Created: time.Now(), Expires: time.Now().Add(time.Hour), Items: []projectCreationItem{{State: "saved", Platform: "test", Spec: projectcreate.Spec{Name: "new-one"}}, {State: "saved", Platform: "test", Spec: projectcreate.Spec{Name: "new-two"}}}}
+			batch := projectCreationBatch{ID: strings.Repeat("c", 48), Owner: a, State: "complete", RestartPromptEligible: true, Created: time.Now(), Expires: time.Now().Add(time.Hour), Items: []projectCreationItem{{State: "saved", Platform: "test", Spec: projectcreate.Spec{Name: "new-one"}}, {State: "saved", Platform: "test", Spec: projectcreate.Spec{Name: "new-two"}}}}
 			if err := p.save(batch); err != nil {
 				t.Fatal(err)
 			}

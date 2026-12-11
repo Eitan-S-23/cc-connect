@@ -1,5 +1,14 @@
 # Release-First Program Updates
 
+`/upgrade command` is an explicit standalone Windows maintenance operation.
+It is accepted only from a project administrator and only by the conventional
+`cc-connect-daemon.exe`. Resolve the existing sibling `cc-connect.exe`, reject
+redirected/npm paths, fetch the exact running service's non-draft Release through
+the configured native updater, verify checksum and architecture, install with
+the existing transaction, and require its real `--version` before activation.
+It must not update/restart the daemon, alter global PATH/npm, install a workspace
+build, guess a sibling directory, or introduce another rollback mechanism.
+
 ## 1. Scope / Trigger
 
 Any cc-connect program deployment, including local Windows, Huawei and both
