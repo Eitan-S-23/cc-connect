@@ -25,6 +25,27 @@ profiles, permission overlays and session discovery. Provider/model copying
 must remain sufficient for API-key based operation when supported; personal
 OAuth state is never copied from the template.
 
+For `antigravity`, `ApplyProjectCreation` prepares
+`projectCreationAgySettings(project, runtimeRoot)` before creating runtime paths.
+When the selected Provider or project environment supplies a nonempty effective
+`GEMINI_API_KEY`, save `home/.gemini/antigravity-cli/settings.json` with
+`"modelProvider": "gemini"` before appending the project config. Match turn
+precedence: project env, then the selected Provider's nonempty `api_key`, then
+its `env.GEMINI_API_KEY` (including an explicit empty override). An inactive
+Provider's key must not select authentication. Preserve the URL, key and model;
+the settings file contains no copied personal OAuth credentials or API key.
+
+Merge only a missing/empty `modelProvider`, preserving unrelated JSON values and
+an existing explicit authentication choice. Validate directory descendants and
+the settings file before any mkdir; redirected paths, nonregular settings and
+malformed JSON abort without saving the project. Write settings through a
+temporary file and rename. Replaying an already-saved operation must not reset
+authentication or require another authorization.
+
+Wrong: rely on the daemon user's Gemini settings to make a replicated project
+authenticate. Correct: initialize the API authentication choice inside each new
+project's isolated home, including every item in a batch.
+
 Preview contains the exact names, count and editable per-item settings. Nothing
 is registered before confirmation. Each App has a fresh device authorization;
 only after approval is durably saved may the next item begin. Persist encrypted
@@ -61,6 +82,10 @@ bridge connection cannot mark it ready. This feature does not hot-add engines.
 | Config saved but journal checkpoint missing | Replay recognizes operation ID |
 | Wrong/expired token or revoked owner | No batch data disclosed |
 | Existing work during activation | Saved state retained, restart rejected |
+| New Agy project with an effective API key | Isolated settings select Gemini API authentication |
+| No active Agy key or a different agent type | No Gemini authentication settings generated |
+| Existing explicit authentication / other JSON fields | Preserve the existing choice and unrelated values |
+| Redirected settings path / malformed JSON | Reject before runtime mkdir or config append |
 
 ## Tests and Acceptance
 
@@ -70,3 +95,11 @@ registration endpoint are external fixtures in automated tests. A live official
 authorization still requires the account owner's browser approval. Actual
 mobile rendering, official-page name prefill, activation and model response
 are separate acceptance evidence; never infer them from callbacks alone.
+
+Run `TestProjectCreationAgy*` to cover template creation, global Providers,
+per-item batch homes, replay, settings preservation and rejected paths. The
+opt-in `TestProjectCreationAgyNativeAPIKeyAuthentication` uses
+`CC_AGY_CREATION_TEST_EXE`, an isolated copied CLI and a synthetic loopback
+Provider. It must receive an authenticated request and a successful model reply
+without a `--settings` override or interactive OAuth; it does not test a live
+Feishu registration or an external Provider's credentials.

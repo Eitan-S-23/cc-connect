@@ -294,6 +294,10 @@ func ApplyProjectCreation(dataDir, operation string, item projectcreate.Spec, cr
 			return projectcreate.ErrDirectory
 		}
 	}
+	agySettings, agySettingsData, err := projectCreationAgySettings(p, runtimeRoot)
+	if err != nil {
+		return err
+	}
 	for _, sub := range paths {
 		if err := os.MkdirAll(filepath.Join(runtimeRoot, sub), 0700); err != nil {
 			return err
@@ -302,11 +306,19 @@ func ApplyProjectCreation(dataDir, operation string, item projectcreate.Spec, cr
 	if err := os.MkdirAll(work, 0700); err != nil {
 		return err
 	}
-	return writeCreationConfig([]byte(combined))
+	if len(agySettingsData) > 0 {
+		if err := os.MkdirAll(filepath.Dir(agySettings), 0700); err != nil {
+			return err
+		}
+		if err := writeCreationFile(agySettings, agySettingsData); err != nil {
+			return err
+		}
+	}
+	return writeCreationFile(ConfigPath, []byte(combined))
 }
 
-func writeCreationConfig(data []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(ConfigPath), ".project-create-*.tmp")
+func writeCreationFile(target string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(target), ".project-create-*.tmp")
 	if err != nil {
 		return err
 	}
@@ -322,7 +334,7 @@ func writeCreationConfig(data []byte) error {
 	if err = f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), ConfigPath)
+	return os.Rename(f.Name(), target)
 }
 
 func resolveCreationDirectory(directory string) (string, error) {
