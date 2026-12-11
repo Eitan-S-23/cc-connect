@@ -382,8 +382,8 @@ func TestRelayWorkflowBulkApprovalCannotApproveAnotherProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(saved.Selected) != 2 {
-		t.Fatal("batch did not include both authorized roles")
+	if len(saved.Selected) != 1 {
+		t.Fatal("batch included a redundant source approval for the receiver's offer")
 	}
 	if _, err = f.b.confirmBulk(b, saved.ID); err != nil {
 		t.Fatal(err)

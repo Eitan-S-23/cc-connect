@@ -98,6 +98,9 @@ func TestRestartNotifyDurableMigratesLegacyGatewayFromExactSavedRoute(t *testing
 	a, _ := workflowOwners(f)
 	platform := &restartNotifyStub{name: "test"}
 	f.a.platforms[0] = platform
+	f.a.platformLifecycleMu.Lock()
+	f.a.platformReady = map[Platform]bool{}
+	f.a.platformLifecycleMu.Unlock()
 	platform.markReady(t, f.a)
 	dir := t.TempDir()
 	if err := SaveRestartNotify(dir, RestartRequest{Platform: "temporary-gateway", SessionKey: a.Session}); err != nil {
