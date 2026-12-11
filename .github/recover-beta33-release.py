@@ -12,6 +12,7 @@ TAG = 'fork-v1.5.1-beta.33+relay-bindings.1'
 SOURCE_SHA = '3014c6ca01d9e97fde7399af5a01af24b9ff96db'
 SOURCE_RUN = 48597829073
 RECOVERY_REF = 'refs/heads/ops/recover-beta33-release-48597829073'
+INITIAL_RECOVERY_COMMIT = '7a85c32c489c53e051dff23690fa9ce7b7c88f85'
 PLATFORMS = (
     ('linux', 'amd64', 'cc-connect-linux-amd64'),
     ('linux', 'arm64', 'cc-connect-linux-arm64'),
@@ -64,14 +65,18 @@ def require_context():
     if os.environ.get('GITHUB_RUN_ATTEMPT') != '1':
         raise RuntimeError('Only the first recovery run may change the Release')
     event = json.loads(pathlib.Path(os.environ['GITHUB_EVENT_PATH']).read_text(encoding='utf-8'))
-    if event.get('created') is not True or event.get('deleted') is not False or event.get('before') != '0' * 40:
-        raise RuntimeError('Recovery must be triggered by the first push creating its dedicated branch')
+    before = event.get('before')
+    if before not in ('0' * 40, INITIAL_RECOVERY_COMMIT) or event.get('after') != os.environ.get('GITHUB_SHA') or event.get('deleted') is not False:
+        raise RuntimeError('Unexpected beta33 recovery branch push')
+    if event.get('created') is not (before == '0' * 40):
+        raise RuntimeError('Unexpected beta33 recovery branch creation state')
     if os.environ.get('GITHUB_ACTOR', '').lower() != 'eitan-s-23':
         raise RuntimeError('Unexpected GitHub actor for the authorized recovery')
     parents = subprocess.check_output(['git', 'rev-list', '--parents', '-n', '1', 'HEAD'], text=True).split()
-    if len(parents) != 2 or parents[1] != SOURCE_SHA:
-        raise RuntimeError('Recovery commit must be directly based on the verified source commit')
-    changed = set(subprocess.check_output(['git', 'diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD'], text=True).splitlines())
+    expected_parent = SOURCE_SHA if before == '0' * 40 else INITIAL_RECOVERY_COMMIT
+    if len(parents) != 2 or parents[1] != expected_parent:
+        raise RuntimeError('Recovery commit must follow the verified source or the single failed attempt')
+    changed = set(subprocess.check_output(['git', 'diff', '--name-only', SOURCE_SHA, 'HEAD'], text=True).splitlines())
     allowed = {'.github/workflows/recover-beta33-release.yml', '.github/recover-beta33-release.py'}
     if changed != allowed:
         raise RuntimeError('Recovery commit may contain only the pinned workflow and recovery script')
@@ -125,7 +130,7 @@ def validate_source(github):
     release_job = by_name['release']
     if release_job.get('conclusion') != 'failure':
         raise RuntimeError('Original release failure is not the expected publication failure')
-    log = github.api('actions/jobs/' + str(release_job['id']) + '/logs', accept='text/plain')
+    log = github.api('actions/jobs/' + str(release_job['id']) + '/logs')
     log_text = log.decode('utf-8', errors='replace') if isinstance(log, bytes) else str(log)
     expected_failure = 'Existing release is incomplete or has unexpected assets; nothing overwritten'
     if expected_failure not in log_text:
