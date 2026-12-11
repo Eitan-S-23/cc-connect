@@ -20,22 +20,29 @@ var restartDeliveries = map[string]bool{}
 
 func (e *Engine) restartRequest(p Platform, msg *Message, tag string) RestartRequest {
 	req := RestartRequest{Project: e.name, Platform: p.Name(), SessionKey: msg.SessionKey, TargetVersion: tag}
+	if e.isAdmin(msg.UserID) {
+		req.Platform = e.savedRestartPlatform(msg.SessionKey, req.Platform)
+	}
+	return req
+}
+
+func (e *Engine) savedRestartPlatform(session, fallback string) string {
 	// An authenticated gateway may operate on an existing native chat. Use
 	// only that exact saved route, never the first active project or chat.
-	platform, _, ok := strings.Cut(msg.SessionKey, ":")
-	if !ok || platform == p.Name() || !e.isAdmin(msg.UserID) || e.sessions == nil || len(e.sessions.ListSessions(msg.SessionKey)) == 0 {
-		return req
+	platform, _, ok := strings.Cut(session, ":")
+	if !ok || platform == fallback || e.sessions == nil || len(e.sessions.ListSessions(session)) == 0 {
+		return fallback
 	}
 	actual := e.platformForName(platform)
 	if actual == nil {
-		return req
+		return fallback
 	}
 	if route, ok := actual.(ReplyContextReconstructor); ok {
-		if _, err := route.ReconstructReplyCtx(msg.SessionKey); err == nil {
-			req.Platform = actual.Name()
+		if _, err := route.ReconstructReplyCtx(session); err == nil {
+			return actual.Name()
 		}
 	}
-	return req
+	return fallback
 }
 
 // QueueRestartNotification retains the receipt across crashes and chooses one
@@ -62,21 +69,25 @@ func QueueRestartNotification(dataDir string, engines []*Engine, activationErr e
 		return errors.New("restart notification has no verified chat route")
 	}
 	var target *Engine
+	chosenPlatform := req.Platform
 	for _, engine := range engines {
+		platform := engine.savedRestartPlatform(req.SessionKey, req.Platform)
 		matches := req.Project != "" && engine.name == req.Project
 		if req.Project == "" {
-			matches = engine.sessions != nil && len(engine.sessions.ListSessions(req.SessionKey)) > 0 && engine.platformForName(req.Platform) != nil
+			matches = engine.sessions != nil && len(engine.sessions.ListSessions(req.SessionKey)) > 0 && engine.platformForName(platform) != nil
 		}
 		if matches {
 			if target != nil {
 				return errors.New("restart notification project is ambiguous")
 			}
 			target = engine
+			chosenPlatform = platform
 		}
 	}
-	if target == nil || target.platformForName(req.Platform) == nil {
+	if target == nil || target.platformForName(chosenPlatform) == nil {
 		return errors.New("restart notification initiating project is unavailable")
 	}
+	req.Platform = chosenPlatform
 	if req.DeliveryID == "" {
 		req.DeliveryID = relaytask.NewID()
 	}

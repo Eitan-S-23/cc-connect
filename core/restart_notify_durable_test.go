@@ -92,3 +92,21 @@ func TestRestartNotifyGatewayKeepsOnlyExactSavedNativeRoute(t *testing.T) {
 		t.Fatal("unverified gateway actor selected a native notification route")
 	}
 }
+
+func TestRestartNotifyDurableMigratesLegacyGatewayFromExactSavedRoute(t *testing.T) {
+	f := newLiveFixture(t)
+	a, _ := workflowOwners(f)
+	platform := &restartNotifyStub{name: "test"}
+	f.a.platforms[0] = platform
+	platform.markReady(t, f.a)
+	dir := t.TempDir()
+	if err := SaveRestartNotify(dir, RestartRequest{Platform: "temporary-gateway", SessionKey: a.Session}); err != nil {
+		t.Fatal(err)
+	}
+	if err := QueueRestartNotification(dir, []*Engine{f.a, f.b}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(platform.waitForSent(t, 1, time.Second)) != 1 {
+		t.Fatal("legacy update notification did not reach its exact saved native chat")
+	}
+}
