@@ -3,6 +3,8 @@ package feishu
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,6 +29,22 @@ func (*nativeCreationRegistrar) Poll(_ context.Context, r core.ProjectRegistrati
 }
 
 func TestProjectCreationNativeFormEngineFiltersTemplatesEditsAndAuthorizesBatch(t *testing.T) {
+	var restartNotices atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(r.URL.Path, "tenant_access_token") {
+			writeJSON(t, w, map[string]any{"code": 0, "expire": 7200, "tenant_access_token": "creation-notice-fixture"})
+			return
+		}
+		if r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/im/v1/messages") {
+			restartNotices.Add(1)
+			writeJSON(t, w, map[string]any{"code": 0, "data": map[string]any{"message_id": "one-creation-restart"}})
+			return
+		}
+		t.Errorf("unexpected creation notification request: %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(server.Close)
 	old := config.ConfigPath
 	config.ConfigPath = filepath.Join(t.TempDir(), "config.toml")
 	t.Cleanup(func() { config.ConfigPath = old })
@@ -36,7 +54,7 @@ func TestProjectCreationNativeFormEngineFiltersTemplatesEditsAndAuthorizesBatch(
 	core.RegisterAgent("native-creation", func(map[string]any) (core.Agent, error) { return &providerNativeAgent{}, nil })
 	rm := core.NewRelayManager(t.TempDir())
 	t.Cleanup(func() { _ = rm.Close() })
-	platform, err := New(map[string]any{"app_id": "creation-fixture", "app_secret": "fixture", "enable_feishu_card": true, "allow_from": "admin-a"})
+	platform, err := New(map[string]any{"app_id": "creation-fixture", "app_secret": "fixture", "domain": server.URL, "enable_feishu_card": true, "allow_from": "admin-a"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,6 +157,12 @@ func TestProjectCreationNativeFormEngineFiltersTemplatesEditsAndAuthorizesBatch(
 		return value["action"] == "cmd:/project restart-confirm "+batchID
 	}) == nil {
 		t.Fatal("completed native batch did not offer restart confirmation")
+	}
+	for deadline := time.Now().Add(3 * time.Second); restartNotices.Load() == 0 && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if restartNotices.Load() != 1 {
+		t.Fatal("completed native batch did not send exactly one restart prompt", restartNotices.Load())
 	}
 	response := f.click(t, restartCard, "/project restart-cancel "+batchID, nil)
 	cancelledJSON, _ := json.Marshal(response.Card)

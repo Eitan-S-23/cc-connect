@@ -138,6 +138,9 @@ jobs:
       - name: Verify old private cards after restart and reproduce the regression
         run: bash .github/feishu-private-chat-regression.sh
 
+      - name: Reproduce consent, reminder and custom model regressions
+        run: bash .github/native-workflow-regression.sh
+
       - name: Verify all-agent recovery and successful automatic continuation
         run: |
           bash .github/ci-command.sh recovery-retry-contracts go test -json -race -tags goolm -count=1 -timeout 3m ./cmd/cc-connect -run 'TestRegisteredAgentsRetryInSameSession|TestRegisteredAgentsAutoRetryCompletesTask|TestPiRPCRetryContract'
