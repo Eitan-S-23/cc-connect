@@ -218,7 +218,7 @@ func TestBindingNoticeContentChangeCreatesNewCard(t *testing.T) {
 	if !strings.Contains(durable.calls[1].content, "Workspace access") {
 		t.Fatal("replacement notice omitted the changed permission", durable.calls[1].content)
 	}
-	createRequest("reverse", RelayWorkspace)
+	createRequest("reverse", RelayFullAccess)
 	if len(durable.calls) != 2 {
 		t.Fatalf("receiver-offered direction created a redundant approval notice: %d", len(durable.calls))
 	}
