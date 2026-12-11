@@ -1,0 +1,107 @@
+name: Retry beta35 failed release builds
+
+on:
+  push:
+    branches: ['ops/retry-agy-beta35']
+
+permissions:
+  contents: read
+
+env:
+  HOME: ${{ github.workspace }}/.cache/home
+  TMPDIR: ${{ github.workspace }}/.cache/tmp
+  TEMP: ${{ github.workspace }}/.cache/tmp
+  TMP: ${{ github.workspace }}/.cache/tmp
+  PYTHONDONTWRITEBYTECODE: '1'
+  GIT_CONFIG_GLOBAL: /dev/null
+  GIT_CONFIG_NOSYSTEM: '1'
+
+jobs:
+  rerun-failed-builds:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          set-safe-directory: false
+      - name: Verify exact source and retry only failed jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B - <<'PY'
+          import json, os, pathlib, urllib.error, urllib.parse, urllib.request
+
+          root = pathlib.Path(os.environ['GITHUB_WORKSPACE']).resolve()
+          assert pathlib.Path.cwd().resolve() == root
+          repository = 'Eitan-S-23/cc-connect'
+          assert os.environ['GITHUB_REPOSITORY'] == repository
+          sha = 'fdb114b7fd71dd4eb9cb04b9662490340204ada6'
+          tag = 'fork-v1.5.1-beta.35+agy-create-auth.1'
+          run_id = 48790530018
+          output = root / '.cache/retry-beta35/result.json'
+          for value in [os.environ[key] for key in ['HOME', 'TMPDIR', 'TEMP', 'TMP']] + [str(output)]:
+              assert pathlib.Path(value).resolve().is_relative_to(root), 'Output escaped checkout'
+          for key in ['HOME', 'TMPDIR', 'TEMP', 'TMP']:
+              pathlib.Path(os.environ[key]).mkdir(parents=True, exist_ok=True)
+          output.parent.mkdir(parents=True, exist_ok=True)
+
+          headers = {'Authorization': 'Bearer ' + os.environ['GH_TOKEN'],
+                     'User-Agent': 'cc-connect-beta35-build-retry',
+                     'Accept': 'application/vnd.github+json'}
+          def request(endpoint, method='GET'):
+              req = urllib.request.Request('https://api.github.com/repos/' + repository + '/' + endpoint,
+                                           headers=headers, method=method)
+              with urllib.request.urlopen(req, timeout=45) as response:
+                  data = response.read()
+                  return json.loads(data) if data else {'http_status': response.status}
+
+          obj = request('git/ref/tags/' + urllib.parse.quote(tag, safe=''))['object']
+          if obj['type'] == 'tag':
+              obj = request('git/tags/' + obj['sha'])['object']
+          assert obj['type'] == 'commit' and obj['sha'] == sha
+          run = request('actions/runs/' + str(run_id))
+          assert run['head_sha'] == sha and run['head_branch'] == tag
+          assert run['name'] == 'Release (fork)' and run['path'] == '.github/workflows/release-fork.yml'
+          if run['status'] != 'completed' or run['conclusion'] == 'success':
+              print('Original release run is already active or successful; no duplicate retry.')
+              raise SystemExit(0)
+          assert run['conclusion'] == 'failure' and run['run_attempt'] <= 4
+          response = request('actions/runs/' + str(run_id) + '/jobs?filter=all&per_page=100')
+          assert response['total_count'] <= 100
+          latest = {}
+          for job in sorted(response['jobs'], key=lambda item: (item['run_attempt'], item['id'])):
+              latest[job['name']] = job
+          for name in ['verify', 'windows_verify / windows']:
+              assert latest[name]['conclusion'] == 'success'
+          builds = [job for name, job in latest.items() if name.startswith('build (')]
+          assert len(builds) == 6
+          failed = sorted(job['name'] for job in builds if job['conclusion'] == 'failure')
+          assert failed and set(failed).issubset({'build (linux, arm64)', 'build (windows, arm64)'})
+          assert all(job['conclusion'] in ['success', 'failure'] for job in builds)
+          receipt = {'sha': sha, 'tag': tag, 'run': run_id, 'previous_attempt': run['run_attempt'],
+                     'failed_builds': failed, 'request': 'rerun-failed-jobs'}
+          output.write_text(json.dumps(receipt, indent=2) + '\n')
+          try:
+              receipt['response'] = request('actions/runs/' + str(run_id) + '/rerun-failed-jobs', 'POST')
+          except (urllib.error.URLError, TimeoutError) as error:
+              receipt['response_uncertain'] = type(error).__name__
+              output.write_text(json.dumps(receipt, indent=2) + '\n')
+              raise
+          output.write_text(json.dumps(receipt, indent=2) + '\n')
+          print(json.dumps(receipt))
+          PY
+      - name: Preserve retry receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: beta35-build-retry
+          path: .cache/retry-beta35/
+          if-no-files-found: warn
+          retention-days: 14
