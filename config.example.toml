@@ -362,6 +362,7 @@ level = "info" # debug, info, warn, error
 # live = false             # Global for this instance; /relay on|off persists an override. /bind here in B, then /bind B in A's private chat.
 # timeout_secs = 120        # Max relay wait in seconds; 0 = disabled (default: 120) / relay 最大等待秒数；0 = 禁用（默认 120）
 # visibility = "full"       # "full" (default), "summary", or "none" / 群内可见消息：完整、摘要或不显示
+# approval_reminder_hours = 24 # Same pending content may notify again only on a new request after this interval.
 # [[relay.instance_admins]]
 # project = "my-project"     # Exact administrator identity for whole-instance grants
 # platform = "feishu"        # Different bot applications have different user IDs

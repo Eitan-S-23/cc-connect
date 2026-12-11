@@ -107,6 +107,11 @@ func QueueRestartNotification(dataDir string, engines []*Engine, activationErr e
 	restartDeliveries[file] = true
 	go func() {
 		defer func() { restartDeliveryMu.Lock(); delete(restartDeliveries, file); restartDeliveryMu.Unlock() }()
+		defer func() {
+			if recover() != nil {
+				slog.Error("restart notification dispatcher panicked; durable receipt retained", "project", target.name)
+			}
+		}()
 		target.deliverPersistedRestart(dataDir, req)
 	}()
 	return nil
