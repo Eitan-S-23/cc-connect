@@ -102,6 +102,13 @@ func (e *Engine) edgeRoleReady(owner relaypeer.Owner, edge relayManagedEdge) boo
 	if edge.Intent.Source.Node != rm.tasks.Node && edge.Intent.Target.Node == rm.tasks.Node && edge.Origin == rm.tasks.Node && !edge.TargetRequested {
 		return false
 	}
+	if edge.Intent.ReceiverOffered && edge.Intent.Source.Node == rm.tasks.Node && rm.localProject(edge.Intent.Source.Project) == owner.Project && edge.SourceOwner == nil {
+		candidate := edge
+		candidate.SourceOwner = &owner
+		if rm.bindingSourceSnapshot(candidate) == bindingValueSnapshot(nil) {
+			return false // The poll worker can accept this offer without a permission prompt.
+		}
+	}
 	return edge.Intent.Source.Node == rm.tasks.Node && rm.localProject(edge.Intent.Source.Project) == owner.Project && edge.SourceOwner == nil ||
 		edge.Intent.Target.Node == rm.tasks.Node && rm.localProject(edge.Intent.Target.Project) == owner.Project && edge.TargetOwner == nil
 }
