@@ -1,0 +1,140 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/chenhg5/cc-connect/internal/relaytask"
+)
+
+var restartDeliveryMu sync.Mutex
+var restartDeliveries = map[string]bool{}
+
+// QueueRestartNotification retains the receipt across crashes and chooses one
+// exact initiating project. A legacy request requires unique saved-route proof.
+func QueueRestartNotification(dataDir string, engines []*Engine, activationErr error) error {
+	restartDeliveryMu.Lock()
+	defer restartDeliveryMu.Unlock()
+	file := filepath.Join(dataDir, "run", "restart_notify")
+	raw, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var req RestartRequest
+	if err = json.Unmarshal(raw, &req); err != nil {
+		return fmt.Errorf("restart notification metadata: %w", err)
+	}
+	if req.NotifyDelivered || restartDeliveries[file] || req.NotifyAttempts >= 5 {
+		return nil
+	}
+	if req.SessionKey == "" || req.Platform == "" {
+		return errors.New("restart notification has no verified chat route")
+	}
+	var target *Engine
+	for _, engine := range engines {
+		matches := req.Project != "" && engine.name == req.Project
+		if req.Project == "" {
+			matches = engine.sessions != nil && len(engine.sessions.ListSessions(req.SessionKey)) > 0 && engine.platformForName(req.Platform) != nil
+		}
+		if matches {
+			if target != nil {
+				return errors.New("restart notification project is ambiguous")
+			}
+			target = engine
+		}
+	}
+	if target == nil || target.platformForName(req.Platform) == nil {
+		return errors.New("restart notification initiating project is unavailable")
+	}
+	if req.DeliveryID == "" {
+		req.DeliveryID = relaytask.NewID()
+	}
+	if req.NotifyCreated.IsZero() {
+		req.NotifyCreated = time.Now()
+	}
+	if req.NotifyAttempts > 0 && time.Since(req.NotifyCreated) > 30*time.Minute {
+		return errors.New("restart notification result is unconfirmed; automatic replay window ended")
+	}
+	if activationErr != nil {
+		req.Error = activationErr.Error()
+	}
+	req.Project = target.name
+	if err = SaveRestartNotify(dataDir, req); err != nil {
+		return err
+	}
+	restartDeliveries[file] = true
+	go func() {
+		defer func() { restartDeliveryMu.Lock(); delete(restartDeliveries, file); restartDeliveryMu.Unlock() }()
+		target.deliverPersistedRestart(dataDir, req)
+	}()
+	return nil
+}
+
+func persistRestartDelivery(dataDir string, req RestartRequest) bool {
+	restartDeliveryMu.Lock()
+	defer restartDeliveryMu.Unlock()
+	raw, err := os.ReadFile(filepath.Join(dataDir, "run", "restart_notify"))
+	var current RestartRequest
+	if err != nil || json.Unmarshal(raw, &current) != nil || current.DeliveryID != req.DeliveryID {
+		return false
+	}
+	if err = SaveRestartNotify(dataDir, req); err != nil {
+		slog.Warn("restart notification receipt could not be saved", "error", err)
+		return false
+	}
+	return true
+}
+
+func waitRestartDelivery(ctx context.Context, wait time.Duration) bool {
+	timer := time.NewTimer(max(0, wait))
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (e *Engine) deliverPersistedRestart(dataDir string, req RestartRequest) {
+	for req.NotifyAttempts < 5 && e.ctx.Err() == nil {
+		if !waitRestartDelivery(e.ctx, time.Until(req.NotifyNext)) {
+			return
+		}
+		req.NotifyAttempts++
+		req.NotifyNext = time.Now().Add(time.Duration(req.NotifyAttempts) * 10 * time.Second)
+		if !persistRestartDelivery(dataDir, req) {
+			return
+		}
+		timeout := 2 * time.Minute
+		if e.pendingRestartTimeout > 0 && e.pendingRestartTimeout != defaultPendingRestartTimeout {
+			timeout = e.pendingRestartTimeout
+		}
+		deadline := time.Now().Add(timeout)
+		for e.lookupReadyPlatform(req.Platform) == nil && time.Now().Before(deadline) {
+			if !waitRestartDelivery(e.ctx, 100*time.Millisecond) {
+				return
+			}
+		}
+		if e.lookupReadyPlatform(req.Platform) == nil {
+			continue
+		}
+		if err := e.dispatchRestartNotify(&req); err != nil {
+			slog.Warn("restart notification delivery remains pending", "project", e.name, "attempt", req.NotifyAttempts)
+			continue
+		}
+		req.NotifyDelivered = true
+		persistRestartDelivery(dataDir, req)
+		return
+	}
+}

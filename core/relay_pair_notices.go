@@ -20,6 +20,8 @@ type pairNoticeReceipt struct {
 	Next               time.Time
 	Sent               bool
 	Updated            time.Time
+	LastNotified       time.Time `json:",omitempty"`
+	RequestSeen        time.Time `json:",omitempty"`
 }
 
 func (rm *RelayManager) deliverDurablePairNotice(invite relaypeer.Invitation) {

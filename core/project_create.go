@@ -53,11 +53,13 @@ type projectCreationItem struct {
 }
 
 type projectCreationBatch struct {
-	ID, State string
-	Owner     relaypeer.Owner
-	Created   time.Time
-	Expires   time.Time
-	Items     []projectCreationItem
+	ID, State       string
+	Owner           relaypeer.Owner
+	Created         time.Time
+	Expires         time.Time
+	Items           []projectCreationItem
+	RestartDecision string
+	RestartNotice   pairNoticeReceipt
 }
 
 type projectCreationJournal struct {
@@ -72,6 +74,7 @@ type projectCreationForm struct {
 }
 
 type ProjectCreator struct {
+	noticeMu  sync.Mutex
 	rm        *RelayManager
 	callbacks ProjectCreationCallbacks
 	registrar ProjectRegistrar
@@ -247,6 +250,10 @@ func (p *ProjectCreator) tick() {
 		return
 	}
 	for _, batch := range journal.Batches {
+		if batch.State == "complete" || batch.State == "cancelled" {
+			p.deliverRestartPrompt(batch)
+			continue
+		}
 		if batch.State != "active" && batch.State != "cancelling" || p.ctx.Err() != nil {
 			continue
 		}

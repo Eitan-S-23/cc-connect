@@ -166,6 +166,7 @@ func TestRelayMenuAndPeerButtonsUpdateTheClickedCard(t *testing.T) {
 				t.Fatal(err)
 			}
 			p := platform.(*interactivePlatform)
+			p.privateChats = map[string]bool{"chat": true}
 			p.handler = func(received core.Platform, msg *core.Message) {
 				if msg.UserID != "owner" || msg.SessionKey != "feishu:chat:owner" {
 					t.Error("callback inherited a forwarded owner")
@@ -279,6 +280,7 @@ func TestRelayPermissionSelectionsBecomeStructuredValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := platform.(*interactivePlatform)
+	p.privateChats = map[string]bool{"chat": true}
 	seen := make(chan *core.Message, 1)
 	p.handler = func(received core.Platform, msg *core.Message) {
 		seen <- msg

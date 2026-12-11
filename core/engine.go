@@ -106,10 +106,16 @@ var ErrAttachmentSendDisabled = errors.New("attachment send is disabled by confi
 
 // RestartRequest carries info needed to send a post-restart notification.
 type RestartRequest struct {
-	SessionKey    string `json:"session_key"`
-	Platform      string `json:"platform"`
-	TargetVersion string `json:"target_version,omitempty"`
-	Error         string `json:"error,omitempty"`
+	Project         string    `json:"project,omitempty"`
+	SessionKey      string    `json:"session_key"`
+	Platform        string    `json:"platform"`
+	TargetVersion   string    `json:"target_version,omitempty"`
+	Error           string    `json:"error,omitempty"`
+	DeliveryID      string    `json:"delivery_id,omitempty"`
+	NotifyCreated   time.Time `json:"notify_created,omitempty"`
+	NotifyNext      time.Time `json:"notify_next,omitempty"`
+	NotifyAttempts  int       `json:"notify_attempts,omitempty"`
+	NotifyDelivered bool      `json:"notify_delivered,omitempty"`
 }
 
 type replyFooterUsageCache struct {
@@ -122,10 +128,26 @@ type replyFooterUsageCache struct {
 func SaveRestartNotify(dataDir string, req RestartRequest) error {
 	dir := filepath.Join(dataDir, "run")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		slog.Warn("SaveRestartNotify: mkdir failed", "dir", dir, "error", err)
+		return fmt.Errorf("restart notification directory: %w", err)
 	}
-	data, _ := json.Marshal(req)
-	return os.WriteFile(filepath.Join(dir, "restart_notify"), data, 0o644)
+	data, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	file, err := os.CreateTemp(dir, "restart-notify-*")
+	if err != nil {
+		return err
+	}
+	temporary := file.Name()
+	defer os.Remove(temporary)
+	if _, err = file.Write(data); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err = file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(temporary, filepath.Join(dir, "restart_notify"))
 }
 
 // ConsumeRestartNotify reads and deletes the restart notification file.
@@ -317,11 +339,16 @@ func (e *Engine) dispatchRestartNotify(req *RestartRequest) error {
 				"platform", req.Platform, "attempt", attempt+1, "error", err)
 			continue
 		}
-		if err := p.Send(e.ctx, rctx, text); err != nil {
+		var sendErr error
+		if durable, ok := p.(DurableCardSender); ok && req.DeliveryID != "" {
+			_, sendErr = durable.SendOrUpdateCard(e.ctx, rctx, "", req.DeliveryID, NewCard().Title("CC Connect", "blue").Markdown(text).Build())
+		} else {
+			sendErr = p.Send(e.ctx, rctx, text)
+		}
+		if err := sendErr; err != nil {
 			lastErr = err
 			slog.Warn("restart notify: send failed, will retry",
-				"platform", req.Platform, "session", req.SessionKey,
-				"attempt", attempt+1, "max_attempts", len(backoffs), "error", err)
+				"platform", req.Platform, "attempt", attempt+1, "max_attempts", len(backoffs), "error", err)
 			continue
 		}
 		if attempt > 0 {
@@ -16542,6 +16569,7 @@ func (e *Engine) finishUpgrade(p Platform, msg *Message, tag string) {
 	// Auto-restart to apply the update
 	select {
 	case RestartCh <- RestartRequest{
+		Project:       e.name,
 		SessionKey:    msg.SessionKey,
 		Platform:      p.Name(),
 		TargetVersion: tag,
@@ -16564,20 +16592,23 @@ func (e *Engine) cmdConfigReload(p Platform, msg *Message) {
 		result.DisplayUpdated, result.ProvidersUpdated, result.CommandsUpdated))
 }
 
-func (e *Engine) cmdRestart(p Platform, msg *Message) {
+func (e *Engine) cmdRestart(p Platform, msg *Message) bool {
 	if e.restartValidator != nil {
 		if err := e.restartValidator(); err != nil {
 			e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgRestartFailed, err))
-			return
+			return false
 		}
 	}
 	e.reply(p, msg.ReplyCtx, e.i18n.T(MsgRestarting))
 	select {
 	case RestartCh <- RestartRequest{
+		Project:    e.name,
 		SessionKey: msg.SessionKey,
 		Platform:   p.Name(),
 	}:
+		return true
 	default:
+		return false
 	}
 }
 

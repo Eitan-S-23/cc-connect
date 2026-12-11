@@ -1338,6 +1338,7 @@ func main() {
 			}
 		}
 		relayMgr.SetVisibility(cfg.Relay.Visibility)
+		relayMgr.SetBindingNoticeTTL(time.Duration(cfg.Relay.ApprovalReminderHours) * time.Hour)
 		relayMgr.SetLiveDefault(cfg.Relay.Live)
 		apiSrv.SetRelayManager(relayMgr)
 
@@ -1389,14 +1390,8 @@ func main() {
 	// for the target platform (or with a 10s safety timeout), so async
 	// platforms that need 2-3s to actually connect (e.g. Telegram) do not
 	// silently drop the notify. See issue #1383.
-	if notify := core.ConsumeRestartNotify(cfg.DataDir); notify != nil {
-		if activationErr != nil {
-			notify.Error = activationErr.Error()
-		}
-		slog.Info("post-restart: queuing activation result", "platform", notify.Platform, "session", notify.SessionKey)
-		for _, e := range engines {
-			e.SetPendingRestartNotify(notify)
-		}
+	if err := core.QueueRestartNotification(cfg.DataDir, engines, activationErr); err != nil {
+		slog.Warn("post-restart: notification retained without delivery", "error", err)
 	}
 
 	sigCh := make(chan os.Signal, 1)

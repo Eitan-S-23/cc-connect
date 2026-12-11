@@ -25,6 +25,17 @@ Inspect Feishu serialization for three equally weighted, centered, fill-width
 buttons in one non-wrapping column set. Keep two-column bisect and ordinary
 action-row regression tests.
 
+Private management cards additionally cover a fresh platform with no cached
+inbound messages, then the same rendered card after another platform recreation.
+The authenticated chat API must recover a p2p route and cache one lookup per
+process; a real Access & admins Engine journey must still reject an actor whose
+administrator access was revoked. Group/topic, unknown/missing metadata, API
+denial, forged private/session fields, missing callback context and disallowed
+actors/chats must not gain access. API errors permit the same-card retry, and
+concurrent verification must coalesce. The release regression script disables
+the recovery lookup and requires the old-card tests to fail before retesting
+the fixed code under the race detector.
+
 ## CUJ / Integration
 
 Use a real `Engine` and `SessionManager`, driven through `ReceiveMessage`, with

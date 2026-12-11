@@ -49,7 +49,7 @@ func (e *Engine) relayHomeCard(owner relaypeer.Owner) *Card {
 }
 
 func (e *Engine) canApproveEdge(owner relaypeer.Owner, edge relayManagedEdge) bool {
-	if managedEdgeTerminal(edge.State) || edge.State == "preview" {
+	if managedEdgeTerminal(edge.State) || edge.State == "preview" || !time.Now().Before(edge.Intent.Expires) {
 		return false
 	}
 	return e.edgeRoleReady(owner, edge)
@@ -404,6 +404,12 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 			page, _ = strconv.Atoi(args[1])
 		}
 		card, err = e.approvalsCard(owner, page)
+	case "notice":
+		if len(args) != 2 || args[1] != bindingNoticeKey(owner, "") {
+			err = errors.New("relay: notification belongs to another project or chat")
+			break
+		}
+		card, err = e.bindingNoticeStatusCard(owner)
 	case "edge-approve", "edge-reject":
 		if len(args) != 2 {
 			err = errors.New("relay: request ID required")

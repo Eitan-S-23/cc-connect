@@ -27,13 +27,14 @@ type relayProjectRef struct {
 func (r relayProjectRef) key() string { return r.Node + "\n" + r.Project }
 
 type relayBindingIntent struct {
-	ID          string          `json:"id"`
-	Batch       string          `json:"batch"`
-	Coordinator string          `json:"coordinator"`
-	Source      relayProjectRef `json:"source"`
-	Target      relayProjectRef `json:"target"`
-	Preset      string          `json:"preset"`
-	Expires     time.Time       `json:"expires"`
+	ID              string          `json:"id"`
+	Batch           string          `json:"batch"`
+	Coordinator     string          `json:"coordinator"`
+	Source          relayProjectRef `json:"source"`
+	Target          relayProjectRef `json:"target"`
+	Preset          string          `json:"preset"`
+	Expires         time.Time       `json:"expires"`
+	ReceiverOffered bool            `json:"receiver_offered,omitempty"`
 }
 
 type relayManagedEdge struct {
@@ -64,6 +65,7 @@ type relayManagedEdge struct {
 	Problem                 string
 	ReuseChecked            bool
 	Reused                  bool
+	Requested               time.Time
 }
 
 type relayBindingBatch struct {
@@ -321,6 +323,7 @@ func (rm *RelayManager) createBindingBatchRetaining(owner relaypeer.Owner, selec
 		}
 		for _, pair := range edges {
 			i := relayBindingIntent{Batch: batch.ID, Coordinator: rm.tasks.Node, Source: pair[0], Target: pair[1], Preset: preset, Expires: batch.Created.Add(24 * time.Hour)}
+			i.ReceiverOffered = pair[1] == members[0]
 			i.ID = bindingIntentID(i)
 			batch.Edges = append(batch.Edges, i.ID)
 			edge := relayManagedEdge{Intent: i, Origin: rm.tasks.Node, State: "preview"}
@@ -350,6 +353,27 @@ func managedEdgeTerminal(state string) bool {
 func (rm *RelayManager) confirmBindingBatch(id string, owner relaypeer.Owner, cancel bool) error {
 	if err := rm.authorizeManagementRoute(owner); err != nil {
 		return err
+	}
+	var consent map[string]relayManagedEdge
+	if !cancel {
+		state, err := rm.managementSnapshot()
+		if err != nil {
+			return err
+		}
+		batch, ok := state.Batches[id]
+		if !ok || batch.Owner != owner {
+			return errors.New("relay: batch owner mismatch")
+		}
+		consent = map[string]relayManagedEdge{}
+		for _, edgeID := range batch.Edges {
+			edge := state.Edges[edgeID]
+			if edge.State == "preview" && edge.Intent.ReceiverOffered {
+				if err := rm.prepareBindingTarget(&edge, owner); err != nil {
+					return err
+				}
+				consent[edgeID] = edge
+			}
+		}
 	}
 	return rm.updateManagement(func(s *relayManagementState) error {
 		b, ok := s.Batches[id]
@@ -388,6 +412,11 @@ func (rm *RelayManager) confirmBindingBatch(id string, owner relaypeer.Owner, ca
 				rm.cancelBindingEdge(&e, false)
 			} else if e.State == "preview" {
 				e.State = "source_approval"
+				e.Requested = time.Now()
+				if approved, ok := consent[id]; ok {
+					e.TargetOwner, e.TargetInbox = approved.TargetOwner, approved.TargetInbox
+					e.TargetPeerGeneration, e.TargetPermissionVersion = approved.TargetPeerGeneration, approved.TargetPermissionVersion
+				}
 				if e.Intent.Source.Node == rm.tasks.Node && rm.localProject(e.Intent.Source.Project) == owner.Project {
 					copy := owner
 					e.SourceOwner = &copy
@@ -518,6 +547,9 @@ func (rm *RelayManager) handleBindingControl(c *relaypeer.Connection, op string,
 	err := rm.updateManagement(func(s *relayManagementState) error {
 		if op == "binding_propose" || op == "binding_cancel" && req.Intent.ID != "" {
 			i := req.Intent
+			if i.ReceiverOffered && i.Coordinator != i.Target.Node {
+				return errors.New("relay: only the receiver can offer its own permission")
+			}
 			if i.ID != bindingIntentID(i) || i.Source == i.Target || !relaypeer.ValidAlias(i.Source.Project) || !relaypeer.ValidAlias(i.Target.Project) || op != "binding_cancel" && !time.Now().Before(i.Expires) || i.Expires.After(time.Now().Add(25*time.Hour)) || !slices.Contains([]string{RelayReadOnly, RelayWorkspace, RelayFullAccess}, i.Preset) {
 				return errors.New("relay: invalid binding proposal")
 			}
@@ -572,7 +604,7 @@ func (rm *RelayManager) handleBindingControl(c *relaypeer.Connection, op string,
 			if op == "binding_cancel" {
 				status = "cancelled"
 			}
-			s.Edges[i.ID] = relayManagedEdge{Intent: i, Origin: c.Node, OriginGeneration: req.Generation, State: status}
+			s.Edges[i.ID] = relayManagedEdge{Intent: i, Origin: c.Node, OriginGeneration: req.Generation, State: status, Requested: time.Now()}
 			return nil
 		}
 		e, exists := s.Edges[req.ID]
@@ -734,6 +766,11 @@ func (rm *RelayManager) advanceBindingEdge(ctx context.Context, e relayManagedEd
 		}
 		if reused {
 			return nil
+		}
+	}
+	if i.Source.Node == rm.tasks.Node && i.ReceiverOffered && e.SourceOwner == nil {
+		if err := rm.acceptOfferedBindingSource(&e); err != nil {
+			return err
 		}
 	}
 	if i.Source.Node != rm.tasks.Node && i.Target.Node == rm.tasks.Node && !e.TargetReady && (e.Origin != rm.tasks.Node || e.TargetRequested) {

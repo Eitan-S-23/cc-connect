@@ -55,8 +55,8 @@ func TestRelayBindingNotificationsDeduplicateAndNeverGuessInbox(t *testing.T) {
 			count++
 		}
 	}
-	if count != 1 {
-		t.Fatalf("duplicate pending notice: %d", count)
+	if count != 0 {
+		t.Fatalf("initiator was sent a redundant approval notice: %d", count)
 	}
 	if len(f.pb.getSent()) != 0 {
 		t.Fatal("notification guessed an unregistered receiver inbox")
@@ -68,7 +68,10 @@ func TestRelayNoticeMigrationDoesNotReplayDeliveredBatches(t *testing.T) {
 	if err := f.rm.ensurePeers(); err != nil {
 		t.Fatal(err)
 	}
-	a, _ := workflowOwners(f)
+	a, b := workflowOwners(f)
+	if err := f.rm.registerInbox("b", relayInbox{Platform: b.Platform, SessionKey: b.Session, UserID: b.User}); err != nil {
+		t.Fatal(err)
+	}
 	batch, err := f.rm.createBindingBatch(a, []relayProjectRef{{Node: f.rm.tasks.Node, Project: "b"}}, "forward", RelayFullAccess)
 	if err != nil {
 		t.Fatal(err)
@@ -78,17 +81,17 @@ func TestRelayNoticeMigrationDoesNotReplayDeliveredBatches(t *testing.T) {
 	}
 	f.rm.pollBindingEdges()
 	if err = f.rm.updateManagement(func(s *relayManagementState) error {
-		s.Notices[bindingNoticeKey(a, batch.ID)] = pairNoticeReceipt{State: "pending", Sent: true, Updated: time.Now()}
+		s.Notices[bindingNoticeKey(b, batch.ID)] = pairNoticeReceipt{State: "pending", Sent: true, Updated: time.Now()}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 	f.rm.deliverBindingNotices()
-	if len(f.pa.getSent()) != 0 {
+	if len(f.pb.getSent()) != 0 {
 		t.Fatal("upgrade replayed an already delivered notification")
 	}
 	state, _ := f.rm.managementSnapshot()
-	if !state.Notices[bindingNoticeKey(a, "")].Sent {
+	if !state.Notices[bindingNoticeKey(b, "")].Sent {
 		t.Fatal("migration receipt missing")
 	}
 }
@@ -100,6 +103,10 @@ func TestBindingNoticeAggregateMigratesLegacyFingerprintWithoutReplay(t *testing
 	}
 	owner := relaypeer.Owner{Project: "a", Platform: "test", Session: "test:a-chat:admin", User: "admin"}
 	f.a.sessions.GetOrCreateActive(owner.Session)
+	recipient := relaypeer.Owner{Project: "b", Platform: "test", Session: "test:b-chat:admin", User: "admin"}
+	if err := f.rm.registerInbox("b", relayInbox{Platform: recipient.Platform, SessionKey: recipient.Session, UserID: recipient.User}); err != nil {
+		t.Fatal(err)
+	}
 	batch, err := f.rm.createBindingBatch(owner, []relayProjectRef{{Node: f.rm.tasks.Node, Project: "b"}}, "forward", RelayReadOnly)
 	if err != nil {
 		t.Fatal(err)
@@ -115,20 +122,20 @@ func TestBindingNoticeAggregateMigratesLegacyFingerprintWithoutReplay(t *testing
 	edge := state.Edges[batch.Edges[0]]
 	legacy := bindingNoticeLegacyFingerprint(map[string]bool{bindingNoticeLegacyScope(edge): true})
 	if err := f.rm.updateManagement(func(s *relayManagementState) error {
-		s.Notices[bindingNoticeKey(owner, "")] = pairNoticeReceipt{State: "pending", Fingerprint: legacy, Sent: true}
+		s.Notices[bindingNoticeKey(recipient, "")] = pairNoticeReceipt{State: "pending", Fingerprint: legacy, Sent: true}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 	f.rm.deliverBindingNotices()
-	if len(f.pa.getSent()) != 0 {
+	if len(f.pb.getSent()) != 0 {
 		t.Fatal("migrating identical aggregate content replayed a delivered notice")
 	}
 	state, err = f.rm.managementSnapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	receipt := state.Notices[bindingNoticeKey(owner, "")]
+	receipt := state.Notices[bindingNoticeKey(recipient, "")]
 	if !receipt.Sent || receipt.FingerprintVersion != bindingNoticeFingerprintVersion || receipt.Fingerprint == legacy {
 		t.Fatal("aggregate notice receipt was not migrated to semantic content", receipt)
 	}
@@ -168,8 +175,12 @@ func TestBindingNoticeContentChangeCreatesNewCard(t *testing.T) {
 	if err := f.rm.registerInbox(owner.Project, relayInbox{Platform: owner.Platform, SessionKey: owner.Session, UserID: owner.User}); err != nil {
 		t.Fatal(err)
 	}
-	durable := &durableNoticePlatform{liveTestPlatform: f.pa}
-	f.a.platforms[0] = durable
+	recipient := relaypeer.Owner{Project: "b", Platform: "test", Session: "test:b-chat:admin", User: "admin"}
+	if err := f.rm.registerInbox("b", relayInbox{Platform: recipient.Platform, SessionKey: recipient.Session, UserID: recipient.User}); err != nil {
+		t.Fatal(err)
+	}
+	durable := &durableNoticePlatform{liveTestPlatform: f.pb}
+	f.b.platforms[0] = durable
 
 	createRequest := func(mode, preset string) {
 		t.Helper()
@@ -208,11 +219,8 @@ func TestBindingNoticeContentChangeCreatesNewCard(t *testing.T) {
 		t.Fatal("replacement notice omitted the changed permission", durable.calls[1].content)
 	}
 	createRequest("reverse", RelayWorkspace)
-	if len(durable.calls) != 3 {
-		t.Fatalf("changed direction sent %d notices, want 3 total", len(durable.calls))
-	}
-	if durable.calls[2].messageID != "" || durable.calls[2].deliveryID == durable.calls[1].deliveryID || !strings.Contains(durable.calls[2].content, "**b@This instance → a@This instance**") {
-		t.Fatal("reversed direction did not get a distinct notice", durable.calls[2])
+	if len(durable.calls) != 2 {
+		t.Fatalf("receiver-offered direction created a redundant approval notice: %d", len(durable.calls))
 	}
 }
 
@@ -230,6 +238,88 @@ func TestRelayInboxConfirmationCannotOverwriteAnotherConfirmedChat(t *testing.T)
 	f.rm.mu.RUnlock()
 	if got != original {
 		t.Fatal("inbox changed")
+	}
+}
+
+func TestRelayApprovalReminderOnlyNewRequestAfterTTL(t *testing.T) {
+	f := newLiveFixture(t)
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	a, b := workflowOwners(f)
+	if err := f.rm.registerInbox("b", relayInbox{Platform: b.Platform, SessionKey: b.Session, UserID: b.User}); err != nil {
+		t.Fatal(err)
+	}
+	durable := &durableNoticePlatform{liveTestPlatform: f.pb}
+	f.b.platforms[0] = durable
+	create := func() {
+		t.Helper()
+		batch, err := f.rm.createBindingBatch(a, []relayProjectRef{{Node: f.rm.tasks.Node, Project: "b"}}, "forward", RelayFullAccess)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = f.rm.confirmBindingBatch(batch.ID, a, false); err != nil {
+			t.Fatal(err)
+		}
+		f.rm.pollBindingEdges()
+		f.rm.deliverBindingNotices()
+	}
+	create()
+	if len(durable.calls) != 1 {
+		t.Fatal("initial approval notice missing")
+	}
+	create()
+	if len(durable.calls) != 1 {
+		t.Fatal("same content repeated before the reminder deadline")
+	}
+	key := bindingNoticeKey(b, "")
+	old := time.Now().Add(-25 * time.Hour)
+	if err := f.rm.updateManagement(func(s *relayManagementState) error {
+		r := s.Notices[key]
+		r.LastNotified = old
+		s.Notices[key] = r
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		f.rm.deliverBindingNotices()
+	}
+	if len(durable.calls) != 1 {
+		t.Fatal("polling generated an automatic daily reminder")
+	}
+	create()
+	if len(durable.calls) != 2 || durable.calls[1].messageID != "" || durable.calls[1].deliveryID == durable.calls[0].deliveryID {
+		t.Fatal("new request after TTL did not produce exactly one new reminder")
+	}
+	state, _ := f.rm.managementSnapshot()
+	last := state.Notices[key].LastNotified
+	if !last.After(old) {
+		t.Fatal("successful reminder did not advance the new-notification clock")
+	}
+	create()
+	if len(durable.calls) != 2 {
+		t.Fatal("same request repeated after a successful reminder")
+	}
+	state, _ = f.rm.managementSnapshot()
+	for id, edge := range state.Edges {
+		if f.b.canApproveEdge(b, edge) {
+			if err := f.rm.approveBindingEdge(id, b, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	f.rm.deliverBindingNotices()
+	state, _ = f.rm.managementSnapshot()
+	if !state.Notices[key].LastNotified.Equal(last) {
+		t.Fatal("updating the old card reset the reminder clock")
+	}
+	if len(durable.calls) != 3 || durable.calls[2].messageID == "" {
+		t.Fatal("approval progress failed to update its original notice")
+	}
+	card, err := f.b.bindingNoticeStatusCard(b)
+	if err != nil || !strings.Contains(card.RenderText(), f.b.i18n.T("relay_notice_processed")) {
+		t.Fatal("old approval card has no explanation of its current state", err)
 	}
 }
 

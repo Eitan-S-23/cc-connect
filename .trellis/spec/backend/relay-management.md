@@ -22,6 +22,30 @@ transport contracts and the release-first gate continue to apply.
 
 ## 3. Contracts
 
+The initiating project's submission is its consent. A -> B needs only B's
+receiver approval; offering B -> A needs no further permission approval when
+B has a verified inbox. Bidirectional submission combines these two rules.
+`relayBindingIntent.ReceiverOffered` is included in the intent hash, omitted
+when false for legacy compatibility, and valid only when Coordinator equals
+Target.Node. Only the authenticated receiver/coordinator may originate it.
+Confirmation snapshots the initiating receiver's actual inbox and peer grant
+version; the source may adopt only its own verified administrator inbox and
+an empty source binding. An existing restricted/different source binding is
+never replaced by someone else's offer. Missing inbox confirmation remains
+separate from permission consent. Third-party mesh edges retain both owners'
+checks. Remote completion still requires an exact receiver execution grant.
+
+Approval notices include only currently actionable, unexpired approvals for
+their recipient. Old-notice actions open the latest approvals or explain the
+processed/final/synchronizing state. `Requested` records a new confirmed local
+intent or first authenticated received intent, not a background RPC retry.
+`LastNotified` advances only on a successful new card; `RequestSeen` durably
+consumes request events. A new same-content request after
+`relay.approval_reminder_hours` (24 by default) creates one reminder with a new
+delivery ID. Polling and old-card updates never act as a daily timer. Changed
+new content notifies immediately; progress without a new request patches the
+original durable message. Expired permissions are never revived by reminders.
+
 File-sharing forms snapshot project catalogs and opaque inbox generations.
 Source and provider labels always carry instance identity. The default root is
 the provider project's effective directory in its verified receiving chat.
@@ -176,6 +200,19 @@ page. Owner and revision are verified again. Sensitive values are excluded from
 ordinary drafts. Failed original-card updates may only resend to the verified
 original route, with a stable delivery identifier and bounded retries.
 
+Feishu private management cards survive process restarts. A missing in-memory
+chat classification is unknown, not evidence that a private chat is a group.
+Before dispatching an old Relay/binding/access/project/Provider-management or
+update-auth card, resolve the callback's actual chat through the authenticated
+IM chat API and require `chat_mode=p2p` for private authority. Never trust a
+card's `private` field, saved session key or missing-context user-ID fallback.
+Check actor/chat allowlists before querying; normal engine administrator and
+form-owner/revision checks still run afterward. Cache only verified p2p/group/
+topic classifications, coalesce concurrent lookups per chat, and keep lookup
+failure retryable without submitting an action. A bounded asynchronous lookup
+preserves the original-card result path, including delayed feedback. No model
+turn, new inbox, permission grant or preliminary `/relay` message is needed.
+
 `IsNativeFormCommand` is the shared exact command classifier in both Engine and
 Feishu. Unknown form submissions produce visible rejection and never enter a
 model turn. Test through rendered card -> Feishu callback -> ReceiveMessage;
@@ -191,9 +228,9 @@ submit the current page before fetching; filtering covers the whole catalog.
 Standalone instance changes cannot submit unsaved form values, so the card must
 explain saving through Refresh first. Empty lists remain disabled selectors with
 a visible cause. Selected missing projects remain removable unavailable options.
-The native selector's built-in search is client-dependent and unverified; the
-optional Filter action provides explicit server-side search without a permanent
-empty search box masquerading as the project list.
+The native selector supplies its client search. New selection cards omit the
+redundant Filter action; old submitted filter/search forms remain readable for
+compatibility. Catalog paging and refreshing still reach the whole visible set.
 
 The selection wizard now defaults to preserving directions between existing
 members. Adding C to existing A/B requests only directions involving C (including

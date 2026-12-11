@@ -19,6 +19,18 @@ for the default regressions.
 
 ## Contracts
 
+- At the invocation boundary, `routeModel` preserves explicit schemes and native
+  names. For an effective custom API endpoint, query installed Agy's API-mode
+  native `models` catalog using session-only settings, separately from Provider
+  `/models`. Native aliases absent from that catalog receive a zero-turn
+  `/effort` validation. Only its structured unrecognized-model rejection permits
+  `gemini-api://` prefixing. Do not retry an executed turn with another route.
+  Cache by effective command and executable identity; refresh invalidates the
+  cache. Coalesce native catalog queries and serialize unknown-name validation.
+  Keep the last good same-identity catalog on errors, and fail visibly if none
+  exists. Selected/displayed models and original conversation IDs stay intact.
+  Fresh/resumed sessions and reasoning probes use the same normalization.
+
 - Use the same effective `GOOGLE_GEMINI_BASE_URL` and API key as a turn. Agy's
   `models` command reports the native catalog, not a custom provider's catalog.
 - Map the active provider's nonempty `BaseURL` to `GOOGLE_GEMINI_BASE_URL`

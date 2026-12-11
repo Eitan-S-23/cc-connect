@@ -67,7 +67,15 @@ leave an explicit next-link button. Do not promise automatic redirection inside
 the official authorization page. A loopback fallback is desktop-local only.
 
 Saving configuration is distinct from activation and model readiness. Restart
-is explicit, checks active work, and follows the existing native restart path.
+is explicit and follows the existing native restart path. On completed or
+partially cancelled batches with saved inactive projects, persist and deliver
+one confirm/cancel prompt to the verified initiating owner. The warning explains
+that confirming may interrupt this instance's active work; confirmation requests
+the native restart immediately, without a second hidden busy gate. Cancellation
+persists deferral and keeps saved projects. Persist the decision before requesting
+restart; repeated/old/other-owner actions cannot request it again. Failed native
+admission returns the prompt to a retryable state. An uncertain accepted restart
+is not silently replayed. Completion notices have bounded durable delivery.
 Only the newly configured robot platform's readiness counts; an unrelated
 bridge connection cannot mark it ready. This feature does not hot-add engines.
 
@@ -81,7 +89,7 @@ bridge connection cannot mark it ready. This feature does not hot-add engines.
 | Cancel during poll | Responsive callback; preserve any approved credentials |
 | Config saved but journal checkpoint missing | Replay recognizes operation ID |
 | Wrong/expired token or revoked owner | No batch data disclosed |
-| Existing work during activation | Saved state retained, restart rejected |
+| Existing work during activation | Explicit confirmation warns and requests native restart; saved state retained |
 | New Agy project with an effective API key | Isolated settings select Gemini API authentication |
 | No active Agy key or a different agent type | No Gemini authentication settings generated |
 | Existing explicit authentication / other JSON fields | Preserve the existing choice and unrelated values |

@@ -177,11 +177,30 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 	if core.IsNativeFormCommand(strings.TrimPrefix(action, "cmd:")) {
 		submission = &core.CardFormSubmission{ID: id, Values: values}
 	}
-	go p.dispatchCoreMessage(&core.Message{
-		SessionKey: sessionKey, Platform: p.platformName, UserID: userID,
-		Content: strings.TrimPrefix(action, "cmd:"), ReplyCtx: rc,
-		Form: submission,
-	})
+	hasChatContext := event.Event.Context != nil && event.Event.Context.OpenChatID != ""
+	dispatchRC := rc
+	go func() {
+		if privateCardCommand(action) {
+			if !hasChatContext {
+				done <- cardFormResult{message: i18n.T(core.MsgNativeFormChatUnverified)}
+				return
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			private, err := p.resolvePrivateChat(ctx, chatID)
+			cancel()
+			if err != nil {
+				slog.Warn(p.tag()+": callback chat verification failed", "error", err)
+				done <- cardFormResult{message: i18n.T(core.MsgNativeFormChatUnverified)}
+				return
+			}
+			dispatchRC.privateChat = private
+		}
+		p.dispatchCoreMessage(&core.Message{
+			SessionKey: sessionKey, Platform: p.platformName, UserID: userID,
+			Content: strings.TrimPrefix(action, "cmd:"), ReplyCtx: dispatchRC,
+			Form: submission,
+		})
+	}()
 	select {
 	case result := <-done:
 		return cardFormResponse(result, sessionKey), nil
@@ -191,6 +210,7 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 			case result := <-done:
 				// Address this exact form message, not whichever card was clicked last.
 				rc.formResult = nil
+				rc.privateChat = p.trustedPrivateChat(chatID)
 				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 				defer cancel()
 				var err error

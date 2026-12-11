@@ -21,6 +21,10 @@ func TestAgyProviderBaseURLReachesTurnAndReasoning(t *testing.T) {
 			fmt.Fprintln(os.Stderr, "provider URL or API key did not reach child")
 			os.Exit(2)
 		}
+		if os.Args[len(os.Args)-1] == "models" {
+			fmt.Println("selected-model\tNative fixture model")
+			os.Exit(0)
+		}
 		if os.Args[len(os.Args)-1] == "/effort" {
 			fmt.Println(`{"status":"ERROR","num_turns":0,"error":"invalid model selection (--model \"selected-model\" --effort \"max\"): selected-model has no \"max\" effort (available: low, high)"}`)
 			os.Exit(1)

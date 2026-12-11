@@ -99,7 +99,7 @@ func (e *Engine) cmdProject(p Platform, msg *Message, args []string) {
 		if err == nil {
 			card = e.projectCreationCard(creator, batch)
 		}
-	case "confirm", "cancel", "status", "retry", "restart":
+	case "confirm", "cancel", "status", "retry", "restart", "restart-confirm", "restart-cancel":
 		if len(args) != 2 {
 			err = errors.New("project batch required")
 			break
@@ -116,22 +116,18 @@ func (e *Engine) cmdProject(p Platform, msg *Message, args []string) {
 		if err != nil {
 			break
 		}
-		if action == "restart" {
-			if batch.State != "complete" && batch.State != "cancelled" {
-				err = errors.New("finish the creation batch before restart")
+		if action == "restart-confirm" || action == "restart-cancel" {
+			var requested bool
+			batch, requested, err = creator.restartChoice(batch.ID, owner, action == "restart-confirm")
+			if err != nil {
 				break
 			}
-			for _, engine := range rm.providerSyncEngines() {
-				engine.relayActivity.mu.Lock()
-				busy := engine.relayActivity.active != 0 || engine.relayActivity.reserved
-				engine.relayActivity.mu.Unlock()
-				if busy {
-					e.reply(p, msg.ReplyCtx, e.i18n.T("project_create_busy"))
-					return
+			if requested {
+				if !e.cmdRestart(p, msg) {
+					creator.restartNotAccepted(batch.ID, owner)
 				}
+				return
 			}
-			e.cmdRestart(p, msg)
-			return
 		}
 		card = e.projectCreationCard(creator, batch)
 	case "edit-item", "save-item":
@@ -310,7 +306,7 @@ func (e *Engine) projectCreationCard(p *ProjectCreator, batch projectCreationBat
 		cb.ButtonsEqual(DefaultBtn(e.i18n.T(MsgProviderManageCancelButton), "cmd:/project cancel "+batch.ID))
 	}
 	if (batch.State == "complete" || batch.State == "cancelled") && !allReady && anySaved {
-		cb.Note(e.i18n.T("project_create_restart_help")).ButtonsEqual(PrimaryBtn(e.i18n.T("project_create_restart"), "cmd:/project restart "+batch.ID))
+		e.creationRestartChoices(cb, batch)
 	}
 	return cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_refresh"), "cmd:/project status "+batch.ID)).ButtonsEqual(DefaultBtn(e.i18n.T("project_create_back"), "cmd:/project")).Build()
 }

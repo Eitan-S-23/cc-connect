@@ -480,6 +480,7 @@ func (m *ManagementServer) handleRestart(w http.ResponseWriter, r *http.Request)
 	var body struct {
 		SessionKey string `json:"session_key"`
 		Platform   string `json:"platform"`
+		Project    string `json:"project"`
 	}
 	// Body is optional; ignore decode errors from empty body
 	if r.Body != nil {
@@ -487,7 +488,7 @@ func (m *ManagementServer) handleRestart(w http.ResponseWriter, r *http.Request)
 	}
 
 	select {
-	case RestartCh <- RestartRequest{SessionKey: body.SessionKey, Platform: body.Platform}:
+	case RestartCh <- RestartRequest{Project: body.Project, SessionKey: body.SessionKey, Platform: body.Platform}:
 		mgmtOK(w, "restart initiated")
 	default:
 		mgmtError(w, http.StatusConflict, "restart already in progress")

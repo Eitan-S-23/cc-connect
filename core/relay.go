@@ -42,6 +42,7 @@ type RelayManager struct {
 	managementMu          sync.Mutex
 	managementPollMu      sync.Mutex
 	managementNoticeMu    sync.Mutex
+	bindingNoticeTTL      time.Duration
 	setupMu               sync.Mutex
 	sharingMu             sync.Mutex
 	setupRun              string
@@ -121,6 +122,23 @@ func (rm *RelayManager) SetTimeout(d time.Duration) {
 		d = 0
 	}
 	rm.timeout = d
+}
+
+// SetBindingNoticeTTL controls reminders triggered by a new pending request.
+// Polling alone never generates a periodic reminder.
+func (rm *RelayManager) SetBindingNoticeTTL(d time.Duration) {
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
+	rm.bindingNoticeTTL = d
+}
+
+func (rm *RelayManager) bindingReminderTTL() time.Duration {
+	rm.mu.RLock()
+	defer rm.mu.RUnlock()
+	if rm.bindingNoticeTTL <= 0 {
+		return 24 * time.Hour
+	}
+	return rm.bindingNoticeTTL
 }
 
 // SetVisibility controls whether relay request/response visibility messages are

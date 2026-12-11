@@ -150,7 +150,7 @@ func (e *Engine) selectionCard(ctx context.Context, d relaySelectionDraft) (*Car
 	}
 	// Navigation must work even when no selected receiver supports the old preset.
 	form.Fields = append(form.Fields, CardFormField{Name: "preset", Label: e.i18n.T("relay_execution"), Options: presetOptions, DefaultValue: initialPreset})
-	form.ExtraSubmits = []CardButton{DefaultBtn(e.i18n.T("relay_save_refresh"), "cmd:/relay manage select-refresh"), DefaultBtn(e.i18n.T("relay_filter"), "cmd:/relay manage select-filter")}
+	form.ExtraSubmits = []CardButton{DefaultBtn(e.i18n.T("relay_save_refresh"), "cmd:/relay manage select-refresh")}
 	if pageCount > 1 {
 		previous := DefaultBtn(e.i18n.T("relay_save_previous"), "cmd:/relay manage select-previous")
 		previous.Disabled = d.Page == 0

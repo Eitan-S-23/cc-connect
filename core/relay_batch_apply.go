@@ -254,6 +254,14 @@ func (rm *RelayManager) applyManagedBinding(id string, remote *remoteBinding) er
 			return errors.New("relay: source binding changed; review the current selection")
 		}
 		source := relayInbox{Platform: e.SourceOwner.Platform, SessionKey: e.SourceOwner.Session, UserID: e.SourceOwner.User}
+		if i.ReceiverOffered {
+			rm.mu.RLock()
+			inbox := rm.live.Inboxes[e.SourceOwner.Project]
+			rm.mu.RUnlock()
+			if inbox != source {
+				return errors.New("relay: source inbox changed after receiver offer")
+			}
+		}
 		if i.Target.Node == rm.tasks.Node {
 			if err := rm.updateLive(func(live *relayLiveState) error {
 				if live.Inboxes[e.TargetOwner.Project] != e.TargetInbox {

@@ -30,6 +30,7 @@ func init() {
 //   - "yolo":      auto-approve all tools (--dangerously-skip-permissions)
 //   - "plan":      read-only plan mode with terminal sandbox constraints (--sandbox)
 type Agent struct {
+	nativeModels   nativeModelCache
 	relayClone     bool
 	workDir        string
 	model          string
@@ -245,7 +246,11 @@ func (a *Agent) StartSession(ctx context.Context, sessionID string) (core.AgentS
 	extraEnv := a.commandEnvLocked()
 	a.mu.Unlock()
 
-	session, err := newAntigravitySession(ctx, cmd, extraArgs, workDir, model, mode, sessionID, extraEnv, timeout)
+	routedModel, err := a.routeModel(ctx, model, core.ModelCatalogCommand{Command: cmd, Arguments: extraArgs, WorkDir: workDir, Env: extraEnv})
+	if err != nil {
+		return nil, err
+	}
+	session, err := newAntigravitySession(ctx, cmd, extraArgs, workDir, routedModel, mode, sessionID, extraEnv, timeout)
 	if err != nil {
 		return nil, err
 	}

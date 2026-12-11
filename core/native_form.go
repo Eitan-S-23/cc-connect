@@ -6,15 +6,17 @@ import (
 )
 
 const (
-	MsgNativeFormInvalid MsgKey = "native_form_invalid"
-	MsgNativeFormPending MsgKey = "native_form_pending"
-	MsgNativeFormTimeout MsgKey = "native_form_timeout"
+	MsgNativeFormInvalid        MsgKey = "native_form_invalid"
+	MsgNativeFormPending        MsgKey = "native_form_pending"
+	MsgNativeFormTimeout        MsgKey = "native_form_timeout"
+	MsgNativeFormChatUnverified MsgKey = "native_form_chat_unverified"
 )
 
 var nativeFormMessages = map[MsgKey]map[Language]string{
-	MsgNativeFormInvalid: relayWords("Invalid form data. Reopen the form and try again.", "表单数据无效，请重新打开后再试。", "表單資料無效，請重新開啟後再試。", "フォームの値が無効です。開き直してください。", "Datos de formulario invalidos. Abre el formulario de nuevo."),
-	MsgNativeFormPending: relayWords("Processing; the result will appear here. Do not submit again.", "正在处理，结果会在此显示，请勿重复提交。", "正在處理，結果會在此顯示，請勿重複提交。", "処理中です。結果を待ち、再送しないでください。", "Procesando. Espera el resultado sin volver a enviar."),
-	MsgNativeFormTimeout: relayWords("No result was received for this form. Check task history or the saved draft before retrying; the action may already have been accepted.", "尚未收到此表单的处理结果。请先查看任务记录或已保存草稿，再决定是否重试；操作可能已经受理。", "尚未收到此表單的處理結果。請先查看工作記錄或草稿，再決定是否重試；操作可能已受理。", "結果を受信できませんでした。再試行の前に履歴や下書きを確認してください。受付済みの場合があります。", "No se recibio el resultado. Revisa el historial o borrador antes de reintentar; la accion puede estar aceptada."),
+	MsgNativeFormInvalid:        relayWords("Invalid form data. Reopen the form and try again.", "表单数据无效，请重新打开后再试。", "表單資料無效，請重新開啟後再試。", "フォームの値が無効です。開き直してください。", "Datos de formulario invalidos. Abre el formulario de nuevo."),
+	MsgNativeFormPending:        relayWords("Processing; the result will appear here. Do not submit again.", "正在处理，结果会在此显示，请勿重复提交。", "正在處理，結果會在此顯示，請勿重複提交。", "処理中です。結果を待ち、再送しないでください。", "Procesando. Espera el resultado sin volver a enviar."),
+	MsgNativeFormTimeout:        relayWords("No result was received for this form. Check task history or the saved draft before retrying; the action may already have been accepted.", "尚未收到此表单的处理结果。请先查看任务记录或已保存草稿，再决定是否重试；操作可能已经受理。", "尚未收到此表單的處理結果。請先查看工作記錄或草稿，再決定是否重試；操作可能已受理。", "結果を受信できませんでした。再試行の前に履歴や下書きを確認してください。受付済みの場合があります。", "No se recibio el resultado. Revisa el historial o borrador antes de reintentar; la accion puede estar aceptada."),
+	MsgNativeFormChatUnverified: relayWords("Could not verify this chat with the platform. No action was submitted; retry the same card when the connection is available.", "暂时无法向平台核验当前聊天，未提交操作；连接恢复后可直接重试这张卡片。", "暫時無法向平台核驗目前聊天，未提交操作；連線恢復後可直接重試此卡片。", "チャットを確認できませんでした。操作は送信されていません。接続が復旧したら同じカードで再試行してください。", "No se pudo verificar el chat. No se envio la accion; reintenta la misma tarjeta cuando vuelva la conexion."),
 }
 
 // IsNativeFormCommand is shared by adapters and the engine. Form fields must

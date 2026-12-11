@@ -5,6 +5,8 @@ func relayWords(en, zh, tw, ja, es string) map[Language]string {
 }
 
 var relayManagementMessages = map[MsgKey]map[Language]string{
+	"relay_notice_processed":              relayWords("You have no pending approvals for this notice. Your part was processed or the request ended. Current relationship status is shown below.", "这张通知当前没有需要你审批的项目：你的一侧已处理，或申请已结束。下面显示关系的最新状态。", "此通知目前沒有需要你核准的項目：你的一側已處理，或申請已結束。以下顯示最新狀態。", "この通知に未承認の項目はありません。処理済みまたは終了した申請の現在の状態を表示します。", "No tienes aprobaciones pendientes para este aviso. Tu parte se proceso o la solicitud termino; abajo se muestra su estado actual."),
+	"relay_notice_waiting_other":          relayWords("Your part is confirmed; waiting for the other side or synchronization.", "你的一侧已确认，等待对方处理或状态同步。", "你的一側已確認，等待對方處理或狀態同步。", "自分側は確認済みです。相手側の処理または同期を待っています。", "Tu parte esta confirmada; esperando a la otra parte o la sincronizacion."),
 	"relay_cancel":                        relayWords("Cancel", "取消", "取消", "キャンセル", "Cancelar"),
 	"relay_access_role":                   relayWords("Access role", "访问角色", "存取角色", "アクセス権限", "Rol de acceso"),
 	"relay_source_path_hint":              relayWords("This task mentions an absolute machine path. A path on the sender's instance is not automatically available here. Ask for target + share + relative path, or an explicitly authorized input attachment; do not guess or upload directories.", "任务包含机器绝对路径。发起实例的路径不代表当前实例可直接访问；请使用目标项目@实例、共享名和相对路径，或明确授权的输入附件，不要猜目录或擅自上传。", "任務含機器絕對路徑，不代表本實例可讀；請使用目標、共享名及相對路徑，或明確授權的附件。", "送信元の絶対パスはこの接続先で利用できるとは限りません。対象・共有名・相対パスか承認済み添付を指定してください。", "Una ruta absoluta del remitente no esta disponible aqui automaticamente. Solicita destino, recurso y ruta relativa o un adjunto autorizado; no adivines ni subas directorios."),

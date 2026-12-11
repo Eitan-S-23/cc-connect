@@ -297,10 +297,11 @@ type RoleConfig struct {
 
 // RelayConfig controls bot-to-bot relay behavior.
 type RelayConfig struct {
-	InstanceAdmins []RelayInstanceAdmin `toml:"instance_admins,omitempty"`
-	Live           bool                 `toml:"live,omitempty"`       // instance-wide idle-only dispatch into the target's registered private chat
-	TimeoutSecs    *int                 `toml:"timeout_secs"`         // max seconds to wait for relay response; 0 = disabled; default 120
-	Visibility     string               `toml:"visibility,omitempty"` // "full" (default), "summary", or "none" for group visibility echoes
+	ApprovalReminderHours int                  `toml:"approval_reminder_hours,omitempty"` // default 24; only a new request triggers a reminder
+	InstanceAdmins        []RelayInstanceAdmin `toml:"instance_admins,omitempty"`
+	Live                  bool                 `toml:"live,omitempty"`       // instance-wide idle-only dispatch into the target's registered private chat
+	TimeoutSecs           *int                 `toml:"timeout_secs"`         // max seconds to wait for relay response; 0 = disabled; default 120
+	Visibility            string               `toml:"visibility,omitempty"` // "full" (default), "summary", or "none" for group visibility echoes
 }
 
 type RelayInstanceAdmin struct {

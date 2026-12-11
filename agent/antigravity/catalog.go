@@ -26,6 +26,7 @@ func (a *Agent) ModelCatalogKey() string {
 var agyModelLine = regexp.MustCompile(`^([a-zA-Z0-9][a-zA-Z0-9._/-]*)(?:\t+| {2,})([^\r\n]+)$`)
 
 func (a *Agent) RefreshModels(ctx context.Context) ([]core.ModelOption, error) {
+	a.invalidateNativeModels()
 	a.mu.RLock()
 	command := a.catalogCommandLocked()
 	a.mu.RUnlock()
@@ -90,7 +91,11 @@ func (a *Agent) RefreshReasoningEfforts(ctx context.Context) error {
 	a.mu.RLock()
 	model, command := a.effectiveModelLocked(), a.catalogCommandLocked()
 	a.mu.RUnlock()
-	levels, err := queryEffortLevels(ctx, command, model)
+	routed, err := a.routeModel(ctx, model, command)
+	if err != nil {
+		return err
+	}
+	levels, err := queryEffortLevels(ctx, command, routed)
 	if err != nil {
 		return err
 	}
@@ -234,7 +239,12 @@ func (a *Agent) turnEffort(ctx context.Context, model string) string {
 	a.mu.RUnlock()
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if _, err := probeEffort(ctx, command, model, effort); err != nil {
+	routed, err := a.routeModel(ctx, model, command)
+	if err != nil {
+		slog.Warn("antigravity: cannot verify reasoning model route", "error", err)
+		return ""
+	}
+	if _, err := probeEffort(ctx, command, routed, effort); err != nil {
 		slog.Warn("antigravity: could not verify saved reasoning effort; using CLI default", "error", err)
 		return ""
 	}

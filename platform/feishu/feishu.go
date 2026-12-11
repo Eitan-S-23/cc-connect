@@ -135,6 +135,7 @@ type replyContext struct {
 type Platform struct {
 	privateChatMu              sync.RWMutex
 	privateChats               map[string]bool
+	privateChatLookups         map[string]chan struct{}
 	mu                         sync.RWMutex
 	platformName               string
 	domain                     string

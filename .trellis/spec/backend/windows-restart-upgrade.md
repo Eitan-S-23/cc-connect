@@ -30,6 +30,14 @@
   to report an activation failure. Migration fixtures must bind to the real task
   and live process ancestry before stopping it.
 - Preserve Unix/standalone behavior and release-first deployment gates.
+- Upgrade/restart requests record the initiating project as well as its exact
+  platform/chat. Startup uses `QueueRestartNotification`, leaving a durable
+  receipt instead of consuming it before delivery. Legacy requests require one
+  matching saved route; ambiguous or missing routes never broadcast to all Apps.
+  Wait for that project's platform readiness, persist bounded attempts, and use
+  a stable delivery ID on durable platforms. Preserve unconfirmed failures for
+  diagnostics; a completed receipt never replays on the next boot. Notification
+  failure never prevents activation or rollback startup.
 - See `docs/windows-restart-upgrade.md` for bootstrap maintenance and limitations.
 
 ## Scenario: The old Windows supervisor hands off a restart
