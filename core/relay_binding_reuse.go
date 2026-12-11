@@ -75,6 +75,12 @@ func (rm *RelayManager) tryReuseBinding(ctx context.Context, edge relayManagedEd
 					return errors.New("relay: existing binding changed during reuse")
 				}
 				current.State, current.Reused, current.ReuseChecked = "ready", true, true
+				if current.Submitted && current.SentNode == current.Intent.Target.Node && current.Intent.Target.Node != rm.tasks.Node {
+					// Retire only this redundant receiver proposal/grant. The
+					// existing effective binding keeps its original identity.
+					current.CancelPending = true
+					current.Next = time.Time{}
+				}
 				owner := *old.SourceOwner
 				current.SourceOwner = &owner
 				current.Problem = ""

@@ -773,6 +773,17 @@ func (rm *RelayManager) advanceBindingEdge(ctx context.Context, e relayManagedEd
 			return err
 		}
 	}
+	if i.Source.Node == rm.tasks.Node && e.SourceOwner != nil && rm.bindingSourceSnapshot(e) != e.SourceSnapshot {
+		// An equivalent intent may have completed after this request's initial
+		// reuse check. Reconcile it instead of asking both sides again.
+		reused, err := rm.tryReuseBinding(ctx, e)
+		if err != nil {
+			return err
+		}
+		if reused {
+			return nil
+		}
+	}
 	if i.Source.Node != rm.tasks.Node && i.Target.Node == rm.tasks.Node && !e.TargetReady && (e.Origin != rm.tasks.Node || e.TargetRequested) {
 		if e.TargetOwner == nil {
 			return nil

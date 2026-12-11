@@ -139,7 +139,7 @@ func SaveRestartNotify(dataDir string, req RestartRequest) error {
 		return err
 	}
 	temporary := file.Name()
-	defer os.Remove(temporary)
+	defer func() { _ = os.Remove(temporary) }()
 	if _, err = file.Write(data); err != nil {
 		_ = file.Close()
 		return err

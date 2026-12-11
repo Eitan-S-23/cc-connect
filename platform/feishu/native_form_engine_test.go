@@ -158,7 +158,13 @@ func TestRelayNativeFormEngine_SelectionRefreshPreviewAndBindingRemoval(t *testi
 	if len(selected) != 1 {
 		t.Fatal("existing binding was not preselected")
 	}
-	for _, action := range []string{"select-refresh", "select-filter", "select-refresh"} {
+	if nativeFormFind(card, func(item map[string]any) bool {
+		value, _ := item["value"].(map[string]any)
+		return value["action"] == "cmd:/relay manage select-filter"
+	}) != nil {
+		t.Fatal("redundant filter action remains visible beside native project search")
+	}
+	for _, action := range []string{"select-refresh", "select-refresh"} {
 		response := f.click(t, card, "/relay manage "+action, map[string]any{"projects": selected})
 		if response.Card == nil {
 			t.Fatalf("navigation failed: %+v", response.Toast)

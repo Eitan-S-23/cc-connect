@@ -67,6 +67,25 @@ func TestRelayApprovalsGroupDuplicateScopesWithoutCombiningPermissions(t *testin
 			t.Fatal("approval leaked into another permission scope")
 		}
 	}
+	for range 3 {
+		f.rm.pollBindingEdges()
+	}
+	state, _ = f.rm.managementSnapshot()
+	ready, reused := 0, 0
+	for _, edge := range state.Edges {
+		if edge.Intent.Preset != RelayFullAccess {
+			continue
+		}
+		if edge.State == "ready" {
+			ready++
+		}
+		if edge.Reused {
+			reused++
+		}
+	}
+	if ready != 2 || reused != 1 || len(f.rm.selectionBindings(a)) != 1 {
+		t.Fatal("duplicate approved scopes did not converge to one actual binding", ready, reused)
+	}
 }
 
 func TestRelayAddingLocalProjectPreservesOldReverseAndShowsMissingInbox(t *testing.T) {

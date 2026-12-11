@@ -204,6 +204,8 @@ func TestRelayWorkflowReuseBothDirectionsWithoutRepeatingApproval(t *testing.T) 
 		t.Fatal("reuse replaced the original bindings")
 	}
 	// A changed permission is a new request, never borrowed old consent.
+	f.a.agent = &batchExecutionAgent{started: make(chan *liveTestSession, 1)}
+	f.b.agent = &batchExecutionAgent{started: make(chan *liveTestSession, 1)}
 	changed, err := f.rm.createBindingBatch(a, []relayProjectRef{{Node: f.rm.tasks.Node, Project: "b"}}, "both", RelayReadOnly)
 	if err != nil {
 		t.Fatal(err)
@@ -390,8 +392,8 @@ func TestRelayWorkflowBulkApprovalCannotApproveAnotherProject(t *testing.T) {
 	state, _ := f.rm.managementSnapshot()
 	for _, id := range batch.Edges {
 		edge := state.Edges[id]
-		if edge.Intent.Source.Project == "b" && edge.TargetOwner != nil {
-			t.Fatal("bulk source approval invented receiver consent")
+		if edge.Intent.Source.Project == "b" && (edge.TargetOwner == nil || *edge.TargetOwner != a || !edge.Intent.ReceiverOffered) {
+			t.Fatal("initiator's receiver offer was lost or attributed to the other project's approval")
 		}
 	}
 }
