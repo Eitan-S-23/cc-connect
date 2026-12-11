@@ -3,6 +3,7 @@ package antigravity
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -16,6 +17,135 @@ import (
 	"github.com/chenhg5/cc-connect/core"
 	"github.com/chenhg5/cc-connect/tests/testcli"
 )
+
+func TestResolveAgyHomeDirUsesProjectEnvironment(t *testing.T) {
+	daemonHome := t.TempDir()
+	projectHome := t.TempDir()
+	t.Setenv("HOME", daemonHome)
+	t.Setenv("USERPROFILE", daemonHome)
+
+	got, err := resolveAgyHomeDir([]string{"HOME=" + projectHome})
+	if err != nil {
+		t.Fatalf("resolveAgyHomeDir: %v", err)
+	}
+	if got != projectHome {
+		t.Fatalf("resolved home = %q, want project home %q", got, projectHome)
+	}
+
+	got, err = resolveAgyHomeDir([]string{"HOME=old", "HOME=" + projectHome})
+	if err != nil {
+		t.Fatalf("resolveAgyHomeDir with override: %v", err)
+	}
+	if got != projectHome {
+		t.Fatalf("resolved overridden home = %q, want %q", got, projectHome)
+	}
+}
+
+func TestAntigravitySession_PermissionBridgeUsesConfiguredHome(t *testing.T) {
+	daemonHome := t.TempDir()
+	projectHome := t.TempDir()
+	t.Setenv("HOME", daemonHome)
+	t.Setenv("USERPROFILE", daemonHome)
+	projectGemini := filepath.Join(projectHome, ".gemini")
+	if err := os.MkdirAll(projectGemini, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	projectEnv := filepath.Join(projectGemini, ".env")
+	if err := os.WriteFile(projectEnv, []byte("GEMINI_MODEL=project-only\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := newAntigravitySession(context.Background(), "agy", nil, t.TempDir(), "", "default", "", []string{
+		"HOME=" + projectHome,
+		"USERPROFILE=" + projectHome,
+	}, 0)
+	if err != nil {
+		t.Fatalf("newAntigravitySession: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	if s.permissionBridge == nil {
+		t.Fatal("permission bridge = nil")
+	}
+	projectTemp := filepath.Join(projectGemini, "tmp")
+	rel, err := filepath.Rel(projectTemp, s.permissionBridge.rootDir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		t.Fatalf("permission bridge root %q is outside project HOME %q: %v", s.permissionBridge.rootDir, projectTemp, err)
+	}
+	if _, err := os.Stat(filepath.Join(s.permissionBridge.AgyConfigDir(), ".env")); err != nil {
+		t.Fatalf("Agy overlay does not expose project HOME config: %v", err)
+	}
+}
+
+func TestAgyProjectSessionManagementUsesIsolatedHome(t *testing.T) {
+	daemonHome := t.TempDir()
+	projectHome := t.TempDir()
+	t.Setenv("HOME", daemonHome)
+	t.Setenv("USERPROFILE", daemonHome)
+	workDir := filepath.Join(t.TempDir(), "agy4")
+	if err := os.MkdirAll(workDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	projectSession := writeAgySessionFixture(t, projectHome, workDir, "project-session", "project prompt")
+	daemonSession := writeAgySessionFixture(t, daemonHome, workDir, "daemon-session", "unrelated prompt")
+	a := &Agent{
+		workDir:   workDir,
+		configEnv: []string{"HOME=" + projectHome, "USERPROFILE=" + projectHome},
+	}
+
+	sessions, err := a.ListSessions(context.Background())
+	if err != nil {
+		t.Fatalf("ListSessions: %v", err)
+	}
+	if len(sessions) != 1 || sessions[0].ID != "project-session" {
+		t.Fatalf("ListSessions() = %+v, want only project-session", sessions)
+	}
+	if got, want := a.GlobalMemoryFile(), filepath.Join(projectHome, ".gemini", "GEMINI.md"); got != want {
+		t.Fatalf("GlobalMemoryFile() = %q, want %q", got, want)
+	}
+	if got, want := a.CommandDirs()[1], filepath.Join(projectHome, ".gemini", "commands"); got != want {
+		t.Fatalf("global command directory = %q, want %q", got, want)
+	}
+	if got, want := a.SkillDirs()[1], filepath.Join(projectHome, ".gemini", "skills"); got != want {
+		t.Fatalf("global skill directory = %q, want %q", got, want)
+	}
+
+	if err := a.DeleteSession(context.Background(), "project-session"); err != nil {
+		t.Fatalf("DeleteSession(project-session): %v", err)
+	}
+	if _, err := os.Stat(projectSession); !os.IsNotExist(err) {
+		t.Fatalf("project session remains after deletion: %v", err)
+	}
+	if _, err := os.Stat(daemonSession); err != nil {
+		t.Fatalf("unrelated daemon session was changed: %v", err)
+	}
+}
+
+func writeAgySessionFixture(t *testing.T, homeDir, workDir, sessionID, prompt string) string {
+	t.Helper()
+	projectDir, err := filepath.Abs(workDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slug := slugify(filepath.Base(projectDir))
+	chatsDir := filepath.Join(homeDir, ".gemini", "tmp", slug, "chats")
+	if err := os.MkdirAll(chatsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(chatsDir, sessionID+".jsonl")
+	header, err := json.Marshal(sessionFile{SessionID: sessionID, ProjectHash: "fixture", StartTime: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	message, err := json.Marshal(sessionLine{Type: "user", Content: []sessionMessagePart{{Text: prompt}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(append(header, '\n'), append(message, '\n')...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
 
 func TestSlugify(t *testing.T) {
 	tests := []struct {

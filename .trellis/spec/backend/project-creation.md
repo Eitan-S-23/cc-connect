@@ -20,6 +20,11 @@ home/cache/workspace. Validate every runtime descendant before creating paths,
 including existing links and broken links. Reasonix requires a distinct service
 endpoint; tmux uses a separate auto-created session.
 
+Adapters must use the project's configured runtime home for authentication
+profiles, permission overlays and session discovery. Provider/model copying
+must remain sufficient for API-key based operation when supported; personal
+OAuth state is never copied from the template.
+
 Preview contains the exact names, count and editable per-item settings. Nothing
 is registered before confirmation. Each App has a fresh device authorization;
 only after approval is durably saved may the next item begin. Persist encrypted

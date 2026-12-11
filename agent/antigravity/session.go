@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -69,7 +70,12 @@ func newAntigravitySession(ctx context.Context, cmd string, extraArgs []string, 
 	as.alive.Store(true)
 
 	if mode == "default" {
-		bridge, err := newAgyPermissionBridge(sessionCtx, as.events)
+		homeDir, err := resolveAgyHomeDir(extraEnv)
+		if err != nil {
+			cancel()
+			return nil, fmt.Errorf("antigravity: resolve session home: %w", err)
+		}
+		bridge, err := newAgyPermissionBridge(sessionCtx, as.events, homeDir)
 		if err != nil {
 			cancel()
 			return nil, fmt.Errorf("antigravity: initialize permission bridge: %w", err)
@@ -82,6 +88,22 @@ func newAntigravitySession(ctx context.Context, cmd string, extraArgs []string, 
 	}
 
 	return as, nil
+}
+
+func resolveAgyHomeDir(extraEnv []string) (string, error) {
+	keys := []string{"HOME", "USERPROFILE"}
+	if runtime.GOOS == "windows" {
+		keys = []string{"USERPROFILE", "HOME"}
+	}
+	for _, key := range keys {
+		for i := len(extraEnv) - 1; i >= 0; i-- {
+			name, value, ok := strings.Cut(extraEnv[i], "=")
+			if ok && strings.EqualFold(name, key) && strings.TrimSpace(value) != "" {
+				return value, nil
+			}
+		}
+	}
+	return os.UserHomeDir()
 }
 
 func (as *antigravitySession) Send(prompt string, messageID string, images []core.ImageAttachment, files []core.FileAttachment) error {

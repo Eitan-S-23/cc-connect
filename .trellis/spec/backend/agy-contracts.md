@@ -53,6 +53,14 @@ for the default regressions.
 - Full-access relay clones retain provider/model/effort and reject resume wrapper
   arguments; StartSession ignores the normal inbox's conversation ID. Daily mode
   stays unchanged. Plan mode is not advertised as an enforced readonly sandbox.
+- Resolve the effective `HOME`/`USERPROFILE` from the same ordered project,
+  provider and session environment used to launch Agy. Use that home for the
+  permission-hook config overlay, session registry/list/delete paths, global
+  memory, commands and skills. An isolated project must never fall back to the
+  daemon user's `.gemini` profile for these operations. Project creation copies
+  Provider/model settings but does not copy personal OAuth credentials; Agy
+  authentication must come from the new project's own Provider environment or
+  an explicit login in that project home.
 
 | Condition | Required result |
 | --- | --- |

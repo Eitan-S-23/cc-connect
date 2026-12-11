@@ -242,9 +242,7 @@ func (a *Agent) StartSession(ctx context.Context, sessionID string) (core.AgentS
 	extraArgs := append([]string{}, a.cliExtraArgs...)
 	workDir := a.workDir
 	timeout := a.timeout
-	extraEnv := append([]string(nil), a.configEnv...)
-	extraEnv = append(extraEnv, a.providerEnvLocked()...)
-	extraEnv = append(extraEnv, a.sessionEnv...)
+	extraEnv := a.commandEnvLocked()
 	a.mu.Unlock()
 
 	session, err := newAntigravitySession(ctx, cmd, extraArgs, workDir, model, mode, sessionID, extraEnv, timeout)
@@ -256,15 +254,25 @@ func (a *Agent) StartSession(ctx context.Context, sessionID string) (core.AgentS
 }
 
 func (a *Agent) ListSessions(_ context.Context) ([]core.AgentSessionInfo, error) {
-	return listAntigravitySessions(a.workDir)
+	a.mu.RLock()
+	workDir := a.workDir
+	homeDir, err := a.homeDirLocked()
+	a.mu.RUnlock()
+	if err != nil {
+		return nil, fmt.Errorf("antigravity: cannot determine session home: %w", err)
+	}
+	return listAntigravitySessions(workDir, homeDir)
 }
 
 func (a *Agent) DeleteSession(_ context.Context, sessionID string) error {
-	homeDir, err := os.UserHomeDir()
+	a.mu.RLock()
+	workDir := a.workDir
+	homeDir, err := a.homeDirLocked()
+	a.mu.RUnlock()
 	if err != nil {
-		return fmt.Errorf("antigravity: cannot determine home dir: %w", err)
+		return fmt.Errorf("antigravity: cannot determine session home: %w", err)
 	}
-	chatsDir := filepath.Join(homeDir, ".gemini", "tmp", antigravityProjectSlug(a.workDir), "chats")
+	chatsDir := filepath.Join(homeDir, ".gemini", "tmp", antigravityProjectSlug(workDir, homeDir), "chats")
 	entries, err := os.ReadDir(chatsDir)
 	if err != nil {
 		return fmt.Errorf("session file not found: %s", sessionID)
@@ -323,25 +331,33 @@ func (a *Agent) PermissionModes() []core.PermissionModeInfo {
 }
 
 func (a *Agent) CommandDirs() []string {
-	absDir, err := filepath.Abs(a.workDir)
+	a.mu.RLock()
+	workDir := a.workDir
+	homeDir, homeErr := a.homeDirLocked()
+	a.mu.RUnlock()
+	absDir, err := filepath.Abs(workDir)
 	if err != nil {
-		absDir = a.workDir
+		absDir = workDir
 	}
 	dirs := []string{filepath.Join(absDir, ".gemini", "commands")}
-	if home, err := os.UserHomeDir(); err == nil {
-		dirs = append(dirs, filepath.Join(home, ".gemini", "commands"))
+	if homeErr == nil {
+		dirs = append(dirs, filepath.Join(homeDir, ".gemini", "commands"))
 	}
 	return dirs
 }
 
 func (a *Agent) SkillDirs() []string {
-	absDir, err := filepath.Abs(a.workDir)
+	a.mu.RLock()
+	workDir := a.workDir
+	homeDir, homeErr := a.homeDirLocked()
+	a.mu.RUnlock()
+	absDir, err := filepath.Abs(workDir)
 	if err != nil {
-		absDir = a.workDir
+		absDir = workDir
 	}
 	dirs := []string{filepath.Join(absDir, ".gemini", "skills")}
-	if home, err := os.UserHomeDir(); err == nil {
-		dirs = append(dirs, filepath.Join(home, ".gemini", "skills"))
+	if homeErr == nil {
+		dirs = append(dirs, filepath.Join(homeDir, ".gemini", "skills"))
 	}
 	return dirs
 }
@@ -349,6 +365,8 @@ func (a *Agent) SkillDirs() []string {
 func (a *Agent) CompressCommand() string { return "" }
 
 func (a *Agent) ProjectMemoryFile() string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	absDir, err := filepath.Abs(a.workDir)
 	if err != nil {
 		absDir = a.workDir
@@ -357,11 +375,23 @@ func (a *Agent) ProjectMemoryFile() string {
 }
 
 func (a *Agent) GlobalMemoryFile() string {
-	homeDir, err := os.UserHomeDir()
+	a.mu.RLock()
+	homeDir, err := a.homeDirLocked()
+	a.mu.RUnlock()
 	if err != nil {
 		return ""
 	}
 	return filepath.Join(homeDir, ".gemini", "GEMINI.md")
+}
+
+func (a *Agent) homeDirLocked() (string, error) {
+	return resolveAgyHomeDir(a.commandEnvLocked())
+}
+
+func (a *Agent) commandEnvLocked() []string {
+	env := append([]string(nil), a.configEnv...)
+	env = append(env, a.providerEnvLocked()...)
+	return append(env, a.sessionEnv...)
 }
 
 func (a *Agent) SetProviders(providers []core.ProviderConfig) {
@@ -424,15 +454,10 @@ func (a *Agent) providerEnvLocked() []string {
 	return env
 }
 
-func antigravityProjectSlug(workDir string) string {
+func antigravityProjectSlug(workDir, homeDir string) string {
 	abs, err := filepath.Abs(workDir)
 	if err != nil {
 		abs = workDir
-	}
-
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		return slugify(filepath.Base(abs))
 	}
 
 	data, err := os.ReadFile(filepath.Join(homeDir, ".gemini", "projects.json"))
@@ -492,13 +517,8 @@ type sessionLine struct {
 	} `json:"$set"`
 }
 
-func listAntigravitySessions(workDir string) ([]core.AgentSessionInfo, error) {
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		return nil, fmt.Errorf("antigravity: cannot determine home dir: %w", err)
-	}
-
-	slug := antigravityProjectSlug(workDir)
+func listAntigravitySessions(workDir, homeDir string) ([]core.AgentSessionInfo, error) {
+	slug := antigravityProjectSlug(workDir, homeDir)
 	chatsDir := filepath.Join(homeDir, ".gemini", "tmp", slug, "chats")
 
 	entries, err := os.ReadDir(chatsDir)

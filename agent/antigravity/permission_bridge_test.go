@@ -15,13 +15,24 @@ import (
 )
 
 func TestAgyPermissionBridgePreservesHooksAndRelaysDecisions(t *testing.T) {
+	daemonHome := t.TempDir()
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
-	t.Setenv("USERPROFILE", homeDir)
+	t.Setenv("HOME", daemonHome)
+	t.Setenv("USERPROFILE", daemonHome)
+	if err := os.MkdirAll(filepath.Join(daemonHome, ".gemini", "config"), 0o700); err != nil {
+		t.Fatalf("MkdirAll daemon config: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(daemonHome, ".gemini", ".env"), []byte("GEMINI_MODEL=daemon-model\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile daemon env: %v", err)
+	}
 
 	realConfigDir := filepath.Join(homeDir, ".gemini", "config")
 	if err := os.MkdirAll(realConfigDir, 0o700); err != nil {
 		t.Fatalf("MkdirAll config: %v", err)
+	}
+	projectEnv := filepath.Join(homeDir, ".gemini", ".env")
+	if err := os.WriteFile(projectEnv, []byte("GEMINI_MODEL=project-model\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile project env: %v", err)
 	}
 	originalHooks := []byte(`{
   "existing-hook": {
@@ -39,7 +50,7 @@ func TestAgyPermissionBridgePreservesHooksAndRelaysDecisions(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	events := make(chan core.Event, 4)
-	bridge, err := newAgyPermissionBridge(ctx, events)
+	bridge, err := newAgyPermissionBridge(ctx, events, homeDir)
 	if err != nil {
 		t.Fatalf("newAgyPermissionBridge: %v", err)
 	}
@@ -56,6 +67,16 @@ func TestAgyPermissionBridgePreservesHooksAndRelaysDecisions(t *testing.T) {
 		t.Fatalf("Readlink preserved config: %v", err)
 	} else if target != filepath.Join(realConfigDir, "keep.json") {
 		t.Fatalf("preserved config target = %q", target)
+	}
+	if target, err := os.Readlink(filepath.Join(bridge.AgyConfigDir(), ".env")); err != nil {
+		t.Fatalf("Readlink project env: %v", err)
+	} else if target != projectEnv {
+		t.Fatalf("project env target = %q, want %q", target, projectEnv)
+	}
+	if got, err := os.ReadFile(filepath.Join(daemonHome, ".gemini", ".env")); err != nil {
+		t.Fatalf("ReadFile daemon env: %v", err)
+	} else if string(got) != "GEMINI_MODEL=daemon-model\n" {
+		t.Fatalf("daemon env changed: %q", got)
 	}
 
 	var overlayHooks map[string]json.RawMessage

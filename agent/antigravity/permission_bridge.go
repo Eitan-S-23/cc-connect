@@ -48,15 +48,28 @@ type agyPermissionBridge struct {
 	wg        sync.WaitGroup
 }
 
-func newAgyPermissionBridge(ctx context.Context, events chan<- core.Event) (*agyPermissionBridge, error) {
+func newAgyPermissionBridge(ctx context.Context, events chan<- core.Event, homeDir string) (*agyPermissionBridge, error) {
 	bridgeCtx, cancel := context.WithCancel(ctx)
-	rootDir, err := os.MkdirTemp("", "cc-connect-agy-permission-")
+	if homeDir == "" {
+		var err error
+		homeDir, err = os.UserHomeDir()
+		if err != nil {
+			cancel()
+			return nil, fmt.Errorf("resolve home directory for Agy permission bridge: %w", err)
+		}
+	}
+	tempRoot := filepath.Join(homeDir, ".gemini", "tmp")
+	if err := os.MkdirAll(tempRoot, 0o700); err != nil {
+		cancel()
+		return nil, fmt.Errorf("create Agy permission temporary directory: %w", err)
+	}
+	rootDir, err := os.MkdirTemp(tempRoot, "cc-connect-agy-permission-")
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("create permission bridge directory: %w", err)
 	}
 
-	configDir, err := createAgyConfigOverlay(rootDir)
+	configDir, err := createAgyConfigOverlay(rootDir, homeDir)
 	if err != nil {
 		cancel()
 		_ = os.RemoveAll(rootDir)
@@ -94,11 +107,7 @@ func newAgyPermissionBridge(ctx context.Context, events chan<- core.Event) (*agy
 	return bridge, nil
 }
 
-func createAgyConfigOverlay(rootDir string) (string, error) {
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("resolve home directory for Agy permission bridge: %w", err)
-	}
+func createAgyConfigOverlay(rootDir, homeDir string) (string, error) {
 	// Antigravity currently stores its CLI state under .gemini and exposes it
 	// through the --gemini_dir compatibility flag.
 	realConfigRoot := filepath.Join(homeDir, ".gemini")

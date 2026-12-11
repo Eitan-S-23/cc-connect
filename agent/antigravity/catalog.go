@@ -14,9 +14,7 @@ import (
 )
 
 func (a *Agent) catalogCommandLocked() core.ModelCatalogCommand {
-	env := append([]string(nil), a.configEnv...)
-	env = append(env, a.providerEnvLocked()...)
-	return core.ModelCatalogCommand{Command: a.cmd, Arguments: a.cliExtraArgs, WorkDir: a.workDir, Env: append(env, a.sessionEnv...)}
+	return core.ModelCatalogCommand{Command: a.cmd, Arguments: a.cliExtraArgs, WorkDir: a.workDir, Env: a.commandEnvLocked()}
 }
 
 func (a *Agent) ModelCatalogKey() string {
