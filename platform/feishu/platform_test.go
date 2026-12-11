@@ -800,6 +800,9 @@ func TestLark_GroupReplyAllWithThreadIsolationUsesRootSessionKeyWithoutMention(t
 	senderType := "user"
 	content := `{"text":"hello from group root"}`
 	createText := strconv.FormatInt(time.Now().UnixMilli(), 10)
+	// Routing must not wait for display-name requests using fixture credentials.
+	ip.userNameCache.Store(openID, "Fixture user")
+	ip.chatNameCache.Store(chatID, "Fixture group")
 
 	msgCh := make(chan *core.Message, 1)
 	ip.handler = func(_ core.Platform, msg *core.Message) {
