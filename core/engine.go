@@ -16581,12 +16581,7 @@ func (e *Engine) finishUpgrade(p Platform, msg *Message, tag string) {
 
 	// Auto-restart to apply the update
 	select {
-	case RestartCh <- RestartRequest{
-		Project:       e.name,
-		SessionKey:    msg.SessionKey,
-		Platform:      p.Name(),
-		TargetVersion: tag,
-	}:
+	case RestartCh <- e.restartRequest(p, msg, tag):
 	default:
 	}
 }
@@ -16614,11 +16609,7 @@ func (e *Engine) cmdRestart(p Platform, msg *Message) bool {
 	}
 	e.reply(p, msg.ReplyCtx, e.i18n.T(MsgRestarting))
 	select {
-	case RestartCh <- RestartRequest{
-		Project:    e.name,
-		SessionKey: msg.SessionKey,
-		Platform:   p.Name(),
-	}:
+	case RestartCh <- e.restartRequest(p, msg, ""):
 		return true
 	default:
 		return false

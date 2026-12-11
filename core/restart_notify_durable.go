@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,6 +17,26 @@ import (
 
 var restartDeliveryMu sync.Mutex
 var restartDeliveries = map[string]bool{}
+
+func (e *Engine) restartRequest(p Platform, msg *Message, tag string) RestartRequest {
+	req := RestartRequest{Project: e.name, Platform: p.Name(), SessionKey: msg.SessionKey, TargetVersion: tag}
+	// An authenticated gateway may operate on an existing native chat. Use
+	// only that exact saved route, never the first active project or chat.
+	platform, _, ok := strings.Cut(msg.SessionKey, ":")
+	if !ok || platform == p.Name() || !e.isAdmin(msg.UserID) || e.sessions == nil || len(e.sessions.ListSessions(msg.SessionKey)) == 0 {
+		return req
+	}
+	actual := e.platformForName(platform)
+	if actual == nil {
+		return req
+	}
+	if route, ok := actual.(ReplyContextReconstructor); ok {
+		if _, err := route.ReconstructReplyCtx(msg.SessionKey); err == nil {
+			req.Platform = actual.Name()
+		}
+	}
+	return req
+}
 
 // QueueRestartNotification retains the receipt across crashes and chooses one
 // exact initiating project. A legacy request requires unique saved-route proof.

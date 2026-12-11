@@ -72,3 +72,23 @@ func TestRestartNotifyDurableRejectsAmbiguousLegacyRoute(t *testing.T) {
 		t.Fatal("unroutable metadata was discarded")
 	}
 }
+
+func TestRestartNotifyGatewayKeepsOnlyExactSavedNativeRoute(t *testing.T) {
+	f := newLiveFixture(t)
+	a, _ := workflowOwners(f)
+	gateway := &restartNotifyStub{name: "gateway"}
+	msg := &Message{SessionKey: a.Session, UserID: a.User}
+	req := f.a.restartRequest(gateway, msg, "fork-v1.5.1-beta.36")
+	if req.Project != "a" || req.Platform != "test" || req.SessionKey != a.Session {
+		t.Fatal("native request lost the actual saved initiating chat", req.Platform)
+	}
+	msg.SessionKey = "test:unknown:admin"
+	if req = f.a.restartRequest(gateway, msg, ""); req.Platform != "gateway" {
+		t.Fatal("unknown gateway session guessed another native chat")
+	}
+	msg.SessionKey = a.Session
+	msg.UserID = "guest"
+	if req = f.a.restartRequest(gateway, msg, ""); req.Platform != "gateway" {
+		t.Fatal("unverified gateway actor selected a native notification route")
+	}
+}
