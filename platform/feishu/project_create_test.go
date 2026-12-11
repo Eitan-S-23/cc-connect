@@ -122,4 +122,36 @@ func TestProjectCreationNativeFormEngineFiltersTemplatesEditsAndAuthorizesBatch(
 	if strings.Count(string(data), "native-creation-secret") != 2 || !strings.Contains(string(data), "override-model") || registrar.calls.Load() != 2 {
 		t.Fatal("batch save repeated or lost settings")
 	}
+	batchID := strings.TrimPrefix(action, "/project confirm ")
+	var restartCard map[string]any
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+		restartCard = f.command(t, "/project status "+batchID)
+		if nativeFormFind(restartCard, func(v map[string]any) bool {
+			value, _ := v["value"].(map[string]any)
+			return value["action"] == "cmd:/project restart-confirm "+batchID
+		}) != nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if nativeFormFind(restartCard, func(v map[string]any) bool {
+		value, _ := v["value"].(map[string]any)
+		return value["action"] == "cmd:/project restart-confirm "+batchID
+	}) == nil {
+		t.Fatal("completed native batch did not offer restart confirmation")
+	}
+	response := f.click(t, restartCard, "/project restart-cancel "+batchID, nil)
+	cancelledJSON, _ := json.Marshal(response.Card)
+	if response.Card == nil || !strings.Contains(string(cancelledJSON), "Immediate restart cancelled") {
+		t.Fatal("native restart cancellation did not preserve pending activation")
+	}
+	response = f.click(t, restartCard, "/project restart-confirm "+batchID, nil)
+	cancelledJSON, _ = json.Marshal(response.Card)
+	if response.Card == nil || !strings.Contains(string(cancelledJSON), "Immediate restart cancelled") {
+		t.Fatal("old confirmation overrode the saved cancellation")
+	}
+	after, _ := os.ReadFile(config.ConfigPath)
+	if string(after) != string(data) || registrar.calls.Load() != 2 {
+		t.Fatal("restart prompt changed the saved batch or repeated registration")
+	}
 }
