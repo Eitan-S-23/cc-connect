@@ -285,48 +285,52 @@ func (as *antigravitySession) readLoop(ctx context.Context, cancel context.Cance
 	lastStdoutAt.Store(time.Now().UnixNano())
 
 	stderrDone := make(chan struct{})
-	go func() {
-		defer close(stderrDone)
-		scanner := bufio.NewScanner(stderrPipe)
-		scanner.Buffer(make([]byte, 0, 16*1024), 512*1024)
-		for scanner.Scan() {
-			line := scanner.Text()
-			stderrMu.Lock()
-			if stderrBuf.Len() > 0 {
-				stderrBuf.WriteByte('\n')
-			}
-			stderrBuf.WriteString(line)
-			stderrMu.Unlock()
+	if _, isBuf := stderrPipe.(*bytes.Buffer); isBuf {
+		close(stderrDone)
+	} else {
+		go func() {
+			defer close(stderrDone)
+			scanner := bufio.NewScanner(stderrPipe)
+			scanner.Buffer(make([]byte, 0, 16*1024), 512*1024)
+			for scanner.Scan() {
+				line := scanner.Text()
+				stderrMu.Lock()
+				if stderrBuf.Len() > 0 {
+					stderrBuf.WriteByte('\n')
+				}
+				stderrBuf.WriteString(line)
+				stderrMu.Unlock()
 
-			if isRootAgentIdleBackgroundLine(line) && bgIdleGracePeriod > 0 {
-				slog.Warn("antigravitySession: root agent idle with background tasks", "stderr", line, "grace_period", bgIdleGracePeriod)
-				idleWatchOnce.Do(func() {
-					go func() {
-						for {
-							last := time.Unix(0, lastStdoutAt.Load())
-							remaining := bgIdleGracePeriod - time.Since(last)
-							if remaining <= 0 {
-								if hasStdoutLine.Load() {
-									slog.Warn("antigravitySession: reaping idle process waiting on background tasks", "grace_period", bgIdleGracePeriod)
-									idleReaped.Store(true)
-									cancel()
-									return
+				if isRootAgentIdleBackgroundLine(line) && bgIdleGracePeriod > 0 {
+					slog.Warn("antigravitySession: root agent idle with background tasks", "stderr", line, "grace_period", bgIdleGracePeriod)
+					idleWatchOnce.Do(func() {
+						go func() {
+							for {
+								last := time.Unix(0, lastStdoutAt.Load())
+								remaining := bgIdleGracePeriod - time.Since(last)
+								if remaining <= 0 {
+									if hasStdoutLine.Load() {
+										slog.Warn("antigravitySession: reaping idle process waiting on background tasks", "grace_period", bgIdleGracePeriod)
+										idleReaped.Store(true)
+										cancel()
+										return
+									}
+									remaining = bgIdleGracePeriod
 								}
-								remaining = bgIdleGracePeriod
+								timer := time.NewTimer(remaining)
+								select {
+								case <-ctx.Done():
+									timer.Stop()
+									return
+								case <-timer.C:
+								}
 							}
-							timer := time.NewTimer(remaining)
-							select {
-							case <-ctx.Done():
-								timer.Stop()
-								return
-							case <-timer.C:
-							}
-						}
-					}()
-				})
+						}()
+					})
+				}
 			}
-		}
-	}()
+		}()
+	}
 
 	stream := agyTurnStream{session: as}
 	defer func() {
@@ -346,9 +350,14 @@ func (as *antigravitySession) readLoop(ctx context.Context, cancel context.Cance
 			slog.Error("antigravitySession: read error", "error", readErr)
 			terminal = core.Event{Type: core.EventError, SessionID: as.CurrentSessionID(), Error: fmt.Errorf("read stdout: %w", readErr)}
 		case waitErr != nil && !idleReaped.Load():
-			stderrMu.Lock()
-			stderrMsg := strings.TrimSpace(stderrBuf.String())
-			stderrMu.Unlock()
+			var stderrMsg string
+			if buf, isBuf := stderrPipe.(*bytes.Buffer); isBuf {
+				stderrMsg = strings.TrimSpace(buf.String())
+			} else {
+				stderrMu.Lock()
+				stderrMsg = strings.TrimSpace(stderrBuf.String())
+				stderrMu.Unlock()
+			}
 			if stderrMsg == "" {
 				stderrMsg = fmt.Sprintf("antigravity CLI failed: %v", waitErr)
 			}
