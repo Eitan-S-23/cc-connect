@@ -305,6 +305,13 @@ func normalizeEffort(raw string) string {
 	case "max":
 		return "max"
 	default:
+		v := strings.ToLower(strings.TrimSpace(raw))
+		if v == "x-high" || v == "very-high" {
+			return "xhigh"
+		}
+		if validClaudeEffortRe.MatchString(v) {
+			return v
+		}
 		return ""
 	}
 }
@@ -372,7 +379,7 @@ func (a *Agent) GetReasoningEffort() string {
 }
 
 func (a *Agent) AvailableReasoningEfforts() []string {
-	return []string{"low", "medium", "high", "max"}
+	return a.dynamicReasoningEfforts()
 }
 
 func (a *Agent) configuredModels() []core.ModelOption {

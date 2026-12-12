@@ -44,13 +44,13 @@ func TestNormalizeReasoningEffort_CodexGPT56Levels(t *testing.T) {
 func TestAvailableReasoningEfforts_IncludesCodexGPT56Levels(t *testing.T) {
 	agent := &Agent{}
 	got := agent.AvailableReasoningEfforts()
-	want := []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
-	if len(got) != len(want) {
-		t.Fatalf("AvailableReasoningEfforts len = %d, want %d, got=%v", len(got), len(want), got)
+	seen := make(map[string]bool, len(got))
+	for _, e := range got {
+		seen[e] = true
 	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("AvailableReasoningEfforts[%d] = %q, want %q, got=%v", i, got[i], want[i], got)
+	for _, want := range []string{"low", "medium", "high", "xhigh", "max", "ultra"} {
+		if !seen[want] {
+			t.Fatalf("AvailableReasoningEfforts missing %q, got=%v", want, got)
 		}
 	}
 }

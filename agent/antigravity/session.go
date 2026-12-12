@@ -19,6 +19,16 @@ import (
 	"github.com/chenhg5/cc-connect/core"
 )
 
+// bgIdleGracePeriod is how long to wait after agy reports
+// "root agent idle; waiting for N background task(s) to finish" with no
+// further stdout activity before reaping the hung process and completing the turn.
+var bgIdleGracePeriod = 90 * time.Second
+
+func isRootAgentIdleBackgroundLine(line string) bool {
+	lower := strings.ToLower(line)
+	return strings.Contains(lower, "root agent idle") && strings.Contains(lower, "background task")
+}
+
 // antigravitySession manages multi-turn conversations with the Antigravity CLI (agy).
 type antigravitySession struct {
 	core.RetrySupport
@@ -212,8 +222,10 @@ func (as *antigravitySession) Send(prompt string, messageID string, images []cor
 		return fmt.Errorf("antigravitySession: stdout pipe: %w", err)
 	}
 
-	var stderrBuf bytes.Buffer
-	cmd.Stderr = &stderrBuf
+	stderrPipe, err := cmd.StderrPipe()
+	if err != nil {
+		return fmt.Errorf("antigravitySession: stderr pipe: %w", err)
+	}
 
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("antigravitySession: start: %w", err)
@@ -224,7 +236,7 @@ func (as *antigravitySession) Send(prompt string, messageID string, images []cor
 	as.wg.Add(1)
 	go func() {
 		defer cancel()
-		as.readLoop(ctx, cancel, cmd, stdout, &stderrBuf, append(imageRefs, fileRefs...))
+		as.readLoop(ctx, cancel, cmd, stdout, stderrPipe, append(imageRefs, fileRefs...))
 	}()
 
 	return nil
@@ -258,10 +270,64 @@ func (as *antigravitySession) buildAntigravityArgs(chatID string, isResume bool,
 	return args
 }
 
-func (as *antigravitySession) readLoop(ctx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, stdout io.ReadCloser, stderrBuf *bytes.Buffer, tempFiles []string) {
+func (as *antigravitySession) readLoop(ctx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, stdout io.ReadCloser, stderrPipe io.Reader, tempFiles []string) {
 	defer as.EndRetryWork()
 	defer as.wg.Done()
-	var readErr error
+	var (
+		readErr       error
+		stderrMu      sync.Mutex
+		stderrBuf     bytes.Buffer
+		hasStdoutLine atomic.Bool
+		lastStdoutAt  atomic.Int64
+		idleReaped    atomic.Bool
+		idleWatchOnce sync.Once
+	)
+	lastStdoutAt.Store(time.Now().UnixNano())
+
+	stderrDone := make(chan struct{})
+	go func() {
+		defer close(stderrDone)
+		scanner := bufio.NewScanner(stderrPipe)
+		scanner.Buffer(make([]byte, 0, 16*1024), 512*1024)
+		for scanner.Scan() {
+			line := scanner.Text()
+			stderrMu.Lock()
+			if stderrBuf.Len() > 0 {
+				stderrBuf.WriteByte('\n')
+			}
+			stderrBuf.WriteString(line)
+			stderrMu.Unlock()
+
+			if isRootAgentIdleBackgroundLine(line) && bgIdleGracePeriod > 0 {
+				slog.Warn("antigravitySession: root agent idle with background tasks", "stderr", line, "grace_period", bgIdleGracePeriod)
+				idleWatchOnce.Do(func() {
+					go func() {
+						for {
+							last := time.Unix(0, lastStdoutAt.Load())
+							remaining := bgIdleGracePeriod - time.Since(last)
+							if remaining <= 0 {
+								if hasStdoutLine.Load() {
+									slog.Warn("antigravitySession: reaping idle process waiting on background tasks", "grace_period", bgIdleGracePeriod)
+									idleReaped.Store(true)
+									cancel()
+									return
+								}
+								remaining = bgIdleGracePeriod
+							}
+							timer := time.NewTimer(remaining)
+							select {
+							case <-ctx.Done():
+								timer.Stop()
+								return
+							case <-timer.C:
+							}
+						}
+					}()
+				})
+			}
+		}
+	}()
+
 	stream := agyTurnStream{session: as}
 	defer func() {
 		for _, f := range tempFiles {
@@ -269,6 +335,7 @@ func (as *antigravitySession) readLoop(ctx context.Context, cancel context.Cance
 		}
 
 		waitErr := cmd.Wait()
+		<-stderrDone
 		if waitErr == nil {
 			waitErr = ctx.Err()
 		}
@@ -278,8 +345,10 @@ func (as *antigravitySession) readLoop(ctx context.Context, cancel context.Cance
 		case readErr != nil:
 			slog.Error("antigravitySession: read error", "error", readErr)
 			terminal = core.Event{Type: core.EventError, SessionID: as.CurrentSessionID(), Error: fmt.Errorf("read stdout: %w", readErr)}
-		case waitErr != nil:
+		case waitErr != nil && !idleReaped.Load():
+			stderrMu.Lock()
 			stderrMsg := strings.TrimSpace(stderrBuf.String())
+			stderrMu.Unlock()
 			if stderrMsg == "" {
 				stderrMsg = fmt.Sprintf("antigravity CLI failed: %v", waitErr)
 			}
@@ -301,13 +370,15 @@ func (as *antigravitySession) readLoop(ctx context.Context, cancel context.Cance
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 64*1024), 8*1024*1024)
 	for scanner.Scan() {
+		hasStdoutLine.Store(true)
+		lastStdoutAt.Store(time.Now().UnixNano())
 		if err := stream.line(scanner.Bytes()); err != nil {
 			readErr = err
 			cancel()
 			return
 		}
 	}
-	if err := scanner.Err(); err != nil && ctx.Err() == nil {
+	if err := scanner.Err(); err != nil && ctx.Err() == nil && !idleReaped.Load() {
 		readErr = err
 		cancel()
 	}

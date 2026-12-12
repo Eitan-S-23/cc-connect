@@ -204,7 +204,7 @@ func normalizeMode(raw string) string {
 
 func normalizeReasoningEffort(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "":
+	case "", "unknown":
 		return ""
 	case "none", "off", "disabled", "disable":
 		return "none"
@@ -223,6 +223,10 @@ func normalizeReasoningEffort(raw string) string {
 	case "ultra":
 		return "ultra"
 	default:
+		v := strings.ToLower(strings.TrimSpace(raw))
+		if validReasoningEffortRe.MatchString(v) {
+			return v
+		}
 		return ""
 	}
 }
@@ -271,7 +275,7 @@ func (a *Agent) GetReasoningEffort() string {
 func (a *Agent) ReasoningEffortAppliesPerTurn() bool { return true }
 
 func (a *Agent) AvailableReasoningEfforts() []string {
-	return []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
+	return a.dynamicReasoningEfforts()
 }
 
 func (a *Agent) configuredModels() []core.ModelOption {
