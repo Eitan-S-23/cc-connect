@@ -451,6 +451,47 @@ func TestAgyStdoutFailureStopsChildAndOnlyReportsError(t *testing.T) {
 	}
 }
 
+func TestAgyIdleBackgroundReapCompletesStructuredStreamWithoutError(t *testing.T) {
+	origGrace := bgIdleGracePeriod
+	bgIdleGracePeriod = 50 * time.Millisecond
+	t.Cleanup(func() { bgIdleGracePeriod = origGrace })
+
+	workDir := t.TempDir()
+	path := testcli.New(t, testcli.Fixture{GatePath: filepath.Join(workDir, "unopened-gate")})
+	const sid = "conversation-reap"
+	s, err := newAntigravitySession(context.Background(), path, nil, workDir, "", "plan", sid, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+
+	ctx, cancel := context.WithCancel(s.ctx)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+
+	stdoutR, stdoutW := io.Pipe()
+	stderrR, stderrW := io.Pipe()
+	go func() {
+		_, _ = io.WriteString(stdoutW, `{"type":"message","role":"assistant","content":"已设置","delta":true}`+"\n")
+		_, _ = io.WriteString(stderrW, "root agent idle; waiting up to 24h0m0s for 1 background task(s)\n")
+		<-ctx.Done()
+		_ = stdoutW.Close()
+		_ = stderrW.Close()
+	}()
+
+	s.BeginRetryWork()
+	s.wg.Add(1)
+	go s.readLoop(ctx, cancel, cmd, stdoutR, stderrR, nil)
+
+	terminal := collectTurnTerminalEvents(t, s)
+	if len(terminal) != 1 || terminal[0].Type != core.EventResult || !terminal[0].Done || terminal[0].SessionID != sid {
+		t.Fatalf("terminal events = %+v, want single done EventResult for %q", terminal, sid)
+	}
+}
+
 func collectTurnTerminalEvents(t *testing.T, s *antigravitySession) []core.Event {
 	t.Helper()
 	// Wait for the reader so an extra result cannot arrive after the assertion.

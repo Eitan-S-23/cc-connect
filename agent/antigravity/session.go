@@ -349,6 +349,10 @@ func (as *antigravitySession) readLoop(ctx context.Context, cancel context.Cance
 		case readErr != nil:
 			slog.Error("antigravitySession: read error", "error", readErr)
 			terminal = core.Event{Type: core.EventError, SessionID: as.CurrentSessionID(), Error: fmt.Errorf("read stdout: %w", readErr)}
+		case idleReaped.Load() && terminal.Type == core.EventError && stream.result == nil:
+			// Process was intentionally reaped while waiting on background tasks
+			// before emitting a final structured result line; complete the turn cleanly.
+			terminal = core.Event{Type: core.EventResult, Done: true, SessionID: as.CurrentSessionID()}
 		case waitErr != nil && !idleReaped.Load():
 			var stderrMsg string
 			if buf, isBuf := stderrPipe.(*bytes.Buffer); isBuf {
