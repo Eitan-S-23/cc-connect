@@ -14,6 +14,10 @@ import (
 	"github.com/chenhg5/cc-connect/core"
 )
 
+const defaultNativeProbeTimeout = 15 * time.Second
+
+var nativeProbeTimeout = defaultNativeProbeTimeout
+
 type nativeModelCache struct {
 	mu        sync.Mutex
 	key       string
@@ -66,7 +70,7 @@ func (a *Agent) nativeModelNames(ctx context.Context, command core.ModelCatalogC
 		done := make(chan struct{})
 		cache.pending = done
 		cache.mu.Unlock()
-		queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		queryCtx, cancel := context.WithTimeout(ctx, nativeProbeTimeout)
 		// `models` in the API backend reports the installed CLI's native
 		// catalog without requiring personal OAuth or querying Provider /models.
 		out, err := command.Output(queryCtx, "--settings", `{"modelProvider":"gemini"}`, "models")
@@ -137,9 +141,12 @@ func (a *Agent) routeModel(ctx context.Context, model string, command core.Model
 	cache.mu.Unlock()
 	// The catalog contains effort-suffixed IDs; base aliases and configured
 	// native names must also be checked before treating a name as custom.
-	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	queryCtx, cancel := context.WithTimeout(ctx, nativeProbeTimeout)
 	defer cancel()
 	out, queryErr := command.OutputWithExit(queryCtx, "--settings", `{"modelProvider":"gemini"}`, "--model", model, "--output-format", "json", "-p", "/effort")
+	if queryCtx.Err() != nil {
+		return "", fmt.Errorf("antigravity: native model probe failed: %w", queryCtx.Err())
+	}
 	var result effortResult
 	if json.Unmarshal(out, &result) != nil || !result.local() {
 		return "", &core.ModelRefreshError{Reason: "native_model_unverified"}
