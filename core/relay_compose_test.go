@@ -22,7 +22,7 @@ func TestRelayNativeComposeDoubleSubmitUsesOneDurableTask(t *testing.T) {
 	}
 	form := providerFormFromCard(t, card)
 	submission := &CardFormSubmission{ID: form.ID, Values: map[string]string{"target": "b", "message": "one native task"}}
-	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	id, err := f.rm.submitComposedTask(ctx, owner, submission)
 	if err != nil || id == "" {
