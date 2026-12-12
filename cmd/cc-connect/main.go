@@ -1070,8 +1070,16 @@ func main() {
 		engines[i].SetHeartbeatScheduler(heartbeatSched)
 	}
 
+	priorityProject := core.PeekRestartNotifyProject(cfg.DataDir)
+	orderedEngines := orderEnginesForStartup(engines, priorityProject)
+	if priorityProject != "" && len(orderedEngines) > 0 && orderedEngines[0].ProjectName() == priorityProject {
+		slog.Info("prioritizing restart-originating project on startup", "project", priorityProject)
+	}
 	var startErrors []error
-	for _, e := range engines {
+	for i, e := range orderedEngines {
+		if i > 0 && engineStartStagger > 0 {
+			time.Sleep(engineStartStagger)
+		}
 		if err := e.Start(); err != nil {
 			slog.Warn("engine start partially failed (some platforms may be unavailable)", "error", err)
 			startErrors = append(startErrors, err)

@@ -45,6 +45,25 @@ func (e *Engine) savedRestartPlatform(session, fallback string) string {
 	return fallback
 }
 
+// PeekRestartNotifyProject returns the project name from a pending, undelivered
+// restart_notify file without modifying or consuming it. Used at startup to
+// prioritize reconnecting the project that initiated /upgrade or /restart.
+func PeekRestartNotifyProject(dataDir string) string {
+	file := filepath.Join(dataDir, "run", "restart_notify")
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return ""
+	}
+	var req RestartRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return ""
+	}
+	if req.NotifyDelivered || req.NotifyAttempts >= 5 {
+		return ""
+	}
+	return strings.TrimSpace(req.Project)
+}
+
 // QueueRestartNotification retains the receipt across crashes and chooses one
 // exact initiating project. A legacy request requires unique saved-route proof.
 func QueueRestartNotification(dataDir string, engines []*Engine, activationErr error) error {

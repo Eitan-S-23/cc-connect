@@ -781,7 +781,7 @@ func (p *Platform) startWebSocketMode() error {
 // once Start returns, so each recovery attempt needs a fresh client.
 func (p *Platform) runWebSocket(ctx context.Context, opts []larkws.ClientOption) {
 	backoff := time.Second
-	const maxBackoff = 30 * time.Second
+	const maxBackoff = 12 * time.Second
 	for ctx.Err() == nil {
 		started := time.Now()
 		client := larkws.NewClient(p.appID, p.appSecret, opts...)
@@ -799,8 +799,9 @@ func (p *Platform) runWebSocket(ctx context.Context, opts []larkws.ClientOption)
 		if time.Since(started) >= maxBackoff {
 			backoff = time.Second
 		}
-		slog.Warn(p.tag()+": websocket client stopped, restarting", "error", err, "backoff", backoff)
-		timer := time.NewTimer(backoff)
+		wait := jitteredBackoff(backoff)
+		slog.Warn(p.tag()+": websocket client stopped, restarting", "error", err, "backoff", wait)
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -809,6 +810,15 @@ func (p *Platform) runWebSocket(ctx context.Context, opts []larkws.ClientOption)
 		}
 		backoff = min(backoff*2, maxBackoff)
 	}
+}
+
+func jitteredBackoff(base time.Duration) time.Duration {
+	if base <= 0 {
+		return 0
+	}
+	// Apply 75%..125% jitter so multiple bots do not reconnect in lockstep.
+	factor := 0.75 + rand.Float64()*0.5
+	return time.Duration(float64(base) * factor)
 }
 
 // startWebhookMode starts the HTTP webhook server mode (for Lark international version)
