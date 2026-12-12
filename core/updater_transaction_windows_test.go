@@ -68,6 +68,14 @@ func TestWindowsUpdateRetainsOccupiedTransactionAndLaterCleansIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = helper.Wait()
+	releaseDeadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(releaseDeadline) {
+		busy, err := updateFileInUse(first.Backup())
+		if err == nil && !busy {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	if _, err := InstallUpdateTransaction(target, image, "F"); err != nil {
 		t.Fatal(err)
 	}
