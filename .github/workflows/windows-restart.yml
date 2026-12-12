@@ -80,7 +80,8 @@ jobs:
           .github/windows-ci-command.ps1 vet go vet -tags 'goolm,no_web' ./...
       - name: Full Windows tests
         id: windows_suite
-        run: .github/windows-ci-command.ps1 windows-tests go test -json -tags 'goolm,no_web' -count=1 -timeout 10m ./...
+        timeout-minutes: 20
+        run: .github/windows-ci-command.ps1 windows-tests go test -json -tags 'goolm,no_web' -count=1 -p 2 -timeout 10m ./...
       - name: Windows critical user journeys
         if: always() && (steps.windows_suite.outcome == 'success' || steps.windows_suite.outcome == 'failure')
         run: .github/windows-ci-command.ps1 windows-cuj go test -json -tags 'goolm,no_web' -count=1 -timeout 5m ./core -run TestCUJ
