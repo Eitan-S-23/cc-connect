@@ -278,7 +278,8 @@ func (rm *RelayManager) applyManagedBinding(id string, remote *remoteBinding) er
 				if live.Links[key] == nil {
 					live.Links[key] = map[string]relayLiveLink{}
 				}
-				live.Links[key][e.TargetOwner.Project] = relayLiveLink{BindingID: i.ID, Source: source, Target: e.TargetInbox, Preset: i.Preset}
+				old := live.Links[key][e.TargetOwner.Project]
+				live.Links[key][e.TargetOwner.Project] = relayLiveLink{BindingID: i.ID, Source: source, Target: e.TargetInbox, Preset: i.Preset, Disabled: old.Disabled, DeniedOperations: old.DeniedOperations}
 				return nil
 			}); err != nil {
 				return err
@@ -310,6 +311,7 @@ func (rm *RelayManager) applyManagedBinding(id string, remote *remoteBinding) er
 			}
 			for name, b := range next.Bindings[key] {
 				if b.Node == i.Target.Node && b.Project == i.Target.Project {
+					remote.Disabled, remote.DeniedOperations = b.Disabled, b.DeniedOperations
 					delete(next.Bindings[key], name)
 				}
 			}

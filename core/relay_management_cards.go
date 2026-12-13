@@ -83,9 +83,6 @@ func (e *Engine) bindingBatchCard(id string, owner relaypeer.Owner, selectedPage
 	for _, retained := range b.Retained {
 		cb.Markdown(e.i18n.T("relay_retain_binding") + " · " + e.projectRefLabel(retained.Target))
 	}
-	if len(b.Edges) > 0 {
-		cb.Markdown(e.i18n.T("relay_execution") + ": " + e.i18n.T(MsgKey("relay_"+b.Preset)))
-	}
 	for _, removal := range b.Removals {
 		cb.Markdown(e.i18n.T("relay_remove_binding") + " · " + e.projectRefLabel(removal.Target))
 	}
@@ -131,7 +128,7 @@ func (e *Engine) bindingBatchCard(id string, owner relaypeer.Owner, selectedPage
 		} else if edge.Problem == "needs_pairing" && edge.Intent.Source.Node == e.relayManager.tasks.Node {
 			status = e.i18n.T("relay_pair_required")
 		}
-		cb.Markdown(e.projectRefLabel(edge.Intent.Source) + " → " + e.projectRefLabel(edge.Intent.Target) + " · " + status)
+		cb.Markdown(e.projectRefLabel(edge.Intent.Source) + " → " + e.projectRefLabel(edge.Intent.Target) + " · " + e.i18n.T(MsgKey("relay_"+edge.Intent.Preset)) + " · " + status)
 		for _, ref := range []relayProjectRef{edge.Intent.Source, edge.Intent.Target} {
 			if ref.Node != e.relayManager.tasks.Node {
 				continue
@@ -203,15 +200,7 @@ func (e *Engine) relayNodeCard(owner relaypeer.Owner, node string) (*Card, error
 		return nil, errors.New("relay: unknown peer")
 	}
 	cb := NewCard().Title(peer.Alias, "blue").ButtonsEqual(DefaultBtn(e.i18n.T("relay_projects"), "cmd:/relay manage select-instance "+node))
-	for _, scope := range peer.Grants {
-		if rm.authorizePeerScopes(owner, []relaypeer.Scope{scope}, false) == nil {
-			cb.Markdown(e.peerScopeText(scope))
-			if !scope.Deny {
-				cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_grant_remove"), "cmd:/relay peer revoke "+node+" "+peerScopeID(scope)))
-			}
-		}
-	}
-	cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_grant_add"), "cmd:/relay peer grant-add"))
+	cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_bindings"), "cmd:/relay manage bindings"))
 	if rm.instanceAuthority(owner) {
 		action := "pause"
 		if peer.Paused {
@@ -291,6 +280,10 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 		}
 	case "bindings-edit":
 		card, err = e.bindingEditCard(owner)
+	case "incoming":
+		card, err = e.incomingBindings(owner)
+	case "execution":
+		card, err = e.bindingEditCard(owner, "execution")
 	case "approval-batch":
 		if len(args) != 2 {
 			err = errors.New("relay: batch required")
@@ -300,7 +293,7 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 	case "bulk-preview", "bulk-all", "bulk-select-all", "bulk-clear", "bulk-next", "bulk-previous":
 		var f relayBulkForm
 		f, err = rm.saveBulkForm(owner, msg.Form, action)
-		if err == nil && f.Kind == "bindings" && f.State == "preview" {
+		if err == nil && (f.Kind == "bindings" || f.Kind == "execution") && f.State == "preview" {
 			var batch relayBindingBatch
 			batch, err = rm.bulkBindingBatch(f)
 			if err == nil {

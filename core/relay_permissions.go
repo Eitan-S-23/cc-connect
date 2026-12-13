@@ -5,10 +5,69 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/chenhg5/cc-connect/internal/relaypeer"
 )
+
+func (e *Engine) incomingBindings(owner relaypeer.Owner) (*Card, error) {
+	rm := e.relayManager
+	if err := rm.authorizeManagementRoute(owner); err != nil {
+		return nil, err
+	}
+	target, err := rm.externalProject(owner.Project)
+	if err != nil {
+		return nil, err
+	}
+	var items []relayBulkItem
+	for _, peer := range rm.peers.Peers() {
+		for _, g := range peer.Grants {
+			if g.Target != target || g.Instance || g.Deny || g.BindingID == "" || !slices.Contains(g.Operations, "submit") {
+				continue
+			}
+			review := relaypeer.ReviewSnapshot(peer, g)
+			policy := rm.peers.ExecutionPolicy(peer.Node, g.Source, g.Target, g.Preset, g.BindingID)
+			label := g.Source + "@" + peer.Alias + " → " + target + " · " + e.i18n.T(MsgKey("relay_"+g.Preset))
+			if policy.Reason == "preset_mismatch" {
+				label += " · " + e.i18n.T("relay_history_conflict")
+			}
+			label += " · " + e.bindingPolicyStatus(policy)
+			items = append(items, relayBulkItem{ID: bindingValueSnapshot(review), Label: label, Incoming: &review})
+		}
+	}
+	slices.SortFunc(items, func(a, b relayBulkItem) int { return strings.Compare(a.Label, b.Label) })
+	form, err := rm.newBulkForm(owner, "incoming", "", items)
+	if err != nil {
+		return nil, err
+	}
+	return e.bulkCard(form), nil
+}
+
+func (e *Engine) applyIncomingBindings(f relayBulkForm) error {
+	rm := e.relayManager
+	target, err := rm.externalProject(f.Owner.Project)
+	if err != nil {
+		return err
+	}
+	if f.Action != "revoke" && !slices.Contains(relayExecutionPresets(e.agent), f.Value) {
+		return errors.New("relay: unsupported execution preset")
+	}
+	var reviews []relaypeer.BindingReview
+	for _, item := range f.Items {
+		if !slices.Contains(f.Selected, item.ID) {
+			continue
+		}
+		if item.Incoming == nil || item.Incoming.Target != target || item.ID != bindingValueSnapshot(*item.Incoming) {
+			return errors.New("relay: binding changed")
+		}
+		reviews = append(reviews, *item.Incoming)
+	}
+	if len(reviews) != len(f.Selected) {
+		return errors.New("relay: selection changed")
+	}
+	return rm.peers.ReviewBindings(reviews, f.Value, f.Action == "revoke", rm.instanceAuthority(f.Owner))
+}
 
 func peerScopeID(scope relaypeer.Scope) string {
 	b, _ := json.Marshal(scope)
@@ -49,31 +108,4 @@ func (e *Engine) peerScopeText(scope relaypeer.Scope) string {
 		text = e.i18n.T("relay_grant_denied") + "\n" + text
 	}
 	return text
-}
-
-func (e *Engine) peerPermissionsCard(owner ...relaypeer.Owner) *Card {
-	cb := NewCard().Title(e.i18n.T(MsgRelayPeerPermissions), "blue")
-	for _, peer := range e.relayManager.peers.Peers() {
-		for _, scope := range peer.Grants {
-			cb.Markdown(peer.Alias + "\n" + e.peerScopeText(scope))
-			if !scope.Deny && len(owner) > 0 && e.relayManager.authorizePeerScopes(owner[0], []relaypeer.Scope{scope}, false) == nil {
-				cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_grant_remove"), "cmd:/relay peer revoke "+peer.Node+" "+peerScopeID(scope)))
-			}
-		}
-	}
-	return cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_grant_add"), "cmd:/relay peer grant-add")).Note(e.i18n.T("relay_grant_exception_hint")).Build()
-}
-
-func (e *Engine) revokePeerScope(owner relaypeer.Owner, alias, id string) error {
-	rm := e.relayManager
-	peer, ok := rm.peers.Peer(alias)
-	if !ok {
-		return errors.New(e.i18n.T(MsgRelayPeerUnknown))
-	}
-	for _, scope := range peer.Grants {
-		if peerScopeID(scope) == id {
-			return rm.peers.EditGrants(peer.Node, []relaypeer.Scope{scope}, true, func(scopes []relaypeer.Scope) error { return rm.authorizePeerScopes(owner, scopes, false) })
-		}
-	}
-	return nil // Repeating the same removal is idempotent.
 }

@@ -2810,6 +2810,14 @@ var messages = map[MsgKey]map[Language]string{
 		LangJapanese:           "❌ プロバイダ %q が見つかりません。`/provider list` で一覧を確認してください。",
 		LangSpanish:            "❌ Proveedor %q no encontrado. Use `/provider list` para ver los disponibles.",
 	},
+	"provider_thread_kept": {LangEnglish: "Selected **%s** for the next turn. Current thread retained.", LangChinese: "下一轮将使用 **%s**，已保留原会话。", LangTraditionalChinese: "下一輪將使用 **%s**，已保留原會話。", LangJapanese: "次のターンで **%s** を使用します。会話は保持されます。", LangSpanish: "Se usará **%s** en el próximo turno. Conversación conservada."},
+	"provider_thread_incompatible": {
+		LangEnglish:            "Cannot verify this provider for the current thread. Nothing changed. Check the provider configuration or use /new.",
+		LangChinese:            "无法确认该服务商能续接当前会话，已保留原设置与历史。请检查服务商配置，或用 /new 新建会话。",
+		LangTraditionalChinese: "無法確認該服務商能續接目前的對話，已保留原設定與歷史。請檢查服務商設定，或用 /new 建立對話。",
+		LangJapanese:           "現在の会話を継続できるか確認できません。設定と履歴は変更されていません。設定を確認するか /new で新しい会話を開始してください。",
+		LangSpanish:            "No se pudo verificar el proveedor para esta conversación. No se hicieron cambios. Revisa la configuración o usa /new.",
+	},
 	MsgProviderSwitched: {
 		LangEnglish:            "✅ Provider switched to **%s**. New sessions will use this provider.",
 		LangChinese:            "✅ Provider 已切换为 **%s**，新会话将使用此 Provider。",

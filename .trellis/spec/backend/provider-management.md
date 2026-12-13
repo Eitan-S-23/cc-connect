@@ -28,6 +28,19 @@ instance authority and a private chat.
 
 ## 3. Contracts
 
+`ThreadProviderSwitcher` validates a named provider before a command or card
+changes the selection. Persist the selected name with the existing thread and
+history. On restart, menu display and the next turn resolve that name separately
+from the project default. Fail closed on an unavailable pinned thread. An
+explicit clear retains the legacy reset behavior.
+
+Codex uses process-local configuration for simple Responses endpoints. New
+threads use `cc_connect_responses`. Resumed threads use the verified provider
+ID in the saved rollout. Do not rewrite the rollout, put API keys in command
+arguments or change shared auth files to switch these endpoints. The Actions
+fixture must check the same CLI thread and previous input across two loopback
+providers. Live provider model compatibility needs independent verification.
+
 Use single/multi-select fields, not one button per provider. Forms bind to actor,
 session, project, ID, step and expiry. Keys are accepted only on edit-submit,
 never re-rendered, persisted as drafts or sent with cancel. Blank means retain.

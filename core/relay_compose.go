@@ -112,8 +112,8 @@ func (rm *RelayManager) submitComposedTask(ctx context.Context, owner relaypeer.
 				preset = binding.Remote.Preset
 				matches = destination == binding.Remote.Project+"@"+binding.Remote.Node
 			}
-			if matches && preset != "" && preset != RelayFullAccess {
-				return errors.New("relay: this binding requires an isolated session; change its execution permission to current session before dispatch")
+			if matches && preset != "" && preset != RelayFullAccess && preset != RelayReadOnly && preset != RelayWorkspace {
+				return errors.New("relay: unsupported execution preset")
 			}
 		}
 		d.State = "submitted"

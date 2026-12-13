@@ -44,6 +44,12 @@ func (s *Service) EditGrants(node string, changes []Scope, remove bool, authoriz
 	if len(grants) > 256 {
 		return errors.New("relay: project permission limit reached")
 	}
+	// Removing and later restoring a limit must not revive an earlier exception.
+	for i, grant := range grants {
+		if grant.ReviewedLimits != "" && grant.ReviewedLimits != limitFingerprint(grants, grant.Source, grant.Target) {
+			grants[i].ReviewedLimits = ""
+		}
+	}
 	p.Grants = grants
 	p.PermissionVersion++
 	next := s.cloneLocked()

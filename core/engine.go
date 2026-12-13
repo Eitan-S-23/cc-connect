@@ -4632,7 +4632,12 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 	// agent_session_id, producing "model X does not exist" errors when
 	// the model name is sent to the wrong base_url
 	// (cc-connect internal task t-20260614-qp7xnl).
-	restoreActiveProviderFromSession(agent, session)
+	_, pinned := agent.(ThreadProviderSwitcher)
+	pinned = pinned && session.GetActiveProvider() != ""
+	if !pinned {
+		restoreActiveProviderFromSession(agent, session)
+	}
+	preserveConversation = preserveConversation || pinned
 
 	// Resume only when we have a concrete saved agent session ID. If the session
 	// is unbound, force a fresh start instead of attaching to whichever CLI
@@ -4681,11 +4686,11 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 	agentSession, err := startSessionForRecovery(e.ctx, agent, session, startSessionID)
 	startElapsed := time.Since(startAt)
 	if err != nil {
-		if preserveConversation && startSessionID != "" {
+		if preserveConversation && !pinned && startSessionID != "" {
 			return failResume()
 		}
 		// If resume/continue failed, try a fresh session as fallback.
-		if startSessionID != "" && (!errors.Is(err, ErrSessionResumeUnsafe) || session.hasRecoveryContext()) && (!session.wasRecovered() || session.hasRecoveryContext()) {
+		if !pinned && startSessionID != "" && (!errors.Is(err, ErrSessionResumeUnsafe) || session.hasRecoveryContext()) && (!session.wasRecovered() || session.hasRecoveryContext()) {
 			slog.Error("session resume failed, falling back to fresh session",
 				"session_key", sessionKey, "failed_session_id", startSessionID,
 				"error", err, "elapsed", startElapsed)
@@ -11784,6 +11789,28 @@ func (e *Engine) cmdAllow(p Platform, msg *Message, args []string) {
 	}
 }
 
+// Show the same provider that will be used on resume, even if another chat
+// has since changed the project default. Reading the menu creates no session.
+func providerForChat(switcher ProviderSwitcher, sessions *SessionManager, key string) *ProviderConfig {
+	if _, pinned := switcher.(ThreadProviderSwitcher); !pinned || sessions == nil {
+		return switcher.GetActiveProvider()
+	}
+	s := sessions.FindByID(sessions.ActiveSessionID(key))
+	if s == nil {
+		return switcher.GetActiveProvider()
+	}
+	name := s.GetActiveProvider()
+	if name == "" {
+		return switcher.GetActiveProvider()
+	}
+	for _, provider := range switcher.ListProviders() {
+		if provider.Name == name {
+			return &provider
+		}
+	}
+	return nil
+}
+
 func (e *Engine) cmdProvider(p Platform, msg *Message, args []string) {
 	if len(args) > 0 {
 		switch matchSubCommand(strings.ToLower(args[0]), providerSubcommands) {
@@ -11815,11 +11842,11 @@ func (e *Engine) cmdProvider(p Platform, msg *Message, args []string) {
 
 	if len(args) == 0 {
 		if supportsCards(p) {
-			e.replyWithCard(p, msg.ReplyCtx, e.renderProviderCard(agent))
+			e.replyWithCard(p, msg.ReplyCtx, e.renderProviderCardForChat(agent, sessions, msg.SessionKey))
 			return
 		}
 
-		current := switcher.GetActiveProvider()
+		current := providerForChat(switcher, sessions, msg.SessionKey)
 		providers := switcher.ListProviders()
 		if current == nil && len(providers) == 0 {
 			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgProviderNone))
@@ -11859,7 +11886,7 @@ func (e *Engine) cmdProvider(p Platform, msg *Message, args []string) {
 			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgProviderListEmpty))
 			return
 		}
-		current := switcher.GetActiveProvider()
+		current := providerForChat(switcher, sessions, msg.SessionKey)
 		var sb strings.Builder
 		sb.WriteString(e.i18n.T(MsgProviderListTitle))
 		for _, prov := range providers {
@@ -11893,7 +11920,7 @@ func (e *Engine) cmdProvider(p Platform, msg *Message, args []string) {
 		e.switchProvider(p, msg, sessions, interactiveKey, switcher, args[1])
 
 	case "current":
-		current := switcher.GetActiveProvider()
+		current := providerForChat(switcher, sessions, msg.SessionKey)
 		if current == nil {
 			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgProviderNone))
 			return
@@ -12047,26 +12074,43 @@ func (e *Engine) resetAllSessions() {
 }
 
 func (e *Engine) switchProvider(p Platform, msg *Message, sessions *SessionManager, interactiveKey string, switcher ProviderSwitcher, name string) {
-	if !e.applyProviderSelection(sessions, interactiveKey, msg.SessionKey, switcher, name) {
-		e.reply(p, msg.ReplyCtx, fmt.Sprintf(e.i18n.T(MsgProviderNotFound), name))
+	if err := e.applyProviderSelection(sessions, interactiveKey, msg.SessionKey, switcher, name); err != nil {
+		e.reply(p, msg.ReplyCtx, err.Error())
 		return
 	}
 	if name == "" {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgProviderCleared))
 		return
 	}
-	e.reply(p, msg.ReplyCtx, fmt.Sprintf(e.i18n.T(MsgProviderSwitched), name))
+	key := MsgProviderSwitched
+	if _, ok := switcher.(ThreadProviderSwitcher); ok && sessions.GetOrCreateActive(msg.SessionKey).GetAgentSessionID() != "" {
+		key = "provider_thread_kept"
+	}
+	e.reply(p, msg.ReplyCtx, fmt.Sprintf(e.i18n.T(key), name))
 }
 
-func (e *Engine) applyProviderSelection(sessions *SessionManager, interactiveKey, sessionKey string, switcher ProviderSwitcher, name string) bool {
+func (e *Engine) applyProviderSelection(sessions *SessionManager, interactiveKey, sessionKey string, switcher ProviderSwitcher, name string) error {
+	s := sessions.GetOrCreateActive(sessionKey)
+	pinned, keep := switcher.(ThreadProviderSwitcher)
+	if keep && name != "" {
+		for _, provider := range switcher.ListProviders() {
+			if provider.Name == name {
+				if err := pinned.ValidateThreadProvider(s.GetAgentSessionID(), provider); err != nil {
+					return errors.New(e.i18n.T("provider_thread_incompatible"))
+				}
+				break
+			}
+		}
+	}
 	if !switcher.SetActiveProvider(name) {
-		return false
+		return errors.New(e.i18n.Tf(MsgProviderNotFound, name))
 	}
 	e.cancelAutoRetry(sessionKey)
 	e.cleanupInteractiveState(interactiveKey)
-	s := sessions.GetOrCreateActive(sessionKey)
-	s.SetAgentSessionID("", "")
-	s.ClearHistory()
+	if !keep || name == "" {
+		s.SetAgentSessionID("", "")
+		s.ClearHistory()
+	}
 	// Persist the provider choice so that a subsequent --resume after a
 	// cc-connect process restart can re-bind the agent's activeIdx; without
 	// this the agent reverts to its default provider while the saved
@@ -12084,7 +12128,7 @@ func (e *Engine) applyProviderSelection(sessions *SessionManager, interactiveKey
 		}
 	}
 
-	return true
+	return nil
 }
 
 // handlePendingProviderAdd checks for a pending provider add state (from the
@@ -14610,20 +14654,24 @@ func (e *Engine) handleProviderCard(apply bool, sessionKey, target string) *Card
 		if target == "clear" {
 			name = ""
 		}
-		if !e.applyProviderSelection(sessions, interactiveKey, sessionKey, switcher, name) {
-			return e.simpleCard(e.i18n.T(MsgCardTitleProvider), "red", e.i18n.Tf(MsgProviderNotFound, target))
+		if err := e.applyProviderSelection(sessions, interactiveKey, sessionKey, switcher, name); err != nil {
+			return e.simpleCard(e.i18n.T(MsgCardTitleProvider), "red", err.Error())
 		}
 	}
-	return e.renderProviderCard(agent)
+	return e.renderProviderCardForChat(agent, sessions, sessionKey)
 }
 
 func (e *Engine) renderProviderCard(agent Agent) *Card {
+	return e.renderProviderCardForChat(agent, nil, "")
+}
+
+func (e *Engine) renderProviderCardForChat(agent Agent, sessions *SessionManager, key string) *Card {
 	switcher, ok := agent.(ProviderSwitcher)
 	if !ok {
 		return e.simpleCard(e.i18n.T(MsgCardTitleProvider), "indigo", e.i18n.T(MsgProviderNotSupported))
 	}
 
-	current := switcher.GetActiveProvider()
+	current := providerForChat(switcher, sessions, key)
 	providers := switcher.ListProviders()
 
 	if current == nil && len(providers) == 0 {
@@ -17179,7 +17227,9 @@ func (e *Engine) HandleRelay(ctx context.Context, fromProject, sourceSessionKey,
 	if err != nil {
 		// Resume failed — fall back to a fresh session so the relay is not
 		// permanently broken by a corrupted/stale session ID.
-		if session.GetAgentSessionID() != "" && (!errors.Is(err, ErrSessionResumeUnsafe) || session.hasRecoveryContext()) && (!session.wasRecovered() || session.hasRecoveryContext()) {
+		_, pinned := agent.(ThreadProviderSwitcher)
+		pinned = pinned && session.GetActiveProvider() != ""
+		if !pinned && session.GetAgentSessionID() != "" && (!errors.Is(err, ErrSessionResumeUnsafe) || session.hasRecoveryContext()) && (!session.wasRecovered() || session.hasRecoveryContext()) {
 			slog.Warn("relay: session resume failed, trying fresh session",
 				"relay_key", relaySessionKey, "error", err)
 			session.SetAgentSessionID("", agent.Name())

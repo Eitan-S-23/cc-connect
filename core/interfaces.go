@@ -518,6 +518,13 @@ type ProviderConfig struct {
 	CodexHTTPHeaders map[string]string // custom HTTP headers
 }
 
+// ThreadProviderSwitcher binds the provider snapshot to this chat's next process.
+type ThreadProviderSwitcher interface {
+	ProviderSwitcher
+	ValidateThreadProvider(thread string, provider ProviderConfig) error
+	StartProviderSession(ctx context.Context, thread, provider string) (AgentSession, error)
+}
+
 // ProviderSwitcher is an optional interface for agents that support multiple API providers.
 type ProviderSwitcher interface {
 	SetProviders(providers []ProviderConfig)

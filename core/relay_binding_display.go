@@ -258,7 +258,7 @@ func (e *Engine) bindingPolicyStatus(policy relaypeer.ExecutionPolicy) string {
 		return e.i18n.T("relay_policy_denied")
 	case "missing":
 		return e.i18n.T("relay_policy_missing")
-	case "receiver_unavailable", "inbox_changed", "unsupported_preset":
+	case "receiver_unavailable", "inbox_changed", "unsupported_preset", "inspect_timeout", "inspect_unsupported":
 		return e.i18n.T(MsgKey("relay_" + policy.Reason))
 	default:
 		return e.i18n.T("relay_policy_unverified")

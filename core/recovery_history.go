@@ -18,6 +18,11 @@ func startSessionForRecovery(ctx context.Context, agent Agent, session *Session,
 			return starter.StartRecoverySession(ctx)
 		}
 	}
+	if starter, ok := agent.(ThreadProviderSwitcher); ok {
+		if name := session.GetActiveProvider(); name != "" {
+			return starter.StartProviderSession(ctx, id, name)
+		}
+	}
 	return agent.StartSession(ctx, id)
 }
 

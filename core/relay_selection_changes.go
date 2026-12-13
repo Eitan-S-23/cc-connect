@@ -69,6 +69,12 @@ func (rm *RelayManager) selectionPresets(d relaySelectionDraft) []string {
 				supported = relayExecutionPresets(e.agent)
 			}
 		}
+		if d.Mode == "both" && ref == owner && d.ReversePreset != "" {
+			if !slices.Contains(supported, d.ReversePreset) {
+				return nil
+			}
+			continue
+		}
 		presets = slices.DeleteFunc(presets, func(preset string) bool { return !slices.Contains(supported, preset) })
 	}
 	return presets

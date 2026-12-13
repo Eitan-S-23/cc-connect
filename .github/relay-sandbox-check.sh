@@ -19,4 +19,5 @@ with tarfile.open(archive) as bundle:
 pathlib.Path(target, 'codex-x86_64-unknown-linux-musl').chmod(0o700)
 PY
 export CC_TEST_CODEX_BIN="$target/codex-x86_64-unknown-linux-musl"
+bash .github/ci-command.sh provider-real-resume go test -tags goolm,no_web -count=1 -timeout 2m ./agent/codex -run "^TestSwitchProviderRealCodexResume$" -v
 bash .github/ci-command.sh relay-real-sandbox go test -tags 'goolm,no_web' -count=1 -timeout 3m ./agent/codex -run '^TestRelayCodexRealSandbox$' -v

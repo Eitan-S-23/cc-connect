@@ -376,6 +376,39 @@ func TestRelayDeselectionRemovesOnlyPreviewedChatBinding(t *testing.T) {
 	}
 }
 
+func TestRelayDifferentPresetsForTwoDirections(t *testing.T) {
+	f := newLiveFixture(t)
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := workflowOwners(f)
+	f.b.agent = &relayPresetTestAgent{liveTestAgent: f.agent, clones: make(chan *liveTestAgent, 1)}
+	d, err := f.rm.selectionDraft(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, err := f.a.selectionCard(context.Background(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := providerFormFromCard(t, card)
+	ref := relayProjectRef{Node: f.rm.tasks.Node, Project: "b"}
+	d, err = f.rm.saveSelection(a, &CardFormSubmission{ID: form.ID, Values: map[string]string{
+		"projects": projectChoiceID(ref), "direction": "both", "preset": RelayWorkspace, "reverse_preset": RelayFullAccess,
+	}}, "select-preview")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := f.rm.createSelectionBatch(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := f.rm.managementSnapshot()
+	if err != nil || len(b.Edges) != 2 || s.Edges[b.Edges[0]].Intent.Preset != RelayWorkspace || s.Edges[b.Edges[1]].Intent.Preset != RelayFullAccess {
+		t.Fatal("wrong direction or preset", err, b)
+	}
+}
+
 func TestRelaySelectionOffersOnlyCurrentSessionAndBlocked(t *testing.T) {
 	f := newLiveFixture(t)
 	if err := f.rm.ensurePeers(); err != nil {

@@ -137,7 +137,7 @@ func (e *Engine) selectionCard(ctx context.Context, d relaySelectionDraft) (*Car
 		}
 		form.Fields = append(form.Fields, CardFormField{Name: "existing", Label: e.i18n.T("relay_existing_scope"), DefaultValue: existing, Options: []CardSelectOption{{Text: e.i18n.T("relay_existing_preserve"), Value: "preserve"}, {Text: e.i18n.T("relay_existing_complete"), Value: "complete"}}})
 	}
-	availablePresets := []string{RelayFullAccess}
+	availablePresets := e.relayManager.selectionPresets(d)
 	presetOptions := []CardSelectOption{{Text: e.i18n.T("relay_blocked"), Value: "blocked"}}
 	for _, preset := range availablePresets {
 		presetOptions = append(presetOptions, CardSelectOption{Text: e.i18n.T(MsgKey("relay_" + preset)), Value: preset})
@@ -150,6 +150,15 @@ func (e *Engine) selectionCard(ctx context.Context, d relaySelectionDraft) (*Car
 	}
 	// Navigation must work even when no selected receiver supports the old preset.
 	form.Fields = append(form.Fields, CardFormField{Name: "preset", Label: e.i18n.T("relay_execution"), Options: presetOptions, DefaultValue: initialPreset})
+	reverse := []CardSelectOption{{Text: e.i18n.T("relay_same_preset"), Value: "same"}}
+	for _, preset := range relayExecutionPresets(e.agent) {
+		reverse = append(reverse, CardSelectOption{Text: e.i18n.T(MsgKey("relay_" + preset)), Value: preset})
+	}
+	def := d.ReversePreset
+	if def == "" {
+		def = "same"
+	}
+	form.Fields = append(form.Fields, CardFormField{Name: "reverse_preset", Label: e.i18n.T("relay_reverse_preset"), Options: reverse, DefaultValue: def})
 	form.ExtraSubmits = []CardButton{DefaultBtn(e.i18n.T("relay_save_refresh"), "cmd:/relay manage select-refresh")}
 	if pageCount > 1 {
 		previous := DefaultBtn(e.i18n.T("relay_save_previous"), "cmd:/relay manage select-previous")
@@ -198,7 +207,7 @@ func (rm *RelayManager) saveSelection(owner relaypeer.Owner, submission *CardFor
 			return errors.New("relay: old form; reopen the current selection")
 		}
 		for key, value := range submission.Values {
-			if !slices.Contains([]string{"projects", "instance", "search", "direction", "preset", "existing"}, key) || len(value) > 2048 {
+			if !slices.Contains([]string{"projects", "instance", "search", "direction", "preset", "existing", "reverse_preset"}, key) || len(value) > 2048 {
 				return errors.New("relay: invalid selection value")
 			}
 		}
@@ -256,6 +265,14 @@ func (rm *RelayManager) saveSelection(owner relaypeer.Owner, submission *CardFor
 				return errors.New("relay: invalid direction")
 			}
 			d.Mode = value
+		}
+		if value := submission.Values["reverse_preset"]; value != "" {
+			if value == "same" {
+				value = ""
+			} else if !slices.Contains([]string{RelayReadOnly, RelayWorkspace, RelayFullAccess}, value) {
+				return errors.New("relay: invalid reverse preset")
+			}
+			d.ReversePreset = value
 		}
 		if value := submission.Values["preset"]; value != "" {
 			if !slices.Contains([]string{"auto", "blocked", RelayReadOnly, RelayWorkspace, RelayFullAccess}, value) {

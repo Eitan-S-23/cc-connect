@@ -110,13 +110,15 @@ func (e *Engine) relayBindingsCard(owner relaypeer.Owner, page int, refresh ...b
 	if page+1 < pages {
 		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_next"), fmt.Sprintf("cmd:/relay manage bindings %d", page+1)))
 	}
-	return cb.ButtonsEqual(PrimaryBtn(e.i18n.T("relay_bulk_bindings"), "cmd:/relay manage bindings-edit")).
+	return cb.ButtonsEqual(PrimaryBtn(e.i18n.T("relay_bulk_execution"), "cmd:/relay manage execution")).
+		ButtonsEqual(DefaultBtn(e.i18n.T("relay_bulk_incoming"), "cmd:/relay manage incoming")).
+		ButtonsEqual(DefaultBtn(e.i18n.T("relay_bulk_bindings"), "cmd:/relay manage bindings-edit")).
 		ButtonsEqual(DefaultBtn(e.i18n.T("relay_projects"), "cmd:/relay manage select")).
 		ButtonsEqual(DefaultBtn(e.i18n.T("relay_refresh"), fmt.Sprintf("cmd:/relay manage bindings %d refresh", page))).
 		ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build()
 }
 
-func (e *Engine) bindingEditCard(owner relaypeer.Owner) (*Card, error) {
+func (e *Engine) bindingEditCard(owner relaypeer.Owner, kinds ...string) (*Card, error) {
 	var items []relayBulkItem
 	for _, binding := range e.relayManager.selectionBindings(owner) {
 		b := binding
@@ -131,6 +133,10 @@ func (e *Engine) bindingEditCard(owner relaypeer.Owner) (*Card, error) {
 		}
 		items = append(items, relayBulkItem{ID: projectChoiceID(b.Target), Label: e.projectRefLabel(b.Target) + " · " + e.i18n.T(MsgKey("relay_"+preset)), Snapshot: bindingValueSnapshot(b), Binding: &b})
 	}
-	f, err := e.relayManager.newBulkForm(owner, "bindings", "", items)
+	kind := "bindings"
+	if len(kinds) > 0 {
+		kind = kinds[0]
+	}
+	f, err := e.relayManager.newBulkForm(owner, kind, "", items)
 	return e.bulkCard(f), err
 }

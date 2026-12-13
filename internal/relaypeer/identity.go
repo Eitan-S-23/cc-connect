@@ -163,17 +163,19 @@ func PublicURL(host string, port int) (string, error) {
 }
 
 type Scope struct {
-	BindingID     string   `json:"binding_id,omitempty"`
-	Preset        string   `json:"execution_preset,omitempty"`
-	Source        string   `json:"source"`
-	Target        string   `json:"target"`
-	Operations    []string `json:"operations"`
-	Instance      bool     `json:"instance,omitempty"`
-	Future        bool     `json:"future,omitempty"`
-	Sources       []string `json:"sources,omitempty"`
-	Targets       []string `json:"targets,omitempty"`
-	Bidirectional bool     `json:"bidirectional,omitempty"`
-	Deny          bool     `json:"deny,omitempty"`
+	// Local approval for one binding and the exact set of overlapping limits.
+	ReviewedLimits string   `json:"reviewed_limits,omitempty"`
+	BindingID      string   `json:"binding_id,omitempty"`
+	Preset         string   `json:"execution_preset,omitempty"`
+	Source         string   `json:"source"`
+	Target         string   `json:"target"`
+	Operations     []string `json:"operations"`
+	Instance       bool     `json:"instance,omitempty"`
+	Future         bool     `json:"future,omitempty"`
+	Sources        []string `json:"sources,omitempty"`
+	Targets        []string `json:"targets,omitempty"`
+	Bidirectional  bool     `json:"bidirectional,omitempty"`
+	Deny           bool     `json:"deny,omitempty"`
 }
 
 func ValidateScopes(scopes []Scope) error {
@@ -182,6 +184,9 @@ func ValidateScopes(scopes []Scope) error {
 	}
 	seen := map[string]bool{}
 	for _, s := range scopes {
+		if s.ReviewedLimits != "" {
+			return errors.New("relay: local approval cannot be imported")
+		}
 		if s.Preset != "" && s.Preset != "readonly" && s.Preset != "workspace" && s.Preset != "full" {
 			return errors.New("relay: invalid execution preset")
 		}

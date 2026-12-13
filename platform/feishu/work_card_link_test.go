@@ -92,6 +92,88 @@ func TestWorkCardLinkUsesCreateReplyReceiptAndPreservesRealMention(t *testing.T)
 	}
 }
 
+func TestWorkCardLinkRejectsInvalidSendReceipt(t *testing.T) {
+	for _, tc := range []struct {
+		chat, trigger string
+		deleted       bool
+	}{{"oc_other", "", false}, {"oc_chat", "om_trigger", true}} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if strings.Contains(r.URL.Path, "tenant_access_token") {
+				writeJSON(t, w, map[string]any{"code": 0, "expire": 7200, "tenant_access_token": "work-card-test"})
+				return
+			}
+			writeJSON(t, w, map[string]any{"code": 0, "data": map[string]any{
+				"message_id": "om_card", "chat_id": tc.chat, "deleted": tc.deleted,
+				"message_app_link": "https://applink.feishu.cn/client/message/link?token=work-card",
+			}})
+		}))
+		p := &Platform{platformName: "feishu", useInteractiveCard: true, client: lark.NewClient("invalid-receipt", "fixture", lark.WithOpenBaseUrl(server.URL), lark.WithHttpClient(server.Client()))}
+		handle, err := p.SendPreviewStart(t.Context(), replyContext{chatID: "oc_chat", messageID: tc.trigger}, "work card")
+		server.Close()
+		if err == nil || handle != nil {
+			t.Fatal("accepted deleted or unrelated receipt")
+		}
+	}
+}
+
+func TestWorkCardLink_PositionFallback(t *testing.T) {
+	chat, thread, pos, reply := "oc_chat", "omt_123", "77", "0"
+	p := &Platform{}
+	h := &feishuPreviewHandle{messageID: "om_card", chatID: chat, positionLink: p.positionLink(&chat, nil, &pos, nil)}
+	got, err := p.WorkCardLink(context.Background(), h, "View")
+	if err != nil || got != "[View](https://applink.feishu.cn/client/chat/open?openChatId=oc_chat&position=77)" {
+		t.Fatal(got, err)
+	}
+	p.platformName = "lark"
+	got = p.positionLink(&chat, &thread, &pos, &reply)
+	if got != "https://applink.larksuite.com/client/thread/open?open_chat_id=oc_chat&open_thread_id=omt_123&openchatid=oc_chat&openthreadid=omt_123&thread_position=0" {
+		t.Fatal(got)
+	}
+	if p.positionLink(&chat, nil, &thread, nil) != "" {
+		t.Fatal("invalid position")
+	}
+	p.markMessageRecalled(h.messageID)
+	if link, err := p.WorkCardLink(context.Background(), h, "View"); err == nil || link != "" {
+		t.Fatal("cached link to recalled work card")
+	}
+}
+
+func TestWorkCardLinkLookupPositionAndReceiptMismatch(t *testing.T) {
+	for _, tc := range []struct {
+		name, id, chat string
+		deleted        bool
+		want           string
+	}{
+		{"position", "om_card", "oc_here", false, "[View](https://applink.feishu.cn/client/chat/open?openChatId=oc_here&position=0)"},
+		{"other chat", "om_card", "oc_other", false, ""},
+		{"wrong receipt", "om_other", "oc_here", false, ""},
+		{"deleted", "om_card", "oc_here", true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if strings.Contains(r.URL.Path, "tenant_access_token") {
+					writeJSON(t, w, map[string]any{"code": 0, "expire": 7200, "tenant_access_token": "fixture"})
+					return
+				}
+				if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/messages/om_card") {
+					t.Error("unexpected work card lookup")
+				}
+				item := map[string]any{"message_id": tc.id, "chat_id": tc.chat, "deleted": tc.deleted, "message_position": "0"}
+				writeJSON(t, w, map[string]any{"code": 0, "data": map[string]any{"items": []any{item}}})
+			}))
+			defer server.Close()
+			p := &Platform{client: lark.NewClient("lookup-"+tc.name, "fixture", lark.WithOpenBaseUrl(server.URL), lark.WithHttpClient(server.Client()))}
+			h := &feishuPreviewHandle{messageID: "om_card", chatID: "oc_here", positionLink: "https://applink.feishu.cn/client/chat/open?openChatId=oc_here&position=9"}
+			got, err := p.WorkCardLink(context.Background(), h, "View")
+			if got != tc.want || (err == nil) != (tc.want != "") {
+				t.Fatalf("unexpected link for %s: %q, %v", tc.name, got, err)
+			}
+		})
+	}
+}
+
 func TestWorkCardLinkRejectsUnsafeURLAndEscapesMarkdown(t *testing.T) {
 	for _, bad := range []string{"", "javascript:alert(1)", "https://evil.example/card", "https://applink.feishu.cn@evil.example/card", "https://applink.feishu.cn/card\n@all"} {
 		if _, err := formatWorkCardLink(bad, "View"); err == nil {

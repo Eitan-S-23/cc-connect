@@ -222,6 +222,55 @@ func TestRelayWorkflowReuseBothDirectionsWithoutRepeatingApproval(t *testing.T) 
 	}
 }
 
+func TestRelayWorkflowExecutionChangePreservesLocalBlocks(t *testing.T) {
+	f := newLiveFixture(t)
+	f.setup()
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	a, b := workflowOwners(f)
+	f.b.agent = &relayPresetTestAgent{liveTestAgent: f.agent, clones: make(chan *liveTestAgent, 1)}
+	if err := f.rm.updateLive(func(s *relayLiveState) error {
+		links := s.Links[relaySourceKey(a.Project, a.Session)]
+		link := links[b.Project]
+		link.Disabled, link.DeniedOperations = true, "query stop"
+		links[b.Project] = link
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	card, err := f.a.bindingEditCard(a, "execution")
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := providerFormFromCard(t, card)
+	saved, err := f.rm.saveBulkForm(a, &CardFormSubmission{ID: form.ID, Values: map[string]string{
+		"items": form.Fields[0].Options[0].Value, "action": "permission", "value": RelayWorkspace,
+	}}, "bulk-preview")
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, err := f.rm.bulkBindingBatch(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.rm.confirmBindingBatch(batch.ID, a, false); err != nil {
+		t.Fatal(err)
+	}
+	f.rm.pollBindingEdges()
+	if f.rm.selectionBindings(a)[0].Local.Preset == RelayWorkspace {
+		t.Fatal("changed before receiver approval")
+	}
+	if err := f.rm.approveBindingEdge(batch.Edges[0], b, true); err != nil {
+		t.Fatal(err)
+	}
+	f.rm.pollBindingEdges()
+	link := f.rm.selectionBindings(a)[0].Local
+	if link.Preset != RelayWorkspace || !link.Disabled || link.DeniedOperations != "query stop" {
+		t.Fatal("permission change lost sender restrictions", link)
+	}
+}
+
 func TestRelayWorkflowBulkBindingsOnlyChangeSelectedProjects(t *testing.T) {
 	f := newLiveFixture(t)
 	f.setup()

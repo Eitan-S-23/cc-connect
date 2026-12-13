@@ -9,6 +9,13 @@ type ExecutionPolicy struct {
 }
 
 func evaluateExecutionPolicy(grants []Scope, source, target, preset, bindingID string) ExecutionPolicy {
+	reviewed := false
+	for _, g := range grants {
+		if bindingID != "" && g.BindingID == bindingID && g.ReviewedLimits != "" && g.Source == source && g.Target == target && !g.Instance && !g.Deny {
+			reviewed = g.ReviewedLimits == limitFingerprint(grants, source, target)
+			break
+		}
+	}
 	allowed, bound, explicit, ceiling := false, bindingID == "", false, 3
 	for _, grant := range grants {
 		if !scopeMatches(grant, source, target) {
@@ -20,6 +27,9 @@ func evaluateExecutionPolicy(grants []Scope, source, target, preset, bindingID s
 			}
 			if grant.Deny {
 				return ExecutionPolicy{Reason: "denied"}
+			}
+			if reviewed && grant.BindingID == "" {
+				continue
 			}
 			if grant.BindingID != "" && grant.BindingID != bindingID {
 				continue

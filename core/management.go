@@ -1217,7 +1217,10 @@ func (m *ManagementServer) handleProjectProviders(w http.ResponseWriter, r *http
 				mgmtError(w, http.StatusNotFound, fmt.Sprintf("provider not found: %s", provName))
 				return
 			}
-			e.resetAllSessions()
+			// A project default change must preserve chat-specific provider pins.
+			if _, keepsThreads := ps.(ThreadProviderSwitcher); !keepsThreads {
+				e.resetAllSessions()
+			}
 			if e.providerSaveFunc != nil {
 				_ = e.providerSaveFunc(provName)
 			}

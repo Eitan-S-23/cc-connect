@@ -165,6 +165,127 @@ func TestRelayBindingInspectionCacheCoalescesRefreshExpiresAndFailsClosed(t *tes
 	}
 }
 
+func TestRelayIncomingReviewRequiresInstanceApprovalAndRespectsDenial(t *testing.T) {
+	fixtures, owner := readyInspectionNetwork(t)
+	left, right := fixtures[0], fixtures[1]
+	node := right.rm.tasks.Node
+	limit := relaypeer.Scope{Instance: true, Future: true, Source: "*", Target: "*", Operations: []string{"submit"}, Preset: RelayWorkspace}
+	for _, deny := range []bool{false, true} {
+		limit.Deny = deny
+		if err := left.rm.peers.EditGrants(node, []relaypeer.Scope{limit}, false, func([]relaypeer.Scope) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		card, err := left.b.incomingBindings(owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		form := providerFormFromCard(t, card)
+		saved, err := left.rm.saveBulkForm(owner, &CardFormSubmission{ID: form.ID, Values: map[string]string{
+			"items": form.Fields[0].Options[0].Value, "value": RelayFullAccess, "action": "merge",
+		}}, "bulk-preview")
+		if err != nil {
+			t.Fatal(err)
+		}
+		reviews := []relaypeer.BindingReview{*saved.Items[0].Incoming}
+		if left.rm.peers.ReviewBindings(reviews, RelayFullAccess, false, false) == nil {
+			t.Fatal("project administrator overrode an instance limit")
+		}
+		err = left.rm.peers.ReviewBindings(reviews, RelayFullAccess, false, true)
+		if (err != nil) != deny {
+			t.Fatal("instance approval must respect explicit denies", deny, err)
+		}
+		if allowed := left.rm.peers.CheckBindingExecution(node, "b", "b", RelayFullAccess, reviews[0].BindingID) == nil; allowed == deny {
+			t.Fatal("review and dispatch decisions differ")
+		}
+	}
+}
+
+func TestIncomingReviewUnifiesConflictAndRejectsStalePreview(t *testing.T) {
+	fixtures, owner := readyInspectionNetwork(t)
+	left, right := fixtures[0], fixtures[1]
+	node := right.rm.tasks.Node
+	peer, _ := left.rm.peers.Peer(node)
+	binding := right.rm.selectionBindings(owner)[0].Remote
+	limit := relaypeer.Scope{Source: "b", Target: "b", Operations: []string{"submit"}, Preset: RelayWorkspace}
+	if err := left.rm.peers.EditGrants(node, []relaypeer.Scope{limit}, false, func([]relaypeer.Scope) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if left.rm.peers.CheckBindingExecution(node, "b", "b", RelayFullAccess, binding.BindingID) == nil {
+		t.Fatal("legacy limit ignored")
+	}
+	card, err := left.b.incomingBindings(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := providerFormFromCard(t, card)
+	options := form.Fields[0].Options
+	if len(options) != 1 || !strings.Contains(options[0].Text, "Legacy conflict") {
+		t.Fatal(options, peer.Alias)
+	}
+	f, err := left.rm.saveBulkForm(owner, &CardFormSubmission{ID: form.ID, Values: map[string]string{"items": options[0].Value, "value": "full", "action": "merge"}}, "bulk-preview")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := left.b.confirmBulk(owner, f.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := left.rm.peers.CheckBindingExecution(node, "b", "b", RelayFullAccess, binding.BindingID); err != nil {
+		t.Fatal(err)
+	}
+	if left.rm.peers.CheckExecution(node, "b", "b", RelayFullAccess) == nil {
+		t.Fatal("legacy route widened")
+	}
+	if left.b.applyIncomingBindings(f) == nil {
+		t.Fatal("stale review accepted")
+	}
+	for _, remove := range []bool{true, false} {
+		if err := left.rm.peers.EditGrants(node, []relaypeer.Scope{limit}, remove, func([]relaypeer.Scope) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if left.rm.peers.CheckBindingExecution(node, "b", "b", RelayFullAccess, binding.BindingID) == nil {
+		t.Fatal("recreated rule revived an old exception")
+	}
+	limit.Deny = true
+	if err := left.rm.peers.EditGrants(node, []relaypeer.Scope{limit}, false, func([]relaypeer.Scope) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if left.rm.peers.CheckBindingExecution(node, "b", "b", RelayFullAccess, binding.BindingID) == nil {
+		t.Fatal("deny ignored")
+	}
+}
+
+func TestIncomingReviewRevokeShowsOnlyRevocationAndKeepsReverse(t *testing.T) {
+	fixtures, owner := readyInspectionNetwork(t)
+	left, right := fixtures[0], fixtures[1]
+	forward := right.rm.selectionBindings(owner)[0].Remote
+	reverse := left.rm.selectionBindings(owner)[0].Remote
+	card, err := left.b.incomingBindings(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := providerFormFromCard(t, card)
+	f, err := left.rm.saveBulkForm(owner, &CardFormSubmission{ID: form.ID, Values: map[string]string{
+		"items": form.Fields[0].Options[0].Value, "action": "revoke", "value": RelayWorkspace,
+	}}, "bulk-preview")
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview := left.b.bulkCard(f).RenderText()
+	if f.Value != "" || !strings.Contains(preview, "Revoke") || strings.Contains(preview, "Workspace access") || strings.Contains(preview, "Allow") {
+		t.Fatal(preview)
+	}
+	if _, err := left.b.confirmBulk(owner, f.ID); err != nil {
+		t.Fatal(err)
+	}
+	if left.rm.peers.CheckBindingExecution(right.rm.tasks.Node, "b", "b", RelayFullAccess, forward.BindingID) == nil {
+		t.Fatal("revoked direction still executable")
+	}
+	if err := right.rm.peers.CheckBindingExecution(left.rm.tasks.Node, "b", "b", RelayFullAccess, reverse.BindingID); err != nil {
+		t.Fatal("reverse direction changed", err)
+	}
+}
+
 func TestRelayBindingInspectionDirectBindingsWithoutPreset(t *testing.T) {
 	left, right := newLiveFixture(t), newLiveFixture(t)
 	connectFixtures(t, left, right)

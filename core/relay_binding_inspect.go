@@ -143,6 +143,14 @@ func (rm *RelayManager) bindingInspectionPage(ctx context.Context, bindings []re
 				results[key] = result
 			}
 		case <-ctx.Done():
+			for node, request := range requests {
+				for _, q := range request.Queries {
+					key := bindingInspectionKey(node, q)
+					if _, ok := results[key]; !ok {
+						results[key] = bindingInspection{Policy: relaypeer.ExecutionPolicy{Reason: "inspect_timeout"}}
+					}
+				}
+			}
 			return results
 		}
 	}
@@ -158,6 +166,8 @@ func bindingInspectionKey(node string, query bindingInspectionQuery) string {
 }
 
 func (rm *RelayManager) cachedBindingInspection(ctx context.Context, node string, request bindingInspectionRequest, refresh bool) map[string]bindingInspection {
+	// The page may still read the original order when its deadline expires.
+	request.Queries = slices.Clone(request.Queries)
 	sort.Slice(request.Queries, func(i, j int) bool { return inspectionID(request.Queries[i]) < inspectionID(request.Queries[j]) })
 	peer, _ := rm.peers.Peer(node)
 	encoded, _ := json.Marshal(struct {
@@ -194,7 +204,19 @@ func (rm *RelayManager) cachedBindingInspection(ctx context.Context, node string
 	rm.bindingInspectionMu.Unlock()
 	var results map[string]bindingInspection
 	if err := rm.peers.Call(ctx, node, "binding_inspect", request, &results); err != nil {
-		results = nil
+		results = map[string]bindingInspection{}
+		reason := ""
+		switch {
+		case errors.Is(err, context.DeadlineExceeded):
+			reason = "inspect_timeout"
+		case err.Error() == "relay: unsupported operation" || err.Error() == "relay: unknown operation":
+			reason = "inspect_unsupported"
+		}
+		if reason != "" {
+			for _, q := range request.Queries {
+				results[inspectionID(q)] = bindingInspection{Policy: relaypeer.ExecutionPolicy{Reason: reason}}
+			}
+		}
 	}
 	// Accept only requested entries, namespaced by authenticated peer identity.
 	filtered := make(map[string]bindingInspection, len(request.Queries))

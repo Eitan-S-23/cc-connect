@@ -555,7 +555,25 @@ func (a *Agent) SetSessionEnv(env []string) {
 
 // StartSession starts or resumes a session using the configured backend and permissions.
 func (a *Agent) StartSession(ctx context.Context, sessionID string) (core.AgentSession, error) {
-	a.mu.Lock()
+	return a.StartProviderSession(ctx, sessionID, "")
+}
+
+func (a *Agent) StartProviderSession(ctx context.Context, sessionID, selected string) (core.AgentSession, error) {
+	a.mu.RLock()
+	index := a.activeIdx
+	if selected != "" {
+		index = -1
+		for i := range a.providers {
+			if a.providers[i].Name == selected {
+				index = i
+				break
+			}
+		}
+		if index < 0 {
+			a.mu.RUnlock()
+			return nil, fmt.Errorf("codex: selected provider no longer available")
+		}
+	}
 	mode := a.mode
 	model := a.model
 	reasoningEffort := a.reasoningEffort
@@ -574,19 +592,35 @@ func (a *Agent) StartSession(ctx context.Context, sessionID string) (core.AgentS
 	//   2. providerEnv — per-provider keys (OPENAI_API_KEY etc.)
 	//   3. sessionEnv — runtime overrides from /env or admin actions
 	extraEnv := append([]string(nil), a.configEnv...)
-	extraEnv = append(extraEnv, a.providerEnvLocked()...)
-	extraEnv = append(extraEnv, a.sessionEnv...)
-	var baseURL string
-	if a.activeIdx >= 0 && a.activeIdx < len(a.providers) {
-		if m := a.providers[a.activeIdx].Model; m != "" {
-			model = m
-		}
-		baseURL = a.providers[a.activeIdx].BaseURL
+	var provider core.ProviderConfig
+	if index >= 0 && index < len(a.providers) {
+		provider = a.providers[index]
 	}
-	provName, provAPIKey, provWireAPI, provHeaders := a.activeProviderCodexConfig()
-	a.mu.Unlock()
+	extraEnv = append(extraEnv, providerEnv(provider)...)
+	extraEnv = append(extraEnv, a.sessionEnv...)
+	a.mu.RUnlock()
+	if provider.Model != "" {
+		model = provider.Model
+	}
+	baseURL := provider.BaseURL
+	provName, provAPIKey, provWireAPI, provHeaders := providerCodexConfig(provider)
 
-	if provName != "" {
+	if supportsThreadRoute(backend, appServerURL, provider) {
+		var err error
+		provName, cliExtraArgs, err = threadProviderRoute(codexHome, workDir, sessionID, baseURL, cliExtraArgs)
+		if err != nil {
+			if sessionID != "" {
+				return nil, fmt.Errorf("%w: %v", core.ErrSessionResumeUnsafe, err)
+			}
+			return nil, err
+		}
+		extraEnv = append(extraEnv, "CC_CODEX_ROUTE_KEY="+provAPIKey)
+	} else if provName != "" {
+		if selected != "" && sessionID != "" {
+			if err := validateOriginalProvider(codexHome, workDir, sessionID, provider); err != nil {
+				return nil, err
+			}
+		}
 		if err := ensureCodexProviderConfig(codexHome, provName, baseURL, provWireAPI, provHeaders); err != nil {
 			slog.Warn("codex: failed to write provider config", "provider", provName, "error", err)
 		}
@@ -599,6 +633,10 @@ func (a *Agent) StartSession(ctx context.Context, sessionID string) (core.AgentS
 		session, err := newAppServerSession(ctx, cliBin, cliExtraArgs, appServerURL, workDir, model, reasoningEffort, mode, sessionID, baseURL, provName, extraEnv, codexHome, systemPrompt, appendPrompt, permissionProfile, requestUserInputTimeout)
 		if err != nil {
 			return nil, err
+		}
+		if sessionID != "" && sessionID != core.ContinueSession && provName != "" && session.CurrentSessionID() != sessionID {
+			_ = session.Close()
+			return nil, fmt.Errorf("%w: codex returned a different provider thread", core.ErrSessionResumeUnsafe)
 		}
 		session.nextReasoningEffort = a.GetReasoningEffort
 		return session, nil
@@ -896,7 +934,10 @@ func (a *Agent) providerEnvLocked() []string {
 	if a.activeIdx < 0 || a.activeIdx >= len(a.providers) {
 		return nil
 	}
-	p := a.providers[a.activeIdx]
+	return providerEnv(a.providers[a.activeIdx])
+}
+
+func providerEnv(p core.ProviderConfig) []string {
 	var env []string
 	if p.APIKey != "" {
 		env = append(env, "OPENAI_API_KEY="+p.APIKey)
@@ -910,14 +951,10 @@ func (a *Agent) providerEnvLocked() []string {
 	return env
 }
 
-// activeProviderCodexConfig returns Codex-specific config for the active provider.
+// providerCodexConfig returns Codex-specific config for the selected provider.
 // Returns non-empty name when the provider has codex config (wire_api, headers)
 // OR when it has a BaseURL (third-party provider needing auth.json).
-func (a *Agent) activeProviderCodexConfig() (name string, apiKey string, wireAPI string, headers map[string]string) {
-	if a.activeIdx < 0 || a.activeIdx >= len(a.providers) {
-		return
-	}
-	p := a.providers[a.activeIdx]
+func providerCodexConfig(p core.ProviderConfig) (name string, apiKey string, wireAPI string, headers map[string]string) {
 	hasCodexConfig := p.CodexWireAPI != "" || len(p.CodexHTTPHeaders) > 0
 	isThirdParty := p.BaseURL != "" && p.APIKey != ""
 	if !hasCodexConfig && !isThirdParty {

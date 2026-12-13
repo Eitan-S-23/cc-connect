@@ -1470,6 +1470,22 @@ func TestMgmt_ProjectProviders_Activate(t *testing.T) {
 	}
 }
 
+func TestMgmt_ProjectProviders_ActivatePreservesPinnedHistory(t *testing.T) {
+	agent := &cujPinnedProvider{stubProviderAgent{providers: []ProviderConfig{{Name: "alpha"}, {Name: "beta"}}, active: "alpha"}}
+	e := NewEngine("proj", agent, nil, "", LangEnglish)
+	t.Cleanup(e.cancel)
+	s := e.sessions.GetOrCreateActive("plain:user")
+	s.SetAgentSessionID("thread-one", agent.Name())
+	s.SetActiveProvider("alpha")
+	s.AddHistory("user", "original message")
+	m := NewManagementServer(0, "tok", nil)
+	w := httptest.NewRecorder()
+	m.handleProjectProviders(w, httptest.NewRequest(http.MethodPost, "/", nil), e, "beta/activate")
+	if w.Code != http.StatusOK || agent.active != "beta" || s.GetActiveProvider() != "alpha" || s.GetAgentSessionID() != "thread-one" || len(s.GetHistory(1)) != 1 {
+		t.Fatal("project activation lost a chat-specific selection or conversation")
+	}
+}
+
 func TestMgmt_ProjectProviders_ActivateNotFound(t *testing.T) {
 	agent := &stubProviderAgent{
 		providers: []ProviderConfig{{Name: "openai"}},

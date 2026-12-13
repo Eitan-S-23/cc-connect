@@ -13,6 +13,7 @@ import (
 )
 
 type relayBulkItem struct {
+	Incoming  *relaypeer.BindingReview
 	ID        string
 	Label     string
 	Snapshot  string
@@ -71,14 +72,14 @@ func (e *Engine) bulkCard(f relayBulkForm) *Card {
 	}
 	if f.State == "preview" {
 		cb.Note(e.i18n.T(MsgKey("relay_action_" + f.Action)))
-		if f.Value != "" {
+		if f.Value != "" && !(f.Kind == "incoming" && f.Action == "revoke") {
 			label := "relay_" + f.Value
 			if slices.Contains(relayBindingOperations, f.Value) {
 				label = "relay_operation_" + f.Value
 			}
 			cb.Note(e.i18n.T(MsgKey(label)))
 		}
-		if f.Decision != "" {
+		if f.Kind == "bindings" && f.Action == "permission" && f.Decision != "" {
 			cb.Note(e.i18n.T(MsgKey("relay_decision_" + f.Decision)))
 		}
 		for _, item := range f.Items {
@@ -107,6 +108,13 @@ func (e *Engine) bulkCard(f relayBulkForm) *Card {
 		DefaultBtn(e.i18n.T("relay_clear_scope"), "cmd:/relay manage bulk-clear"))
 	var actions, values []string
 	switch f.Kind {
+	case "execution":
+		actions, values = []string{"permission"}, []string{RelayFullAccess, RelayWorkspace, RelayReadOnly}
+		cb.Note(e.i18n.T("relay_execution_help"))
+	case "incoming":
+		actions = []string{"merge", "revoke"}
+		values = relayExecutionPresets(e.agent)
+		cb.Note(e.i18n.T("relay_merge_help"))
 	case "bindings":
 		actions, values = []string{"permission", "unbind"}, relayBindingOperations
 		cb.Note(e.i18n.T("relay_bulk_bindings_help"))
@@ -121,7 +129,11 @@ func (e *Engine) bulkCard(f relayBulkForm) *Card {
 	}
 	actionField := CardFormField{Name: "action", Label: e.i18n.T("relay_bulk_action"), Required: true, DefaultValue: f.Action}
 	for _, action := range actions {
-		actionField.Options = append(actionField.Options, CardSelectOption{Text: e.i18n.T(MsgKey("relay_action_" + action)), Value: action})
+		label := MsgKey("relay_action_" + action)
+		if f.Kind == "execution" {
+			label = "relay_bulk_execution"
+		}
+		actionField.Options = append(actionField.Options, CardSelectOption{Text: e.i18n.T(label), Value: action})
 	}
 	if actionField.DefaultValue == "" && len(actions) > 0 {
 		actionField.DefaultValue = actions[0]
@@ -198,11 +210,18 @@ func (rm *RelayManager) saveBulkForm(owner relaypeer.Owner, sub *CardFormSubmiss
 			}
 		}
 		f.Action, f.Value = sub.Values["action"], sub.Values["value"]
-		f.Decision = sub.Values["decision"]
-		if f.Decision == "" {
-			f.Decision = "allow"
+		if f.Kind == "bindings" {
+			f.Decision = sub.Values["decision"]
+			if f.Decision == "" {
+				f.Decision = "allow"
+			}
+		}
+		if f.Kind == "incoming" && f.Action == "revoke" {
+			f.Value = ""
 		}
 		valid := f.Kind == "bindings" && slices.Contains([]string{"permission", "unbind"}, f.Action) && (slices.Contains([]string{RelayFullAccess, "blocked"}, f.Value) || slices.Contains(relayBindingOperations, f.Value)) && slices.Contains([]string{"allow", "deny"}, f.Decision) ||
+			f.Kind == "incoming" && f.Action == "revoke" ||
+			(f.Kind == "execution" && f.Action == "permission" || f.Kind == "incoming" && f.Action == "merge") && slices.Contains([]string{RelayReadOnly, RelayWorkspace, RelayFullAccess}, f.Value) ||
 			(f.Kind == "approvals" || f.Kind == "requests") && slices.Contains([]string{"approve", "reject"}, f.Action) ||
 			f.Kind == "access" && slices.Contains([]string{"grant", "revoke"}, f.Action) && slices.Contains([]string{"directory", "administrator"}, f.Value)
 		if !valid {
@@ -256,6 +275,10 @@ func (rm *RelayManager) bulkBindingBatch(f relayBulkForm) (relayBindingBatch, er
 			return relayBindingBatch{}, errors.New("relay: binding changed; reopen project bindings")
 		}
 		b := *item.Binding
+		if f.Kind == "execution" {
+			selected = append(selected, b.Target)
+			continue
+		}
 		if f.Action == "unbind" {
 			removals = append(removals, b)
 			continue
@@ -279,7 +302,11 @@ func (rm *RelayManager) bulkBindingBatch(f relayBulkForm) (relayBindingBatch, er
 	if len(selected) == 0 && len(removals) == 0 && len(f.Toggles) == 0 {
 		return relayBindingBatch{}, errors.New("relay: no selected bindings")
 	}
-	return rm.createBindingBatchRetaining(f.Owner, selected, "forward", RelayFullAccess, nil, removals, nil, f)
+	preset := RelayFullAccess
+	if f.Kind == "execution" {
+		preset = f.Value
+	}
+	return rm.createBindingBatchRetaining(f.Owner, selected, "forward", preset, nil, removals, nil, f)
 }
 
 func (rm *RelayManager) applyBindingToggles(batch *relayBindingBatch) error {
@@ -366,7 +393,9 @@ func (e *Engine) confirmBulk(owner relaypeer.Owner, id string) (*Card, error) {
 	if f.State != "preview" {
 		return nil, errors.New("relay: preview before confirming")
 	}
-	if f.Kind == "access" || f.Kind == "requests" {
+	if f.Kind == "incoming" {
+		err = e.applyIncomingBindings(f)
+	} else if f.Kind == "access" || f.Kind == "requests" {
 		err = rm.applyAccessForm(f)
 	} else if f.Kind == "approvals" {
 		for _, item := range f.Items {

@@ -4471,15 +4471,16 @@ func (p *Platform) ChannelKeyFromSessionKey(sessionKey string) (string, bool) {
 // Entity failed → fallback), in which case streamRichCardText must NOT be
 // called and the engine falls back to full-card Patch via UpdateMessage.
 type feishuPreviewHandle struct {
-	mu          sync.Mutex
-	messageID   string
-	messageLink string
-	chatID      string
-	cardID      string // cardkit-v1 entity id (empty = no streaming text path)
-	sequence    int    // cardkit-v1 streaming text monotonic counter (++ before use; first call = 1)
-	status      core.CardStatus
-	lastContent string
-	finished    bool
+	mu           sync.Mutex
+	messageID    string
+	messageLink  string
+	positionLink string
+	chatID       string
+	cardID       string // cardkit-v1 entity id (empty = no streaming text path)
+	sequence     int    // cardkit-v1 streaming text monotonic counter (++ before use; first call = 1)
+	status       core.CardStatus
+	lastContent  string
+	finished     bool
 }
 
 // buildCardJSON builds a Feishu interactive card JSON string with a markdown element.
@@ -5062,7 +5063,14 @@ func (p *Platform) SendPreviewStart(ctx context.Context, rctx any, content strin
 		sendContent = cardJSON
 	}
 
-	var msgID, messageLink string
+	var msgID, messageLink, positionLink string
+	acceptReceipt := func(id, chat, link, thread, position, reply *string, deleted *bool) {
+		if chat != nil && *chat != chatID || deleted != nil && *deleted {
+			return
+		}
+		msgID, messageLink = stringValue(id), stringValue(link)
+		positionLink = p.positionLink(&chatID, thread, position, reply)
+	}
 	if p.shouldUseThreadOrReplyAPI(rc) {
 		req := larkim.NewReplyMessageReqBuilder().
 			MessageId(rc.messageID).
@@ -5084,9 +5092,8 @@ func (p *Platform) SendPreviewStart(ctx context.Context, rctx any, content strin
 		}); err != nil {
 			return nil, err
 		}
-		if resp.Data != nil && resp.Data.MessageId != nil {
-			msgID = *resp.Data.MessageId
-			messageLink = stringValue(resp.Data.MessageAppLink)
+		if d := resp.Data; d != nil {
+			acceptReceipt(d.MessageId, d.ChatId, d.MessageAppLink, d.ThreadId, d.MessagePosition, d.ThreadMessagePosition, d.Deleted)
 		}
 	} else {
 		req := larkim.NewCreateMessageReqBuilder().
@@ -5113,9 +5120,8 @@ func (p *Platform) SendPreviewStart(ctx context.Context, rctx any, content strin
 		}); err != nil {
 			return nil, err
 		}
-		if resp.Data != nil && resp.Data.MessageId != nil {
-			msgID = *resp.Data.MessageId
-			messageLink = stringValue(resp.Data.MessageAppLink)
+		if d := resp.Data; d != nil {
+			acceptReceipt(d.MessageId, d.ChatId, d.MessageAppLink, d.ThreadId, d.MessagePosition, d.ThreadMessagePosition, d.Deleted)
 		}
 	}
 
@@ -5123,7 +5129,7 @@ func (p *Platform) SendPreviewStart(ctx context.Context, rctx any, content strin
 		return nil, fmt.Errorf("%s: send preview: no message ID returned", p.tag())
 	}
 
-	return &feishuPreviewHandle{messageID: msgID, messageLink: messageLink, chatID: chatID, cardID: cardID}, nil
+	return &feishuPreviewHandle{messageID: msgID, messageLink: messageLink, positionLink: positionLink, chatID: chatID, cardID: cardID}, nil
 }
 
 // createCardEntity calls the cardkit-v1 Create Card Entity API

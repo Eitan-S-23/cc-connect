@@ -84,21 +84,22 @@ type relayBindingBatch struct {
 }
 
 type relaySelectionDraft struct {
-	ID           string
-	Owner        relaypeer.Owner
-	Revision     int
-	Node         string
-	Page         int
-	Search       string
-	ShowSearch   bool
-	Selected     []relayProjectRef
-	Initial      []relayBindingRemoval
-	Capabilities map[string][]string
-	Offered      []relayProjectRef
-	Mode         string
-	Existing     string
-	Preset       string
-	Updated      time.Time
+	ReversePreset string
+	ID            string
+	Owner         relaypeer.Owner
+	Revision      int
+	Node          string
+	Page          int
+	Search        string
+	ShowSearch    bool
+	Selected      []relayProjectRef
+	Initial       []relayBindingRemoval
+	Capabilities  map[string][]string
+	Offered       []relayProjectRef
+	Mode          string
+	Existing      string
+	Preset        string
+	Updated       time.Time
 }
 
 type relayManagementState struct {
@@ -323,6 +324,9 @@ func (rm *RelayManager) createBindingBatchRetaining(owner relaypeer.Owner, selec
 		}
 		for _, pair := range edges {
 			i := relayBindingIntent{Batch: batch.ID, Coordinator: rm.tasks.Node, Source: pair[0], Target: pair[1], Preset: preset, Expires: batch.Created.Add(24 * time.Hour)}
+			if draft != nil && mode == "both" && pair[1] == members[0] && draft.ReversePreset != "" {
+				i.Preset = draft.ReversePreset
+			}
 			i.ReceiverOffered = pair[1] == members[0]
 			i.ID = bindingIntentID(i)
 			batch.Edges = append(batch.Edges, i.ID)

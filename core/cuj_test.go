@@ -2019,8 +2019,73 @@ func TestCUJ_E6_TimerSurvivesRestart(t *testing.T) {
 // SPRINT 2 · F organization (config switching)
 // ===========================================================================
 
-// CUJ-F1 · /provider switches LLM provider for the next message — provider
-// management lives outside core/engine.go (per-agent). Linked.
+// CUJ-F1 exercises the selected provider on the next turn and after restart.
+type cujPinnedProvider struct{ stubProviderAgent }
+
+func (a *cujPinnedProvider) ValidateThreadProvider(id string, provider ProviderConfig) error {
+	if id != "thread-one" || provider.Name == "unsupported" {
+		return errors.New("cannot resume")
+	}
+	return nil
+}
+
+type cujPinnedSession struct {
+	*resultAgentSession
+	id string
+}
+
+func (s *cujPinnedSession) CurrentSessionID() string { return s.id }
+
+func (a *cujPinnedProvider) StartProviderSession(_ context.Context, id, name string) (AgentSession, error) {
+	if name == "unsupported" {
+		return nil, errors.New("cannot resume")
+	}
+	return &cujPinnedSession{newResultAgentSession("resumed " + id + " via " + name), id}, nil
+}
+
+func TestCUJ_F1_ProviderSwitchPreservesThreadHistory(t *testing.T) {
+	p := &stubPlatformEngine{n: "plain"}
+	a := &cujPinnedProvider{stubProviderAgent{providers: []ProviderConfig{{Name: "alpha"}, {Name: "beta"}, {Name: "unsupported"}}, active: "alpha"}}
+	path := filepath.Join(t.TempDir(), "sessions.json")
+	e := NewEngine("switch", a, []Platform{p}, path, LangEnglish)
+	t.Cleanup(func() { _ = e.Stop() })
+	s := e.sessions.GetOrCreateActive("plain:user")
+	s.SetAgentSessionID("thread-one", a.Name())
+	s.AddHistory("user", "before-switch")
+	for i, cmd := range []string{"/provider switch beta", "/provider switch alpha", "/provider switch unsupported", "/history"} {
+		e.ReceiveMessage(p, &Message{SessionKey: "plain:user", Platform: "plain", UserID: "user", MessageID: fmt.Sprint(i), Content: cmd, ReplyCtx: "ctx"})
+	}
+	got := strings.Join(p.getSent(), " ")
+	if strings.Count(got, "Current thread retained") != 2 || !strings.Contains(got, "Nothing changed") || !strings.Contains(got, "before-switch") || s.GetAgentSessionID() != "thread-one" || s.GetActiveProvider() != "alpha" || a.active != "alpha" {
+		t.Fatal(got)
+	}
+	if card := e.handleProviderCard(true, "plain:user", "unsupported"); !strings.Contains(card.RenderText(), "Nothing changed") || a.active != "alpha" {
+		t.Fatal("card applied an incompatible provider")
+	}
+	e.handleProviderCard(true, "plain:user", "beta")
+	stored := NewSessionManager(path).GetOrCreateActive("plain:user")
+	if stored.GetActiveProvider() != "beta" || stored.GetAgentSessionID() != "thread-one" || stored.HistoryLen() == 0 {
+		t.Fatal("provider selection or thread history missing after reload")
+	}
+	other := &cujPinnedProvider{stubProviderAgent{providers: a.providers, active: "alpha"}}
+	restarted := NewEngine("switch", other, []Platform{p}, path, LangEnglish)
+	t.Cleanup(func() { _ = restarted.Stop() })
+	if text := restarted.handleProviderCard(false, "plain:user", "").RenderText(); !strings.Contains(text, "**beta**") {
+		t.Fatal("card lost selected route", text)
+	}
+	env := &cujEnv{t: t, engine: restarted, plat: p}
+	for _, text := range []string{"/provider current", "continue the conversation"} {
+		restarted.ReceiveMessage(p, &Message{SessionKey: "plain:user", Platform: "plain", UserID: "user", MessageID: text, Content: text, ReplyCtx: "ctx"})
+	}
+	env.waitFor("pinned provider after restart", 3*time.Second, func() bool {
+		text := strings.Join(p.getSent(), " ")
+		return strings.Contains(text, "Active provider: **beta**") && strings.Contains(text, "resumed thread-one via beta")
+	})
+	if other.active != "alpha" {
+		t.Fatal("resuming one thread changed another chat default")
+	}
+}
+
 func TestCUJ_F1_ProviderSwitchLinkedToAgent(t *testing.T) {
 	t.Log("CUJ-F1: provider switching is per-agent; covered by agent/*_test.go provider tests")
 }

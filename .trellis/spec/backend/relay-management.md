@@ -109,6 +109,19 @@ invalidate an otherwise unchanged running conversation. Stop remains usable
 independently of query permission and returns status without forbidden results.
 Old full/blocked form submissions remain readable for compatibility.
 
+The project bindings card separates outgoing execution, incoming reviews and
+single-operation changes. In `both` mode, `reverse_preset` applies only to the
+edge targeting the initiator and defaults to the forward preset. Preview each
+edge with its own permission. Replacing an outgoing preset preserves local
+blocks and uses the normal receiver approval path.
+
+An incoming review binds the peer generation, permission version, exact grant
+and overlapping limits to the preview. Apply all selected reviews atomically
+in `peer_state`. A merged limit is local to its binding ID. Explicit denials
+always win and only an instance administrator may raise an instance ceiling.
+Changing a matching legacy limit invalidates the exception, even if the old
+limit is later restored. Revocation removes only the selected receiving grant.
+
 `relayBulkForm` snapshots owner, revision, offered IDs and binding/intent values.
 Native multiselect pagination saves choices; confirmation rechecks authority and
 saved state. Bindings modify one permission across selected targets or unbind

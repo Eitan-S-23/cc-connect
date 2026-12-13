@@ -102,6 +102,10 @@ func (e *Engine) cmdRelayPeer(p Platform, msg *Message, args []string) {
 			err = errors.New(e.i18n.T(MsgRelayPeerFormExpired))
 			break
 		}
+		if draft.Kind == "grant" {
+			e.cmdRelayManagement(p, msg, []string{"bindings"})
+			return
+		}
 		if draft.Kind == "auto_endpoint" {
 			_, err = e.preparePeerInvitation(p, msg)
 			if err == nil {
@@ -116,6 +120,10 @@ func (e *Engine) cmdRelayPeer(p Platform, msg *Message, args []string) {
 			err = errors.New(e.i18n.T(MsgRelayPeerInvalidField))
 			break
 		}
+		if args[1] == "grant" {
+			e.cmdRelayManagement(p, msg, []string{"bindings"})
+			return
+		}
 		if args[1] == "share" {
 			e.cmdRelayManagement(p, msg, []string{"share-home"})
 			return
@@ -128,22 +136,9 @@ func (e *Engine) cmdRelayPeer(p Platform, msg *Message, args []string) {
 	case "listen", "connect", "alias", "address", "approval", "peer_rename":
 		e.openPeerForm(p, msg, args[0], nil, "")
 		return
-	case "grant":
-		e.replyWithCard(p, msg.ReplyCtx, e.peerPermissionsCard(e.peerOwner(msg)))
+	case "grant", "grant-add", "revoke":
+		e.cmdRelayManagement(p, msg, []string{"bindings"})
 		return
-	case "grant-add":
-		e.openPeerForm(p, msg, "grant", nil, "")
-		return
-	case "revoke":
-		if len(args) != 3 {
-			err = errors.New(e.i18n.T(MsgRelayPeerInvalidField))
-			break
-		}
-		err = e.revokePeerScope(e.peerOwner(msg), args[1], args[2])
-		if err == nil {
-			e.replyWithCard(p, msg.ReplyCtx, e.peerPermissionsCard(e.peerOwner(msg)))
-			return
-		}
 	case "submit", "cancel":
 		err = e.submitPeerForm(p, msg, args[0])
 		if err == nil {
@@ -273,7 +268,7 @@ func (e *Engine) peerMenu() *Card {
 	cb.ButtonsEqual(DefaultBtn(e.i18n.T(MsgRelayPeerListen), "cmd:/relay peer listen"))
 	cb.ButtonsEqual(DefaultBtn(e.i18n.T(MsgRelayPeerConnect), "cmd:/relay peer connect"))
 	cb.ButtonsEqual(DefaultBtn(e.i18n.T(MsgRelayPeerInvite), "cmd:/relay peer invite"))
-	cb.ButtonsEqual(DefaultBtn(e.i18n.T(MsgRelayPeerPermissions), "cmd:/relay peer grant"))
+	cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_bindings"), "cmd:/relay manage bindings"))
 	cb.ButtonsEqual(DefaultBtn(e.i18n.T(MsgRelayPeerShare), "cmd:/relay peer share"))
 	cb.ButtonsEqual(DefaultBtn(e.i18n.T(MsgRelayPeerAlias), "cmd:/relay peer alias"))
 	cb.ButtonsEqual(DefaultBtn(e.i18n.T(MsgRelayPeerAddress), "cmd:/relay peer address"))
@@ -312,7 +307,6 @@ func (e *Engine) openPeerForm(p Platform, msg *Message, kind string, invite *rel
 		"listen_invite":      {"alias", "mode", "port", "url", "certificate", "key"},
 		"connect":            {"invitation"},
 		"request":            {"alias", "scope_mode", "direction", "future", "source_project", "target_project", "operations"},
-		"grant":              {"peer", "action", "source_project", "target_project", "operations", "preset"},
 		"share":              {"peer", "source_project", "target_project", "share", "path"},
 		"alias":              {"alias", "project"},
 		"address":            {"peer", "url"},
@@ -378,10 +372,6 @@ func (e *Engine) openPeerForm(p Platform, msg *Message, kind string, invite *rel
 				defaults["scope_mode"], defaults["direction"] = "instance", "both"
 			}
 		}
-	}
-	if kind == "grant" {
-		defaults["action"], defaults["operations"] = "add", "submit,query,stop,input,artifact"
-		defaults["preset"] = "legacy"
 	}
 	// Reopening retains the original callback identity and committed values.
 	rm.peersMu.Lock()
@@ -653,28 +643,7 @@ func (e *Engine) submitPeerForm(p Platform, msg *Message, action string) error {
 		}
 		err = rm.peers.StartListener(relaypeer.ListenerConfig{Listen: fmt.Sprintf("0.0.0.0:%d", port), URL: url, TrustedProxy: mode != "certificate", CertFile: values["certificate"], KeyFile: values["key"]})
 	case "grant":
-		peer, ok := rm.peers.Peer(values["peer"])
-		if !ok {
-			return errors.New(e.i18n.T(MsgRelayPeerUnknown))
-		}
-		scopes := []relaypeer.Scope{{Source: values["source_project"], Target: values["target_project"], Operations: strings.Split(values["operations"], ",")}}
-		if preset := values["preset"]; preset != "" && preset != "legacy" {
-			if preset == "blocked" {
-				scopes[0].Deny = true
-				scopes[0].Operations = []string{"submit", "input", "read"}
-			} else {
-				scopes[0].Preset = preset
-			}
-		}
-		if values["operations"] == "revoke" {
-			values["action"] = "remove"
-			scopes[0].Operations = []string{"submit", "query", "stop", "input", "artifact", "read"}
-		}
-		if values["action"] == "remove" {
-			err = rm.peers.EditGrants(peer.Node, scopes, true, func(scopes []relaypeer.Scope) error { return rm.authorizePeerScopes(e.peerOwner(msg), scopes, false) })
-		} else {
-			err = rm.peers.EditGrants(peer.Node, scopes, false, func(scopes []relaypeer.Scope) error { return rm.authorizePeerScopes(e.peerOwner(msg), scopes, false) })
-		}
+		return errors.New(e.i18n.T("relay_bindings"))
 	case "share":
 		peer, ok := rm.peers.Peer(values["peer"])
 		if !ok {
