@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -100,6 +101,9 @@ func TestSwitchProviderRealCodexResume(t *testing.T) {
 	if bin == "" {
 		t.Skip("requires the Actions Codex fixture")
 	}
+	// Report CLI startup diagnostics for the isolated local fixtures only.
+	previous := slog.SetLogLoggerLevel(slog.LevelDebug)
+	defer slog.SetLogLoggerLevel(previous)
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	a := &Agent{cmd: bin, backend: "app_server", codexHome: t.TempDir(), workDir: t.TempDir(), model: "gpt-5.4", mode: "suggest", activeIdx: -1}

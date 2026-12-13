@@ -167,6 +167,7 @@ type appServerSession struct {
 	retryProgress
 	cliBin            string
 	cliExtraArgs      []string
+	routeArgs         []string
 	url               string
 	workDir           string
 	model             string
@@ -246,11 +247,12 @@ func (s *appServerSession) userInputTimeout() time.Duration {
 }
 
 // newAppServerSession connects to Codex and verifies the requested permissions before returning a usable session.
-func newAppServerSession(ctx context.Context, cliBin string, cliExtraArgs []string, url, workDir, model, effort, mode, resumeID, baseURL, modelProvider string, extraEnv []string, codexHome string, systemPrompt string, appendPrompt string, permissionProfile string, requestUserInputTimeout time.Duration) (*appServerSession, error) {
+func newAppServerSession(ctx context.Context, cliBin string, cliExtraArgs []string, url, workDir, model, effort, mode, resumeID, baseURL, modelProvider string, extraEnv []string, codexHome string, systemPrompt string, appendPrompt string, permissionProfile string, requestUserInputTimeout time.Duration, routeArgs ...string) (*appServerSession, error) {
 	sessionCtx, cancel := context.WithCancel(ctx)
 	s := &appServerSession{
 		cliBin:                  cliBin,
 		cliExtraArgs:            append([]string(nil), cliExtraArgs...),
+		routeArgs:               routeArgs,
 		url:                     url,
 		workDir:                 workDir,
 		model:                   model,
@@ -325,6 +327,8 @@ func (s *appServerSession) connect() error {
 	if effort := strings.TrimSpace(s.effort); effort != "" {
 		args = append(args, "-c", fmt.Sprintf("model_reasoning_effort=%q", effort))
 	}
+	// Keep provider definitions and selection on the same side of app-server.
+	args = append(args, s.routeArgs...)
 	if provider := strings.TrimSpace(s.modelProvider); provider != "" {
 		args = append(args, "-c", fmt.Sprintf("model_provider=%q", provider))
 	}

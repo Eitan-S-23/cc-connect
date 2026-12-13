@@ -27,7 +27,7 @@ func (a *Agent) ValidateThreadProvider(thread string, p core.ProviderConfig) err
 	home, dir, backend, server := a.codexHome, a.workDir, a.backend, a.appServerURL
 	a.mu.RUnlock()
 	if supportsThreadRoute(backend, server, p) {
-		_, _, err := threadProviderRoute(home, dir, thread, p.BaseURL, nil)
+		_, _, err := threadProviderRoute(home, dir, thread, p.BaseURL)
 		return err
 	}
 	return validateOriginalProvider(home, dir, thread, p)
@@ -82,7 +82,7 @@ func originalThreadProvider(home, dir, thread string) (string, error) {
 
 // A provider change must not rewrite the rollout, shared auth.json or the
 // provider table used by other bots. Only route simple Responses endpoints.
-func threadProviderRoute(home, dir, thread, endpoint string, args []string) (string, []string, error) {
+func threadProviderRoute(home, dir, thread, endpoint string) (string, []string, error) {
 	id := defaultThreadProvider
 	if thread != "" {
 		var err error
@@ -112,7 +112,7 @@ func threadProviderRoute(home, dir, thread, endpoint string, args []string) (str
 	if cfg.Providers[id]["requires_openai_auth"] == true {
 		return "", nil, fmt.Errorf("codex: account-based providers cannot be rerouted")
 	}
-	out := append([]string(nil), args...)
+	var out []string
 	for _, kv := range []string{fmt.Sprintf("name=%q", id), fmt.Sprintf("base_url=%q", endpoint), `env_key="CC_CODEX_ROUTE_KEY"`, `wire_api="responses"`, "supports_websockets=false"} {
 		out = append(out, "-c", "model_providers."+id+"."+kv)
 	}

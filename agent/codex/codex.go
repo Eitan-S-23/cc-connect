@@ -604,10 +604,11 @@ func (a *Agent) StartProviderSession(ctx context.Context, sessionID, selected st
 	}
 	baseURL := provider.BaseURL
 	provName, provAPIKey, provWireAPI, provHeaders := providerCodexConfig(provider)
+	var routeArgs []string
 
 	if supportsThreadRoute(backend, appServerURL, provider) {
 		var err error
-		provName, cliExtraArgs, err = threadProviderRoute(codexHome, workDir, sessionID, baseURL, cliExtraArgs)
+		provName, routeArgs, err = threadProviderRoute(codexHome, workDir, sessionID, baseURL)
 		if err != nil {
 			if sessionID != "" {
 				return nil, fmt.Errorf("%w: %v", core.ErrSessionResumeUnsafe, err)
@@ -630,7 +631,7 @@ func (a *Agent) StartProviderSession(ctx context.Context, sessionID, selected st
 	}
 
 	if backend == "app_server" {
-		session, err := newAppServerSession(ctx, cliBin, cliExtraArgs, appServerURL, workDir, model, reasoningEffort, mode, sessionID, baseURL, provName, extraEnv, codexHome, systemPrompt, appendPrompt, permissionProfile, requestUserInputTimeout)
+		session, err := newAppServerSession(ctx, cliBin, cliExtraArgs, appServerURL, workDir, model, reasoningEffort, mode, sessionID, baseURL, provName, extraEnv, codexHome, systemPrompt, appendPrompt, permissionProfile, requestUserInputTimeout, routeArgs...)
 		if err != nil {
 			return nil, err
 		}
@@ -645,6 +646,7 @@ func (a *Agent) StartProviderSession(ctx context.Context, sessionID, selected st
 		extraEnv = append(extraEnv, "CODEX_HOME="+codexHome)
 	}
 
+	cliExtraArgs = append(append([]string(nil), cliExtraArgs...), routeArgs...)
 	session, err := newCodexSession(ctx, cliBin, cliExtraArgs, workDir, model, reasoningEffort, mode, sessionID, baseURL, extraEnv, provName, systemPrompt, appendPrompt)
 	if err != nil {
 		return nil, err
