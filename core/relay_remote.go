@@ -253,7 +253,7 @@ func (rm *RelayManager) bindRemotePreset(ctx context.Context, project string, so
 			delete(next.Bindings[key], name)
 		}
 	}
-	next.Bindings[key][parts[0]+"@"+p.Node] = remoteBinding{SourceProject: sourceAlias, Node: p.Node, Project: parts[0], Inbox: desc.Inbox, Source: source, Preset: preset}
+	next.Bindings[key][parts[0]+"@"+p.Node] = remoteBinding{SourceProject: sourceAlias, Node: p.Node, PeerGeneration: p.Generation, Project: parts[0], Inbox: desc.Inbox, Source: source, Preset: preset}
 	return rm.saveRemoteLocked(next)
 }
 

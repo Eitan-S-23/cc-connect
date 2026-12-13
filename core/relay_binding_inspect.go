@@ -68,19 +68,27 @@ func (rm *RelayManager) inspectPeerBindings(c *relaypeer.Connection, data json.R
 		engine := rm.engines[project]
 		rm.mu.RUnlock()
 		authorized := registered && engine != nil && rm.LiveEnabled() && rm.sourceAuthorized(project, inbox) == nil
-		item.ReverseChecked = authorized
 		if !authorized {
 			item.Policy = relaypeer.ExecutionPolicy{Reason: "receiver_unavailable"}
 		} else if generation != query.Inbox {
 			item.Policy = relaypeer.ExecutionPolicy{Reason: "inbox_changed"}
-		} else if !slices.Contains(relayExecutionPresets(engine.agent), query.Preset) {
+		}
+		if !authorized || generation != query.Inbox {
+			results[inspectionID(query)] = item
+			continue
+		}
+		item.ReverseChecked = true
+		if query.Preset != "" && !slices.Contains(relayExecutionPresets(engine.agent), query.Preset) {
 			item.Policy = relaypeer.ExecutionPolicy{Reason: "unsupported_preset"}
 		}
 		rm.peersMu.Lock()
 		for _, binding := range rm.remote.Bindings[relaySourceKey(project, inbox.SessionKey)] {
-			if binding.Node == c.Node && binding.Project == query.Source && binding.Source == inbox &&
-				binding.PeerGeneration == peer.Generation {
-				item.ReverseBound = authorized
+			if binding.Node == c.Node && binding.Project == query.Source && binding.Source == inbox && binding.SourceProject == query.Target {
+				if binding.PeerGeneration != peer.Generation {
+					item.ReverseChecked = false
+					break
+				}
+				item.ReverseBound = true
 				item.ReverseDisabled = binding.Disabled || operationDenied(binding.DeniedOperations, "submit")
 				item.ReversePreset, item.ReverseID = binding.Preset, binding.BindingID
 				item.ReverseInbox = binding.Inbox

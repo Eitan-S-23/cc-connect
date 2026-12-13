@@ -165,7 +165,7 @@ func (e *Engine) reverseBindingDirectionChecked(owner relaypeer.Owner, ownerRef,
 			return &bindingDirectionDisplay{preset: inspection.ReversePreset, status: e.i18n.T("relay_receiver_unavailable")}, bindingReverseBlocked
 		}
 		policy := rm.peers.ExecutionPolicy(target.Node, target.Project, ownerRef.Project, inspection.ReversePreset, inspection.ReverseID)
-		if receiver == nil || !slices.Contains(relayExecutionPresets(receiver.agent), inspection.ReversePreset) {
+		if receiver == nil || inspection.ReversePreset != "" && !slices.Contains(relayExecutionPresets(receiver.agent), inspection.ReversePreset) {
 			policy = relaypeer.ExecutionPolicy{Reason: "unsupported_preset"}
 		}
 		if !e.relayPeerAvailable(target.Node, "") {

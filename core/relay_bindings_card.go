@@ -54,15 +54,10 @@ func (e *Engine) relayBindingsCard(owner relaypeer.Owner, page int, refresh ...b
 				status = e.bindingPolicyStatus(checked.Policy)
 				forwardReady = checked.Policy.Allowed
 			}
-			if peer, ok := rm.peers.Peer(binding.Target.Node); !ok {
-				status = e.i18n.T("relay_pair_required")
-			} else if peer.Paused {
-				status = e.i18n.T("relay_pause")
-			} else if !rm.peers.Online(peer.Node) {
-				status = e.i18n.T(MsgRelayPeerOffline)
-			}
-			if binding.Remote.Disabled {
-				status = e.i18n.T("relay_blocked")
+			if !e.relayPeerAvailable(binding.Target.Node, binding.Remote.PeerGeneration) {
+				status, forwardReady, inspection = e.relayPeerStatus(binding.Target.Node), false, nil
+			} else if !rm.LiveEnabled() || rm.sourceAuthorized(owner.Project, binding.Remote.Source) != nil {
+				status, forwardReady, inspection = e.i18n.T("relay_receiver_unavailable"), false, nil
 			}
 		}
 		blocked := disabled || operationDenied(denied, "submit")
@@ -85,9 +80,7 @@ func (e *Engine) relayBindingsCard(owner relaypeer.Owner, page int, refresh ...b
 		case bindingReverseReady:
 			arrow = "↔"
 			relationColor = "green"
-		case bindingReversePending:
-			relationColor = "orange"
-		case bindingReverseBlocked:
+		case bindingReversePending, bindingReverseBlocked:
 			relationColor = "orange"
 		case bindingReverseUnknown:
 			relationColor = "grey"

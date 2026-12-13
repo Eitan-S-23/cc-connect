@@ -93,7 +93,11 @@ func TestRelayBindingInspectionCeilingMatchesExecutionAndRefresh(t *testing.T) {
 		t.Fatal(text)
 	}
 	peer, _ := left.rm.peers.Peer(right.rm.tasks.Node)
-	grants := append(peer.Grants, relaypeer.Scope{Source: "b", Target: "b", Preset: RelayWorkspace, Operations: []string{"submit"}})
+	// A second project-level submit rule is invalid. Overlay a scoped instance ceiling.
+	grants := append(peer.Grants, relaypeer.Scope{
+		Instance: true, Source: "*", Target: "*", Sources: []string{"b"}, Targets: []string{"b"},
+		Preset: RelayWorkspace, Operations: []string{"submit"},
+	})
 	if err := left.rm.peers.SetGrants(right.rm.tasks.Node, grants, func([]relaypeer.Scope) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
@@ -159,6 +163,53 @@ func TestRelayBindingInspectionCacheCoalescesRefreshExpiresAndFailsClosed(t *tes
 	if strings.Contains(text, "<text_tag color='green'>Bidirectional") || strings.Contains(text, "One-way") {
 		t.Fatal(text)
 	}
+}
+
+func TestRelayBindingInspectionDirectBindingsWithoutPreset(t *testing.T) {
+	left, right := newLiveFixture(t), newLiveFixture(t)
+	connectFixtures(t, left, right)
+	owner := relaypeer.Owner{Project: "b", Platform: "test", Session: "test:b-chat:admin", User: "admin"}
+	for _, f := range []*liveFixture{left, right} {
+		text := f.b.relayBindingsCard(owner, 0).RenderText()
+		if !strings.Contains(text, "Bidirectional") || strings.Count(text, f.b.i18n.T("relay_legacy")) != 2 {
+			t.Fatalf("direct binding did not match legacy execution: %s", text)
+		}
+	}
+	if err := right.rm.SetLiveEnabled(false); err != nil {
+		t.Fatal(err)
+	}
+	if text := right.b.relayBindingsCard(owner, 0).RenderText(); strings.Contains(text, "Bidirectional") {
+		t.Fatalf("local relay switch did not override cached status: %s", text)
+	}
+}
+
+func TestRelayBindingInspectionWithholdsReverseRouteForUnavailableInbox(t *testing.T) {
+	fixtures, owner := readyInspectionNetwork(t)
+	left, right := fixtures[0], fixtures[1]
+	check := func(reason string) {
+		t.Helper()
+		bindings := left.rm.selectionBindings(owner)
+		b := bindings[0].Remote
+		page := left.rm.bindingInspectionPage(context.Background(), bindings, true)
+		got := page[bindingInspectionKey(b.Node, bindingQuery(*b))]
+		if got != (bindingInspection{Policy: relaypeer.ExecutionPolicy{Reason: reason}}) {
+			t.Fatalf("expected only %s, got %+v", reason, got)
+		}
+	}
+	if err := right.rm.SetLiveEnabled(false); err != nil {
+		t.Fatal(err)
+	}
+	check("receiver_unavailable")
+	if err := right.rm.SetLiveEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := right.rm.updateLive(func(s *relayLiveState) error {
+		s.InboxGenerations[owner.Project] = "replacement"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check("inbox_changed")
 }
 
 func TestRelayBindingInspectionDoesNotDiscloseUnauthorizedProjectRoutes(t *testing.T) {
