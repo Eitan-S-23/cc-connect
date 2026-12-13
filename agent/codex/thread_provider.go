@@ -42,7 +42,10 @@ func validateOriginalProvider(home, dir, thread string, p core.ProviderConfig) e
 		return err
 	}
 	name, _, _, _ := providerCodexConfig(p)
-	if name != id && !(name == "" && id == "openai") {
+	if name == "" {
+		name = "openai"
+	}
+	if name != id {
 		return fmt.Errorf("codex: provider cannot resume this thread")
 	}
 	return nil
@@ -56,7 +59,6 @@ func originalThreadProvider(home, dir, thread string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("codex: cannot read original thread metadata")
 	}
-	defer file.Close()
 	var meta struct {
 		Type    string
 		Payload struct {
@@ -64,7 +66,8 @@ func originalThreadProvider(home, dir, thread string) (string, error) {
 			ModelProvider string `json:"model_provider"`
 		}
 	}
-	if json.NewDecoder(io.LimitReader(file, 4<<20)).Decode(&meta) != nil || meta.Type != "session_meta" || meta.Payload.ID != thread || !routeID.MatchString(meta.Payload.ModelProvider) {
+	decodeErr := json.NewDecoder(io.LimitReader(file, 4<<20)).Decode(&meta)
+	if closeErr := file.Close(); decodeErr != nil || closeErr != nil || meta.Type != "session_meta" || meta.Payload.ID != thread || !routeID.MatchString(meta.Payload.ModelProvider) {
 		return "", fmt.Errorf("codex: original thread metadata unavailable")
 	}
 	if dir != "" && meta.Payload.Cwd != "" {

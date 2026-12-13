@@ -72,7 +72,7 @@ func (e *Engine) bulkCard(f relayBulkForm) *Card {
 	}
 	if f.State == "preview" {
 		cb.Note(e.i18n.T(MsgKey("relay_action_" + f.Action)))
-		if f.Value != "" && !(f.Kind == "incoming" && f.Action == "revoke") {
+		if f.Value != "" && (f.Kind != "incoming" || f.Action != "revoke") {
 			label := "relay_" + f.Value
 			if slices.Contains(relayBindingOperations, f.Value) {
 				label = "relay_operation_" + f.Value
