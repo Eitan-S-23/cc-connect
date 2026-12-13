@@ -148,6 +148,9 @@ func TestRelayBindOpensNativeProjectSelection(t *testing.T) {
 				t.Fatal("selection actions are not one button per row")
 			}
 			for _, field := range form.Fields {
+				if field.Name == "direction" && field.Label != f.a.i18n.T("relay_requested_direction") {
+					t.Fatal("request direction was presented as current binding state")
+				}
 				if field.Name == "search" {
 					t.Fatal("optional filter must not replace or precede the project list")
 				}

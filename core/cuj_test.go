@@ -2737,6 +2737,7 @@ func TestCUJ_H4_FeishuTopicsKeepWorkspaceBindingsIsolated(t *testing.T) {
 // ===========================================================================
 
 func TestCUJ_J1_AttentionNotifyReachesUserOnCompleteAndBlock(t *testing.T) {
+	t.Run("ExactWorkCardAcrossQueuedFailureAndInterleavedMessages", runAttentionWorkCardJourney)
 	plat := &attentionRecordingPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}}
 	agent := &cujAgent{}
 	dir := t.TempDir()

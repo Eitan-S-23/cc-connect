@@ -12,21 +12,12 @@ const (
 	bindingReversePending = "relay_direction_reverse_pending"
 	bindingReverseUnknown = "relay_direction_unknown"
 	bindingReverseAbsent  = "relay_direction_one_way"
+	bindingReverseBlocked = "relay_direction_blocked"
 )
 
 type bindingDirectionDisplay struct {
 	preset string
 	status string
-}
-
-func bindingManagedID(binding relayBindingRemoval) string {
-	if binding.Local != nil {
-		return binding.Local.BindingID
-	}
-	if binding.Remote != nil {
-		return binding.Remote.ManagedID
-	}
-	return ""
 }
 
 func bindingOwnerRef(rm *RelayManager, owner relaypeer.Owner) relayProjectRef {
@@ -117,6 +108,13 @@ func reverseManagedEdge(source, target relayProjectRef, state relayManagementSta
 }
 
 func (e *Engine) reverseBindingDirection(owner relaypeer.Owner, ownerRef, target relayProjectRef, state relayManagementState) (*bindingDirectionDisplay, string) {
+	return e.reverseBindingDirectionChecked(owner, ownerRef, target, state, nil)
+}
+
+func (e *Engine) reverseBindingDirectionChecked(owner relaypeer.Owner, ownerRef, target relayProjectRef, state relayManagementState, inspection *bindingInspection) (*bindingDirectionDisplay, string) {
+	if inspection != nil && !inspection.ReverseChecked {
+		inspection = nil
+	}
 	if target.Node == e.relayManager.tasks.Node {
 		sourceProject := e.relayManager.localProject(target.Project)
 		targetProject := e.relayManager.localProject(ownerRef.Project)
@@ -134,11 +132,12 @@ func (e *Engine) reverseBindingDirection(owner relaypeer.Owner, ownerRef, target
 		}
 		rm.mu.RUnlock()
 		if linked && sourceOK && targetOK && link.Source == sourceInbox && link.Target == targetInbox {
-			status := e.i18n.T("relay_ready")
-			if link.Disabled || operationDenied(link.DeniedOperations, "submit") {
-				status = e.i18n.T("relay_blocked")
+			status, ready := e.localBindingStatus(sourceProject, targetProject, link)
+			relation := bindingReverseReady
+			if !ready {
+				relation = bindingReverseBlocked
 			}
-			return &bindingDirectionDisplay{preset: link.Preset, status: status}, bindingReverseReady
+			return &bindingDirectionDisplay{preset: link.Preset, status: status}, relation
 		}
 		edge, found := reverseManagedEdge(target, ownerRef, state)
 		if found && !managedEdgeTerminal(edge.State) {
@@ -153,27 +152,70 @@ func (e *Engine) reverseBindingDirection(owner relaypeer.Owner, ownerRef, target
 		return nil, bindingReverseAbsent
 	}
 
+	rm := e.relayManager
+	// The receiver reports the current source binding ID, which survives reuse.
+	// Journal timestamps alone cannot establish or retire an effective binding.
+	if inspection != nil && inspection.ReverseBound {
+		rm.mu.RLock()
+		inbox, registered := rm.live.Inboxes[owner.Project]
+		generation := rm.live.InboxGenerations[owner.Project]
+		receiver := rm.engines[owner.Project]
+		rm.mu.RUnlock()
+		if !registered || generation != inspection.ReverseInbox || rm.sourceAuthorized(owner.Project, inbox) != nil || !rm.LiveEnabled() {
+			return &bindingDirectionDisplay{preset: inspection.ReversePreset, status: e.i18n.T("relay_receiver_unavailable")}, bindingReverseBlocked
+		}
+		policy := rm.peers.ExecutionPolicy(target.Node, target.Project, ownerRef.Project, inspection.ReversePreset, inspection.ReverseID)
+		if receiver == nil || !slices.Contains(relayExecutionPresets(receiver.agent), inspection.ReversePreset) {
+			policy = relaypeer.ExecutionPolicy{Reason: "unsupported_preset"}
+		}
+		if !e.relayPeerAvailable(target.Node, "") {
+			return nil, bindingReverseUnknown
+		}
+		if inspection.ReverseDisabled {
+			return &bindingDirectionDisplay{preset: inspection.ReversePreset, status: e.i18n.T("relay_blocked")}, bindingReverseBlocked
+		}
+		relation := bindingReverseReady
+		if !policy.Allowed {
+			relation = bindingReverseBlocked
+		}
+		return &bindingDirectionDisplay{preset: inspection.ReversePreset, status: e.bindingPolicyStatus(policy)}, relation
+	}
+
+	// Preserve pending requests, but an expired newer attempt must not hide a
+	// current, exact receiver grant from an earlier successful request.
+	var effective *relayManagedEdge
+	for _, candidate := range state.Edges {
+		if candidate.Intent.Source == target && candidate.Intent.Target == ownerRef && candidate.State == "ready" &&
+			candidate.TargetOwner != nil && candidate.TargetOwner.Project == owner.Project && hasReverseBindingGrant(rm, candidate, owner.Project) &&
+			(effective == nil || candidate.Intent.Expires.After(effective.Intent.Expires)) {
+			copy := candidate
+			effective = &copy
+		}
+	}
+	if effective != nil && inspection == nil {
+		return &bindingDirectionDisplay{preset: effective.Intent.Preset, status: e.i18n.T("relay_policy_unverified")}, bindingReverseUnknown
+	}
 	edge, found := reverseManagedEdge(target, ownerRef, state)
 	if !found {
+		if inspection != nil {
+			return nil, bindingReverseAbsent
+		}
 		return nil, bindingReverseUnknown
 	}
 	if edge.CancelPending || edge.CommitPending || edge.GrantCleanupPending || edge.SourceCleanupPending {
 		return &bindingDirectionDisplay{preset: edge.Intent.Preset, status: e.bindingEdgeDisplayStatus(edge, false)}, bindingReversePending
 	}
-	if edge.State != "ready" && managedEdgeTerminal(edge.State) {
-		return nil, bindingReverseAbsent
-	}
-	if edge.State != "ready" || edge.TargetOwner == nil || edge.TargetOwner.Project != owner.Project || !hasReverseBindingGrant(e.relayManager, edge, owner.Project) {
-		if edge.State == "ready" {
-			return nil, bindingReverseUnknown
-		}
+	if edge.State != "ready" && !managedEdgeTerminal(edge.State) {
 		return &bindingDirectionDisplay{preset: edge.Intent.Preset, status: e.bindingEdgeDisplayStatus(edge, false)}, bindingReversePending
 	}
-	return &bindingDirectionDisplay{preset: edge.Intent.Preset, status: e.bindingEdgeDisplayStatus(edge, false)}, bindingReverseReady
+	if inspection != nil {
+		return nil, bindingReverseAbsent
+	}
+	return nil, bindingReverseUnknown
 }
 
 func hasReverseBindingGrant(rm *RelayManager, edge relayManagedEdge, localProject string) bool {
-	if rm.peers == nil || edge.TargetPeerGeneration == "" {
+	if rm.peers == nil {
 		return false
 	}
 	rm.mu.RLock()
@@ -186,7 +228,6 @@ func hasReverseBindingGrant(rm *RelayManager, edge relayManagedEdge, localProjec
 	if !ok || peer.Generation != edge.TargetPeerGeneration {
 		return false
 	}
-	allowed, exact, explicit, ceiling := false, false, false, 3
 	for _, grant := range peer.Grants {
 		matches := !grant.Instance && grant.Source == edge.Intent.Source.Project && grant.Target == edge.Intent.Target.Project ||
 			grant.Instance && (grant.Future || slices.Contains(grant.Sources, edge.Intent.Source.Project) && slices.Contains(grant.Targets, edge.Intent.Target.Project))
@@ -197,35 +238,48 @@ func hasReverseBindingGrant(rm *RelayManager, edge relayManagedEdge, localProjec
 			if operation != "submit" {
 				continue
 			}
-			if grant.Deny {
-				return false
-			}
-			if grant.BindingID != "" && grant.BindingID != edge.Intent.ID {
-				continue
-			}
-			if grant.BindingID == edge.Intent.ID {
-				exact = true
-			}
-			allowed = true
-			if grant.Preset != "" {
-				explicit = true
-				ceiling = min(ceiling, bindingPresetRank(grant.Preset))
+			if !grant.Deny && edge.Intent.ID != "" && grant.BindingID == edge.Intent.ID {
+				return true
 			}
 		}
 	}
-	preset := bindingPresetRank(edge.Intent.Preset)
-	return allowed && exact && preset > 0 && preset <= ceiling && (!explicit || edge.Intent.Preset != "")
+	return false
 }
 
-func bindingPresetRank(preset string) int {
-	switch preset {
-	case RelayReadOnly:
-		return 1
-	case RelayWorkspace:
-		return 2
-	case RelayFullAccess:
-		return 3
-	default:
-		return 0
+func (e *Engine) bindingPolicyStatus(policy relaypeer.ExecutionPolicy) string {
+	if policy.Allowed {
+		return e.i18n.T("relay_ready")
 	}
+	if policy.Reason == "preset_mismatch" && policy.Ceiling != "" {
+		return e.i18n.Tf("relay_policy_ceiling", e.i18n.T(MsgKey("relay_"+policy.Ceiling)))
+	}
+	switch policy.Reason {
+	case "denied":
+		return e.i18n.T("relay_policy_denied")
+	case "missing":
+		return e.i18n.T("relay_policy_missing")
+	case "receiver_unavailable", "inbox_changed", "unsupported_preset":
+		return e.i18n.T(MsgKey("relay_" + policy.Reason))
+	default:
+		return e.i18n.T("relay_policy_unverified")
+	}
+}
+
+func (e *Engine) localBindingStatus(source, target string, link relayLiveLink) (string, bool) {
+	rm := e.relayManager
+	if link.Disabled || operationDenied(link.DeniedOperations, "submit") {
+		return e.i18n.T("relay_blocked"), false
+	}
+	rm.mu.RLock()
+	inbox, registered := rm.live.Inboxes[target]
+	targetEngine := rm.engines[target]
+	rm.mu.RUnlock()
+	if !registered || inbox != link.Target || targetEngine == nil || !rm.LiveEnabled() ||
+		rm.sourceAuthorized(source, link.Source) != nil || rm.sourceAuthorized(target, inbox) != nil {
+		return e.i18n.T("relay_receiver_unavailable"), false
+	}
+	if link.Preset != "" && !slices.Contains(relayExecutionPresets(targetEngine.agent), link.Preset) {
+		return e.i18n.T("relay_unsupported_preset"), false
+	}
+	return e.i18n.T("relay_ready"), true
 }

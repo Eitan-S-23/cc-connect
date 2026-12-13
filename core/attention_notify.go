@@ -40,6 +40,20 @@ type attentionTurn struct {
 	finished  bool
 	blocked   map[string]bool
 	heartbeat *heartbeatAttention
+	workCard  func(context.Context) (string, error)
+}
+
+func (n *attentionTurn) trackWorkCard(p Platform, handle func() any) {
+	linker, ok := p.(WorkCardLinker)
+	if !ok {
+		return
+	}
+	n.workCard = func(ctx context.Context) (string, error) {
+		if receipt := handle(); receipt != nil {
+			return linker.WorkCardLink(ctx, receipt, n.engine.i18n.T(MsgAttentionWorkCard))
+		}
+		return "", nil
+	}
 }
 
 func (e *Engine) newAttentionTurn(state *interactiveState, replyCtx any, startedAt time.Time) *attentionTurn {
@@ -91,14 +105,14 @@ func (n *attentionTurn) finish(success, silent bool) {
 	}
 	if success {
 		if !silent {
-			n.engine.notifyTurnComplete(n.platform, n.replyCtx, n.userID, n.userName, time.Since(n.startedAt), allowMention)
+			n.engine.notifyTurnComplete(n.platform, n.replyCtx, n.userID, n.userName, time.Since(n.startedAt), allowMention, n.workCard)
 		}
 		return
 	}
 	if cfg.Enabled && cfg.OnError {
 		// Raw errors may contain provider URLs, headers or credentials. The
 		// normal error reply has the details; the alert only names the category.
-		n.engine.notifyAttentionWithMention(n.platform, n.replyCtx, n.userID, n.userName, n.engine.i18n.T(n.failure), allowMention)
+		n.engine.notifyAttentionForTurn(n.platform, n.replyCtx, n.userID, n.userName, n.engine.i18n.T(n.failure), allowMention, n.workCard)
 	}
 }
 
@@ -122,7 +136,7 @@ func (n *attentionTurn) notifyBlocked(requestID, text string) {
 //
 // turnDuration feeds the MinDuration threshold so short back-and-forth
 // exchanges stay quiet when the operator asked for that.
-func (e *Engine) notifyTurnComplete(p Platform, replyCtx any, userID, userName string, turnDuration time.Duration, allowMention bool) {
+func (e *Engine) notifyTurnComplete(p Platform, replyCtx any, userID, userName string, turnDuration time.Duration, allowMention bool, workCard ...func(context.Context) (string, error)) {
 	cfg := e.effectiveAttentionNotify()
 	if !cfg.Enabled || !cfg.OnTurnComplete {
 		return
@@ -134,7 +148,11 @@ func (e *Engine) notifyTurnComplete(p Platform, replyCtx any, userID, userName s
 	if text == "" {
 		text = e.i18n.T(MsgAttentionTurnComplete)
 	}
-	e.notifyAttentionWithMention(p, replyCtx, userID, userName, text, allowMention)
+	var link func(context.Context) (string, error)
+	if len(workCard) > 0 {
+		link = workCard[0]
+	}
+	e.notifyAttentionForTurn(p, replyCtx, userID, userName, text, allowMention, link)
 }
 
 // notifyBlocked alerts that the agent stopped and waits for a human decision.
@@ -163,6 +181,10 @@ func (e *Engine) notifyAttention(p Platform, replyCtx any, userID, userName, tex
 // A turn can suppress its mention without mutating shared configuration or
 // suppressing the notification itself.
 func (e *Engine) notifyAttentionWithMention(p Platform, replyCtx any, userID, userName, text string, allowMention bool) {
+	e.notifyAttentionForTurn(p, replyCtx, userID, userName, text, allowMention, nil)
+}
+
+func (e *Engine) notifyAttentionForTurn(p Platform, replyCtx any, userID, userName, text string, allowMention bool, workCard func(context.Context) (string, error)) {
 	if p == nil || strings.TrimSpace(text) == "" {
 		return
 	}
@@ -188,6 +210,16 @@ func (e *Engine) notifyAttentionWithMention(p Platform, replyCtx any, userID, us
 	// A command can disable alerts while this send waits for a rate-limit slot.
 	if !e.effectiveAttentionNotify().Enabled {
 		return
+	}
+	if workCard != nil {
+		linkCtx, linkCancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+		link, linkErr := workCard(linkCtx)
+		linkCancel()
+		if linkErr != nil {
+			slog.Debug("attention work card link unavailable", "platform", p.Name())
+		} else if link != "" {
+			text += "\n" + link
+		}
 	}
 
 	var err error

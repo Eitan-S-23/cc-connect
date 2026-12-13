@@ -43,6 +43,8 @@ type RelayManager struct {
 	managementPollMu      sync.Mutex
 	managementNoticeMu    sync.Mutex
 	bindingNoticeTTL      time.Duration
+	bindingInspectionMu   sync.Mutex
+	bindingInspections    map[string]*bindingInspectionCache
 	setupMu               sync.Mutex
 	sharingMu             sync.Mutex
 	setupRun              string

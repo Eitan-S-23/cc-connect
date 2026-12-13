@@ -20,33 +20,11 @@ func (s *Service) checkExecutionLocked(node, source, target, preset, bindingID s
 	if !ok || p.Paused {
 		return errors.New("relay: peer unavailable or revoked")
 	}
-	allowed, ceiling, explicit := false, 3, false
-	bound := bindingID == ""
-	for _, grant := range p.Grants {
-		if !scopeMatches(grant, source, target) {
-			continue
-		}
-		for _, op := range grant.Operations {
-			if op != "submit" {
-				continue
-			}
-			if grant.Deny {
-				return errors.New("relay: project operation explicitly denied")
-			}
-			if grant.BindingID != "" && grant.BindingID != bindingID {
-				continue
-			}
-			if grant.BindingID == bindingID {
-				bound = true
-			}
-			allowed = true
-			if grant.Preset != "" {
-				explicit = true
-				ceiling = min(ceiling, presetRank(grant.Preset))
-			}
-		}
+	policy := evaluateExecutionPolicy(p.Grants, source, target, preset, bindingID)
+	if policy.Reason == "denied" {
+		return errors.New("relay: project operation explicitly denied")
 	}
-	if !allowed || !bound || presetRank(preset) == 0 || presetRank(preset) > ceiling || explicit && preset == "" {
+	if !policy.Allowed {
 		return errors.New("relay: execution preset is not authorized")
 	}
 	return nil

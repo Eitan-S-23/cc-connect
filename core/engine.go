@@ -5586,6 +5586,23 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 	var lastRichCardAttempt time.Time
 	var lastRichCardLen int
 	var cardMessageID any
+	attention.trackWorkCard(attention.platform, func() any { return cardMessageID })
+	sendWorkCard := func(p Platform, content string) error {
+		cardMessageID = nil
+		if _, links := p.(WorkCardLinker); links {
+			if starter, ok := p.(PreviewStarter); ok {
+				handle, err := starter.SendPreviewStart(e.ctx, replyCtx, content)
+				if err == nil && handle != nil {
+					cardMessageID = handle
+					return nil
+				}
+				if err != nil && !errors.Is(err, ErrNotSupported) {
+					return err
+				}
+			}
+		}
+		return p.Send(e.ctx, replyCtx, content)
+	}
 	turnCardMode := e.effectiveCardMode()
 	var partialText string
 	triggerAutoCompress := false
@@ -6760,14 +6777,14 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 					if updater, ok := p.(MessageUpdater); ok {
 						if err := updater.UpdateMessage(e.ctx, cardMessageID, finalCard); err != nil {
 							slog.Debug("rich card: final update failed, falling back to send", "platform", p.Name(), "error", err)
-							if err := p.Send(e.ctx, replyCtx, finalCard); err != nil {
+							if err := sendWorkCard(p, finalCard); err != nil {
 								slog.Error("failed to send rich card reply", "error", err)
 								return
 							}
 						}
 					}
 				} else {
-					if err := p.Send(e.ctx, replyCtx, finalCard); err != nil {
+					if err := sendWorkCard(p, finalCard); err != nil {
 						slog.Error("failed to send rich card reply", "error", err)
 						return
 					}
@@ -6953,6 +6970,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				toolCount = 0
 				turnStart = time.Now()
 				attention = e.newAttentionTurn(state, queued.replyCtx, turnStart)
+				attention.trackWorkCard(queued.platform, func() any { return cardMessageID })
 				firstEventLogged = false
 				waitStart = time.Now()
 				// Reassign the local replyCtx parameter to the queued message's

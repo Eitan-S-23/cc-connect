@@ -266,6 +266,12 @@ type AttentionNotifier interface {
 	NotifyAttention(ctx context.Context, replyCtx any, userID, userName, text string) error
 }
 
+// WorkCardLinker returns a platform-formatted link to this exact card receipt.
+// An unavailable link must not prevent delivery of the terminal notification.
+type WorkCardLinker interface {
+	WorkCardLink(ctx context.Context, previewHandle any, label string) (string, error)
+}
+
 // AttentionRecipientResolver identifies an unambiguous recipient for a
 // proactive notification. It must not guess a user in shared conversations.
 type AttentionRecipientResolver interface {

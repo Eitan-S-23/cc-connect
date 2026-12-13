@@ -254,11 +254,22 @@ Durable platforms use their exact returned message ID only for retries of that
 same notice; fallback delivery stays on the verified original route. An uncertain
 first send older than the deduplication window must not be automatically replayed.
 
-The project-bindings card labels the permission and status of each direction
-separately. A bidirectional arrow requires a confirmed reverse live link for a
-local project or a ready reverse managed edge plus its exact current inbound grant
-for a remote peer. Pending or insufficient remote evidence must never be rendered
-as bidirectional; the card says pending or unconfirmed instead.
+The project-bindings card labels each direction's effective execution policy.
+It uses the same grant/deny/ceiling evaluation as the executor. Bound but blocked
+directions retain their binding identity and show the effective ceiling or deny.
+Legacy empty generations are valid only when equal to the current peer generation.
+Expired/reused journal entries cannot override the effective source binding ID.
+The request selector says "Direction to request", never a current-state label.
+
+Remote visible-page inspections are read-only, at most 20 pairs per peer, one
+batched RPC per peer, with a two-second page deadline. In-flight identical calls
+coalesce, completed results expire after 15 seconds, and Refresh bypasses completed
+cache entries. Cache keys include peer generation, local permission version and
+exact binding/preset/inbox snapshots; paused/offline/stale peers cannot use cached
+confirmation. Execution always checks permissions again. Old/unreachable peers
+remain unverified, never inferred one-way. Only a verified source response without
+a reverse binding proves one-way. An exact current inbound operation grant gates
+reverse metadata; no private routes or third-party project topology are returned.
 
 `createBindingBatchRetaining` excludes only the initiating chat's unchanged
 outgoing bindings, saved in `Retained`, from new approval edges. It never skips

@@ -320,7 +320,7 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 		if len(args) > 1 {
 			page, _ = strconv.Atoi(args[1])
 		}
-		card = e.relayBindingsCard(owner, page)
+		card = e.relayBindingsCard(owner, page, len(args) > 2 && args[2] == "refresh")
 	case "compose":
 		card, err = e.relayComposeCard(owner)
 	case "compose-submit":

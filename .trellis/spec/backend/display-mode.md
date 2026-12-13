@@ -27,6 +27,15 @@ remain visible; they must not select the legacy fallback and discard reported
 metrics. Only sessions without a usage snapshot use the legacy fallback. An
 unknown context window does not suppress token counts or invent a percentage.
 
+Terminal attention notifications may append a localized "View this work card"
+link through the optional WorkCardLinker capability. The receipt belongs to the
+exact turn; queued turns reset it, and fallback final sends replace it. Never
+look up a global/latest card. Only successful completion or error notices include
+the link; blocking alerts retain their existing behavior. Missing metadata is
+best-effort within 1.5 seconds and must not suppress the independent real mention.
+The messaging adapter uses the official create/reply message link or a bounded
+metadata lookup; no guessed message-ID URL or arbitrary external link is allowed.
+
 ## Validation
 
 Test project isolation, restart/reset, storage failure, disabled/unauthenticated

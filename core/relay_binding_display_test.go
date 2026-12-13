@@ -11,6 +11,8 @@ import (
 func TestRelayBindingsCardShowsConfirmedLocalDirectionsAndPermissions(t *testing.T) {
 	f := newLiveFixture(t)
 	f.setup()
+	f.a.agent = &batchExecutionAgent{}
+	f.b.agent = &batchExecutionAgent{}
 	owner := relaypeer.Owner{Project: "a", Platform: "test", Session: "test:a-chat:admin", User: "admin"}
 	if err := f.rm.registerInbox("a", relayInbox{Platform: "test", SessionKey: owner.Session, UserID: owner.User}); err != nil {
 		t.Fatal(err)

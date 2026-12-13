@@ -4473,6 +4473,7 @@ func (p *Platform) ChannelKeyFromSessionKey(sessionKey string) (string, bool) {
 type feishuPreviewHandle struct {
 	mu          sync.Mutex
 	messageID   string
+	messageLink string
 	chatID      string
 	cardID      string // cardkit-v1 entity id (empty = no streaming text path)
 	sequence    int    // cardkit-v1 streaming text monotonic counter (++ before use; first call = 1)
@@ -5061,7 +5062,7 @@ func (p *Platform) SendPreviewStart(ctx context.Context, rctx any, content strin
 		sendContent = cardJSON
 	}
 
-	var msgID string
+	var msgID, messageLink string
 	if p.shouldUseThreadOrReplyAPI(rc) {
 		req := larkim.NewReplyMessageReqBuilder().
 			MessageId(rc.messageID).
@@ -5085,6 +5086,7 @@ func (p *Platform) SendPreviewStart(ctx context.Context, rctx any, content strin
 		}
 		if resp.Data != nil && resp.Data.MessageId != nil {
 			msgID = *resp.Data.MessageId
+			messageLink = stringValue(resp.Data.MessageAppLink)
 		}
 	} else {
 		req := larkim.NewCreateMessageReqBuilder().
@@ -5113,6 +5115,7 @@ func (p *Platform) SendPreviewStart(ctx context.Context, rctx any, content strin
 		}
 		if resp.Data != nil && resp.Data.MessageId != nil {
 			msgID = *resp.Data.MessageId
+			messageLink = stringValue(resp.Data.MessageAppLink)
 		}
 	}
 
@@ -5120,7 +5123,7 @@ func (p *Platform) SendPreviewStart(ctx context.Context, rctx any, content strin
 		return nil, fmt.Errorf("%s: send preview: no message ID returned", p.tag())
 	}
 
-	return &feishuPreviewHandle{messageID: msgID, chatID: chatID, cardID: cardID}, nil
+	return &feishuPreviewHandle{messageID: msgID, messageLink: messageLink, chatID: chatID, cardID: cardID}, nil
 }
 
 // createCardEntity calls the cardkit-v1 Create Card Entity API

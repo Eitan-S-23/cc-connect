@@ -453,6 +453,9 @@ func (rm *RelayManager) reconcileRemote(ctx context.Context, node, target string
 }
 
 func (rm *RelayManager) handlePeer(ctx context.Context, c *relaypeer.Connection, op string, data json.RawMessage) (any, error) {
+	if op == "binding_inspect" {
+		return rm.inspectPeerBindings(c, data)
+	}
 	if strings.HasPrefix(op, "sharing_") {
 		return rm.handleSharingControl(c, op, data)
 	}

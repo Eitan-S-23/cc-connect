@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -9,7 +10,7 @@ import (
 
 // Show this chat's actual outgoing bindings, including unavailable peers.
 // Receiving a result on an existing task does not require a reverse binding.
-func (e *Engine) relayBindingsCard(owner relaypeer.Owner, page int) *Card {
+func (e *Engine) relayBindingsCard(owner relaypeer.Owner, page int, refresh ...bool) *Card {
 	rm := e.relayManager
 	bindings := rm.selectionBindings(owner)
 	state, err := rm.managementSnapshot()
@@ -23,23 +24,36 @@ func (e *Engine) relayBindingsCard(owner relaypeer.Owner, page int) *Card {
 	if len(bindings) == 0 {
 		cb.Note(e.i18n.T("relay_bind_first"))
 	}
-	for _, binding := range bindings[min(len(bindings), page*20):min(len(bindings), (page+1)*20)] {
+	visible := bindings[min(len(bindings), page*20):min(len(bindings), (page+1)*20)]
+	ctx := e.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	inspections := rm.bindingInspectionPage(ctx, visible, len(refresh) > 0 && refresh[0])
+	cb.Note(e.i18n.T("relay_policy_check_note"))
+	for _, binding := range visible {
 		preset := ""
 		denied := ""
 		disabled := false
 		status := e.i18n.T("relay_ready")
+		var inspection *bindingInspection
+		forwardReady := false
 		if binding.Local != nil {
 			preset = binding.Local.Preset
 			denied = binding.Local.DeniedOperations
 			disabled = binding.Local.Disabled
-			if disabled {
-				status = e.i18n.T("relay_blocked")
-			}
+			status, forwardReady = e.localBindingStatus(owner.Project, rm.localProject(binding.Target.Project), *binding.Local)
 		}
 		if binding.Remote != nil {
 			preset = binding.Remote.Preset
 			denied = binding.Remote.DeniedOperations
 			disabled = binding.Remote.Disabled
+			status = e.i18n.T("relay_policy_unverified")
+			if checked, ok := inspections[bindingInspectionKey(binding.Remote.Node, bindingQuery(*binding.Remote))]; ok {
+				inspection = &checked
+				status = e.bindingPolicyStatus(checked.Policy)
+				forwardReady = checked.Policy.Allowed
+			}
 			if peer, ok := rm.peers.Peer(binding.Target.Node); !ok {
 				status = e.i18n.T("relay_pair_required")
 			} else if peer.Paused {
@@ -54,18 +68,17 @@ func (e *Engine) relayBindingsCard(owner relaypeer.Owner, page int) *Card {
 		blocked := disabled || operationDenied(denied, "submit")
 		if blocked {
 			status = e.i18n.T("relay_blocked")
-		}
-		if id := bindingManagedID(binding); id != "" {
-			if edge, ok := state.Edges[id]; ok {
-				status = e.bindingEdgeDisplayStatus(edge, blocked)
-			}
+			forwardReady = false
 		}
 		permission := e.i18n.T("relay_legacy")
 		if preset != "" {
 			permission = e.i18n.T(MsgKey("relay_" + preset))
 		}
 		ownerRef := bindingOwnerRef(rm, owner)
-		reverse, reverseState := e.reverseBindingDirection(owner, ownerRef, binding.Target, state)
+		reverse, reverseState := e.reverseBindingDirectionChecked(owner, ownerRef, binding.Target, state, inspection)
+		if reverseState == bindingReverseReady && !forwardReady {
+			reverseState = bindingReverseBlocked
+		}
 		arrow := "→"
 		relationLabel, relationColor := e.i18n.T(MsgKey(reverseState)), "blue"
 		switch reverseState {
@@ -73,6 +86,8 @@ func (e *Engine) relayBindingsCard(owner relaypeer.Owner, page int) *Card {
 			arrow = "↔"
 			relationColor = "green"
 		case bindingReversePending:
+			relationColor = "orange"
+		case bindingReverseBlocked:
 			relationColor = "orange"
 		case bindingReverseUnknown:
 			relationColor = "grey"
@@ -104,7 +119,7 @@ func (e *Engine) relayBindingsCard(owner relaypeer.Owner, page int) *Card {
 	}
 	return cb.ButtonsEqual(PrimaryBtn(e.i18n.T("relay_bulk_bindings"), "cmd:/relay manage bindings-edit")).
 		ButtonsEqual(DefaultBtn(e.i18n.T("relay_projects"), "cmd:/relay manage select")).
-		ButtonsEqual(DefaultBtn(e.i18n.T("relay_refresh"), fmt.Sprintf("cmd:/relay manage bindings %d", page))).
+		ButtonsEqual(DefaultBtn(e.i18n.T("relay_refresh"), fmt.Sprintf("cmd:/relay manage bindings %d refresh", page))).
 		ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build()
 }
 

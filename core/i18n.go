@@ -810,6 +810,7 @@ const (
 	// messages sent so the user's device rings on platforms that stay silent
 	// for card edits and reactions (e.g. Feishu). See core/attention_notify.go.
 	MsgAttentionTurnComplete      MsgKey = "attention_turn_complete"
+	MsgAttentionWorkCard          MsgKey = "attention_work_card"
 	MsgAutoRetryTitle             MsgKey = "auto_retry_title"
 	MsgAutoRetryOn                MsgKey = "auto_retry_on"
 	MsgAutoRetryOff               MsgKey = "auto_retry_off"
@@ -1739,6 +1740,11 @@ var messages = map[MsgKey]map[Language]string{
 		LangTraditionalChinese: "🔔 完成 —— Agent 已結束本輪工作。",
 		LangJapanese:           "🔔 完了 —— エージェントが今回の作業を終了しました。",
 		LangSpanish:            "🔔 Listo — el agente terminó esta ronda de trabajo.",
+	},
+	MsgAttentionWorkCard: {
+		LangEnglish: "View this work card", LangChinese: "查看本次工作卡片",
+		LangTraditionalChinese: "檢視本次工作卡片", LangJapanese: "今回の作業カードを見る",
+		LangSpanish: "Ver la tarjeta de este trabajo",
 	},
 	MsgAttentionTurnFailed: {
 		LangEnglish:            "Stopped: the agent encountered an error. Check the conversation for details.",
