@@ -103,18 +103,49 @@ func TestUnsafeResumeIsConsumedExactlyOnce(t *testing.T) {
 	defer e.cancel()
 
 	const key = "test:chat-4:user-4"
-	if e.consumeUnsafeResume(key) {
+	if e.checkUnsafeResume(key, "thread", false) {
 		t.Fatal("a session key with no failed teardown must not be flagged unsafe to resume")
 	}
 
-	e.markUnsafeResume(key)
-	if !e.consumeUnsafeResume(key) {
+	e.markUnsafeResume(key, "thread")
+	if !e.checkUnsafeResume(key, "thread", false) {
 		t.Fatal("after an unconfirmed teardown the next spawn must start a fresh agent " +
 			"session instead of resuming the one that may still be live")
 	}
-	if e.consumeUnsafeResume(key) {
+	if e.checkUnsafeResume(key, "thread", false) {
 		t.Fatal("the unsafe-resume flag must be cleared once consumed; " +
 			"leaving it set would discard conversation history on every later spawn")
+	}
+}
+
+func TestUnsafeResumeOnlyMatchesFailedThreads(t *testing.T) {
+	e := newTestEngine()
+	defer e.cancel()
+	const key = "test:chat"
+	e.markUnsafeResume(key, "old")
+	e.markUnsafeResume(key, "another")
+	if e.checkUnsafeResume(key, "recovered", true) || e.checkUnsafeResume(key, "recovered", false) || e.checkUnsafeResume("other", "old", true) {
+		t.Fatal("unrelated conversation inherited a failed close")
+	}
+	if !e.checkUnsafeResume(key, "old", true) || !e.checkUnsafeResume(key, "old", false) {
+		t.Fatal("preserving a conversation lost its guard")
+	}
+	if e.checkUnsafeResume(key, "old", true) || !e.checkUnsafeResume(key, "another", false) {
+		t.Fatal("fallback must consume only the matching thread")
+	}
+	if len(e.unsafeResume) != 0 {
+		t.Fatal("empty guard would keep relay admission blocked")
+	}
+}
+
+func TestUnsafeResumeUnidentifiedCloseRemainsConservative(t *testing.T) {
+	e := newTestEngine()
+	defer e.cancel()
+	for _, id := range []string{"", ContinueSession} {
+		e.markUnsafeResume("key", id)
+		if !e.checkUnsafeResume("key", "named", true) || !e.checkUnsafeResume("key", "named", false) || e.checkUnsafeResume("key", "named", false) {
+			t.Fatal("unidentified close must guard the chat until fresh fallback")
+		}
 	}
 }
 
@@ -152,8 +183,8 @@ func TestSessionCloseGuardIgnoresEmptyKey(t *testing.T) {
 	if !e.awaitSessionClose("") {
 		t.Fatal("awaitSessionClose must not block on an empty session key")
 	}
-	e.markUnsafeResume("")
-	if e.consumeUnsafeResume("") {
+	e.markUnsafeResume("", "thread")
+	if e.checkUnsafeResume("", "thread", false) {
 		t.Fatal("an empty session key must never be flagged unsafe to resume")
 	}
 }

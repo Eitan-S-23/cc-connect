@@ -576,8 +576,8 @@ type Engine struct {
 	// that resumes the *same* agent session ID — two live agents then share
 	// one conversation lineage, each acting on it independently.
 	closingMu       sync.Mutex
-	closingSessions map[string]chan struct{} // sessionKey → closed when teardown finishes
-	unsafeResume    map[string]bool          // sessionKey → next spawn must start fresh, not resume
+	closingSessions map[string]chan struct{}   // sessionKey → closed when teardown finishes
+	unsafeResume    map[string]map[string]bool // sessionKey -> unconfirmed agent session IDs
 
 	platformLifecycleMu sync.Mutex
 	platformReady       map[Platform]bool
@@ -892,7 +892,7 @@ func NewEngine(name string, ag Agent, platforms []Platform, sessionStorePath str
 		aliases:               make(map[string]string),
 		interactiveStates:     make(map[string]*interactiveState),
 		closingSessions:       make(map[string]chan struct{}),
-		unsafeResume:          make(map[string]bool),
+		unsafeResume:          make(map[string]map[string]bool),
 		sendWorkDirs:          make(map[string]string),
 		platformReady:         make(map[Platform]bool),
 		startedAt:             time.Now(),
@@ -4664,15 +4664,10 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 	// (close reported a kill failure, timed out, or we gave up waiting for it).
 	// Starting fresh loses this conversation's history, but resuming would put
 	// two live agents on one transcript — both replying, both calling tools.
-	if startSessionID != "" && preserveConversation {
-		e.closingMu.Lock()
-		unsafe := e.unsafeResume[sessionKey]
-		e.closingMu.Unlock()
-		if !closeSettled || unsafe {
+	if startSessionID != "" && (!closeSettled || e.checkUnsafeResume(sessionKey, startSessionID, preserveConversation)) {
+		if preserveConversation {
 			return failResume()
 		}
-	}
-	if startSessionID != "" && !preserveConversation && (!closeSettled || e.consumeUnsafeResume(sessionKey)) {
 		slog.Warn("previous agent process not confirmed dead, starting a fresh session instead of resuming",
 			"session_key", sessionKey, "abandoned_session_id", startSessionID)
 		session.SetAgentSessionID("", agent.Name())
@@ -5037,34 +5032,45 @@ func (e *Engine) awaitSessionClose(sessionKey string) bool {
 	}
 }
 
-// markUnsafeResume records that sessionKey's previous agent process could not
-// be confirmed dead, so its agent session ID must not be resumed. Resuming it
-// would attach a second live process to the same conversation — both would
-// read and write the same transcript and act on it independently.
-func (e *Engine) markUnsafeResume(sessionKey string) {
+// /recover keeps the chat key but starts a distinct agent thread. Only an
+// unidentified process needs a chat-wide guard (the empty ID).
+func (e *Engine) markUnsafeResume(sessionKey, agentID string) {
 	if sessionKey == "" {
 		return
 	}
-	e.closingMu.Lock()
-	if e.unsafeResume == nil {
-		e.unsafeResume = make(map[string]bool)
-	}
-	e.unsafeResume[sessionKey] = true
-	e.closingMu.Unlock()
-}
-
-// consumeUnsafeResume reports (and clears) whether the next spawn for
-// sessionKey must start a fresh agent session instead of resuming.
-func (e *Engine) consumeUnsafeResume(sessionKey string) bool {
-	if sessionKey == "" {
-		return false
+	if agentID == ContinueSession {
+		agentID = ""
 	}
 	e.closingMu.Lock()
 	defer e.closingMu.Unlock()
-	if !e.unsafeResume[sessionKey] {
+	if e.unsafeResume == nil {
+		e.unsafeResume = make(map[string]map[string]bool)
+	}
+	if e.unsafeResume[sessionKey] == nil {
+		e.unsafeResume[sessionKey] = make(map[string]bool)
+	}
+	e.unsafeResume[sessionKey][agentID] = true
+}
+
+// A preserved conversation can be retried, so keep its guard. Only the
+// fresh-start fallback discards a binding and consumes its matching guard.
+func (e *Engine) checkUnsafeResume(sessionKey, agentID string, preserveConversation bool) bool {
+	e.closingMu.Lock()
+	defer e.closingMu.Unlock()
+	ids := e.unsafeResume[sessionKey]
+	if agentID == ContinueSession {
+		return len(ids) != 0
+	}
+	if !ids[agentID] && !ids[""] {
 		return false
 	}
-	delete(e.unsafeResume, sessionKey)
+	if !preserveConversation {
+		delete(ids, agentID)
+		delete(ids, "")
+		if len(ids) == 0 {
+			delete(e.unsafeResume, sessionKey)
+		}
+	}
 	return true
 }
 
@@ -5105,6 +5111,7 @@ func (e *Engine) closeAgentSession(sessionKey string, agentSession AgentSession,
 	}
 
 	slog.Debug("cleanupInteractiveState: closing agent session", "session", sessionKey)
+	agentID := agentSession.CurrentSessionID()
 	closeStart := time.Now()
 
 	done := make(chan struct{})
@@ -5121,7 +5128,7 @@ func (e *Engine) closeAgentSession(sessionKey string, agentSession AgentSession,
 				"session", sessionKey, "error", closeErr)
 			// The old process may still hold this conversation open — the
 			// next turn must not resume into it.
-			e.markUnsafeResume(sessionKey)
+			e.markUnsafeResume(sessionKey, agentID)
 			e.notifySessionCloseFailure(sessionKey, platform, replyCtx, closeErr)
 			return
 		}
@@ -5131,7 +5138,7 @@ func (e *Engine) closeAgentSession(sessionKey string, agentSession AgentSession,
 	case <-time.After(closeTimeout):
 		slog.Error("agent session close timed out, abandoning",
 			"timeout", closeTimeout, "session", sessionKey)
-		e.markUnsafeResume(sessionKey)
+		e.markUnsafeResume(sessionKey, agentID)
 		e.notifySessionCloseFailure(sessionKey, platform, replyCtx,
 			fmt.Errorf("did not respond within %s", closeTimeout))
 	}

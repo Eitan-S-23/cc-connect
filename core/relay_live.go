@@ -392,7 +392,7 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *rel
 					return
 				}
 				e.closingMu.Lock()
-				unsafe := e.unsafeResume[key]
+				unsafe := len(e.unsafeResume[key]) != 0
 				e.closingMu.Unlock()
 				if unsafe {
 					slog.Warn("relay: retaining isolated task configuration after unconfirmed process stop")

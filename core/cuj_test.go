@@ -2043,6 +2043,68 @@ func (a *cujPinnedProvider) StartProviderSession(_ context.Context, id, name str
 	return &cujPinnedSession{newResultAgentSession("resumed " + id + " via " + name), id}, nil
 }
 
+type cujRecoveryProvider struct {
+	cujPinnedProvider
+	starts []*cujPinnedSession
+}
+
+func (a *cujRecoveryProvider) StartProviderSession(_ context.Context, id, name string) (AgentSession, error) {
+	action := "resumed "
+	if id == "" {
+		id, action = "thread-one", "created "
+	}
+	s := &cujPinnedSession{newResultAgentSession(action + id + " via " + name), id}
+	a.starts = append(a.starts, s)
+	return s, nil
+}
+
+type cujUnconfirmedSession struct {
+	stubAgentSession
+	id string
+}
+
+func (s *cujUnconfirmedSession) CurrentSessionID() string { return s.id }
+func (s *cujUnconfirmedSession) Close() error             { return errors.New("exit unconfirmed") }
+
+func TestCUJ_F1_RecoverAfterFailedCloseThenSwitchProvider(t *testing.T) {
+	a := &cujRecoveryProvider{}
+	a.providers = []ProviderConfig{{Name: "original-provider"}, {Name: "beta"}}
+	e, p, source := newRecoveryTestEngine(t, a)
+	const key = "test:user"
+	e.closeAgentSessionWithTimeout(key, &cujUnconfirmedSession{id: source.GetAgentSessionID()}, p, "ctx")
+	p.clearSent()
+	send := func(text string) {
+		t.Helper()
+		e.ReceiveMessage(p, recoveryUserMessage(text))
+		waitAttentionSessionIdle(t, e, key)
+	}
+	send("/recover")
+	if len(a.starts) != 0 || !strings.Contains(strings.Join(p.getSent(), " "), "No model request has been made yet") {
+		t.Fatal("recovery must only prepare the local conversation")
+	}
+	send("use the recovered history")
+	send("/provider switch beta")
+	if len(a.starts) != 1 || !strings.Contains(strings.Join(p.getSent(), " "), "Current thread retained") {
+		t.Fatalf("provider switch lost the recovered conversation: %v", p.getSent())
+	}
+	send("continue after switching")
+	if !strings.Contains(strings.Join(p.getSent(), " "), "resumed thread-one via beta") {
+		t.Fatalf("recovered thread did not resume: %v", p.getSent())
+	}
+	if len(a.starts) != 2 || len(a.starts[0].sentPrompts) != 1 || len(a.starts[1].sentPrompts) != 1 {
+		t.Fatal("expected one prompt per user turn")
+	}
+	if !strings.Contains(a.starts[0].sentPrompts[0], "original task") || strings.Contains(a.starts[1].sentPrompts[0], "original task") {
+		t.Fatal("history must be attached only until the first successful turn")
+	}
+	p.clearSent()
+	send("/switch broken-thread")
+	send("try the original thread")
+	if len(a.starts) != 2 || !strings.Contains(strings.Join(p.getSent(), " "), e.i18n.T("relay_resume_unavailable")) {
+		t.Fatalf("original thread lost its close guard: %v", p.getSent())
+	}
+}
+
 func TestCUJ_F1_ProviderSwitchPreservesThreadHistory(t *testing.T) {
 	p := &stubPlatformEngine{n: "plain"}
 	a := &cujPinnedProvider{stubProviderAgent{providers: []ProviderConfig{{Name: "alpha"}, {Name: "beta"}, {Name: "unsupported"}}, active: "alpha"}}
