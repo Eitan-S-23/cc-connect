@@ -2,7 +2,7 @@
 
 ## 1. Scope / Trigger
 
-Changes to `/mode`, `/reasoning`, their card actions, project-state storage or
+Changes to `/mode`, `/reasoning`, `/speed`, their card actions, project-state storage or
 workspace-agent construction. Configuration defaults and explicit runtime
 selections are different sources of state.
 
@@ -12,6 +12,7 @@ selections are different sources of state.
 type AgentPreferences struct {
     Mode            string `json:"mode,omitempty"`
     ReasoningEffort string `json:"reasoning_effort,omitempty"`
+    SpeedMode       string `json:"speed_mode,omitempty"`
 }
 func (ps *ProjectStateStore) AgentPreferences(agentName, workspace string) AgentPreferences
 func (e *Engine) restoreAgentPreferences(agent Agent, workspace string)
@@ -68,6 +69,13 @@ Storage is the existing `<data_dir>/projects/<sanitized-project>.state.json`:
 - A nil store remains memory-only for embedded engines/tests. Normal CLI
   startup always attaches the project store. Persisted state must remain on
   persistent storage for host/container restarts to retain it.
+- Speed selections use `SpeedModeSwitcher`: `standard`, `fast`, `ultrafast`.
+  `/fast` and `/ultrafast` are aliases under the same disabled-command policy.
+  Text and authenticated card changes preserve the active turn, backend thread,
+  history and pending retry, apply on the next turn, and roll back on save failure.
+  Unauthenticated card renderers use ordinary command buttons. Codex maps the
+  speeds to `default`, `priority`, `ultrafast` service tiers in both transports;
+  no selection inherits CLI configuration, and steering does not change a tier.
 
 ## 4. Validation & Error Matrix
 

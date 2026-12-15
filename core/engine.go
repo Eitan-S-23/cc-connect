@@ -657,6 +657,7 @@ type interactiveState struct {
 	stopped                  bool
 	pending                  *pendingPermission
 	pendingUserInput         *pendingUserInput
+	recentUserInputRequests  []string
 	pendingMessages          []queuedMessage // messages queued while session was busy
 	approveAll               bool            // when true, auto-approve all permission requests for this session
 	fromVoice                bool            // true if current turn originated from voice transcription
@@ -4420,6 +4421,11 @@ func (e *Engine) getOrCreateWorkspaceAgent(workspace string) (Agent, *SessionMan
 			}
 		}
 	}
+	if _, ok := opts["speed"]; !ok {
+		if switcher, ok := e.agent.(SpeedModeSwitcher); ok && switcher.GetSpeedMode() != "" {
+			opts["speed"] = switcher.GetSpeedMode()
+		}
+	}
 	// Copy run_as_user (and run_as_env) for OS-level isolation. Without
 	// this, per-workspace agents silently bypass the project-level
 	// run_as_user config because their opts map is freshly constructed
@@ -5395,6 +5401,7 @@ func (e *Engine) runUnsolicitedReader(ctx context.Context, cancel context.Cancel
 				}
 
 			case EventToolUse:
+				attention.notifyQuestionTool(event)
 				// Record tool name so we can log or surface context if the
 				// channel closes before a clean EventResult. Output is
 				// delivered via EventResult; we intentionally do not relay
@@ -5412,6 +5419,7 @@ func (e *Engine) runUnsolicitedReader(ctx context.Context, cancel context.Cancel
 					"status", event.ToolStatus)
 
 			case EventResult:
+				clearBackgroundQuestion(state)
 				var heartbeatTail string
 				event.Content, heartbeatTail = attention.finishHeartbeatText(event.Content)
 				if heartbeatTail != "" {
@@ -5479,9 +5487,26 @@ func (e *Engine) runUnsolicitedReader(ctx context.Context, cancel context.Cancel
 
 				attention.finish(true, isSilent)
 			case EventUserInputRequest:
-				e.showAsyncUserInput(state, p, replyCtx, event)
+				e.showAsyncUserInput(state, p, replyCtx, event, attention)
 
 			case EventPermissionRequest:
+				if len(event.Questions) > 0 {
+					state.mu.Lock()
+					duplicate := state.pending != nil && state.pending.RequestID == event.RequestID
+					if !duplicate {
+						state.pending = &pendingPermission{
+							RequestID: event.RequestID, ToolName: event.ToolName,
+							ToolInput: event.ToolInputRaw, Questions: event.Questions,
+							Resolved: make(chan struct{}),
+						}
+					}
+					state.mu.Unlock()
+					if !duplicate {
+						e.sendAskQuestionPrompt(p, replyCtx, event.Questions, 0)
+						attention.notifyBlocked(event.RequestID, e.i18n.T(MsgAttentionBlockedQuestion))
+					}
+					continue
+				}
 				// If approveAll (/yolo) is set, grant the request. Otherwise
 				// deny — there is no active user turn to consult — and notify
 				// the user on the platform so a silently blocked background
@@ -5527,6 +5552,7 @@ func (e *Engine) runUnsolicitedReader(ctx context.Context, cancel context.Cancel
 				}
 
 			case EventError:
+				clearBackgroundQuestion(state)
 				// A turn can fail while the persistent session and its background
 				// tasks keep running. Deliver buffered text before the error and
 				// keep consuming the live stream instead of abandoning its events.
@@ -5978,6 +6004,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			}
 
 		case EventToolUse:
+			attention.notifyQuestionTool(event)
 			toolCount++
 			if hasRichCard {
 				// When tool messages are suppressed, skip card updates on tool events.
@@ -6295,26 +6322,16 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			}
 
 		case EventUserInputRequest:
-			e.showAsyncUserInput(state, p, replyCtx, event)
+			e.showAsyncUserInput(state, p, replyCtx, event, attention)
 
 		case EventPermissionRequest:
-			// extension_select is a Pi extension UI request routed via the
 			if turn != nil && turn.request.Preset != "" && turn.request.Preset != RelayFullAccess {
 				_ = state.agentSession.RespondPermission(event.RequestID, PermissionResult{Behavior: "deny"})
 				continue
 			}
-			// extension_select is a Pi extension UI request routed via the
-			// AskUserQuestion rich-card path. The pi session adapter populates
-			// event.Questions so it renders as a button card (same UX as Claude
-			// Code's AskUserQuestion).
-			//
-			// extension_confirm is intentionally NOT in this list: extensions
-			// use ctx.ui.confirm() to ask the user for permission on a tool
-			// call (e.g. permission-gate on Bash), and the engine must render
-			// it as a regular permission request (Allow/Deny) so the UX
-			// matches other agents. See forwardConfirm in agent/pi/session.go.
-			isAskQuestion := (event.ToolName == "AskUserQuestion" ||
-				event.ToolName == "extension_select") && len(event.Questions) > 0
+			// Structured questions identify the interaction across all adapters.
+			// Permission confirmations have no Questions and retain Allow/Deny.
+			isAskQuestion := len(event.Questions) > 0
 
 			state.mu.Lock()
 			autoApprove := state.approveAll
@@ -7407,6 +7424,7 @@ var builtinCommands = []struct {
 	{[]string{"allow"}, "allow"},
 	{[]string{"model"}, "model"},
 	{[]string{"reasoning", "effort"}, "reasoning"},
+	{[]string{"speed", "fast", "ultrafast"}, "speed"},
 	{[]string{"mode"}, "mode"},
 	{[]string{"lang"}, "lang"},
 	{[]string{"quiet"}, "quiet"},
@@ -7651,6 +7669,8 @@ func (e *Engine) handleCommand(p Platform, msg *Message, raw string) bool {
 		e.cmdModel(p, msg, args)
 	case "reasoning":
 		e.cmdReasoning(p, msg, args)
+	case "speed":
+		e.cmdSpeed(p, msg, args, cmd)
 	case "mode":
 		e.cmdMode(p, msg, args)
 	case "lang":
@@ -10563,6 +10583,7 @@ func helpCardGroups() []helpCardGroup {
 			items: []helpCardItem{
 				{command: "/model", action: "nav:/model"},
 				{command: "/reasoning", action: "nav:/reasoning"},
+				{command: "/speed", action: "nav:/speed"},
 				{command: "/mode", action: "nav:/mode"},
 				{command: "/lang", action: "nav:/lang"},
 				{command: "/provider", action: "nav:/provider"},
@@ -13401,6 +13422,12 @@ func (e *Engine) handleCardNav(action string, sessionKey string) *Card {
 	}
 	if prefix == "act" && (cmd == "/mode" || cmd == "/reasoning") {
 		return e.handleAgentPreferenceCardAction(cmd, args, sessionKey)
+	}
+	if cmd == "/speed" {
+		if prefix != "nav" {
+			return nil
+		}
+		return e.handleSpeedCard("", sessionKey, false)
 	}
 	if cmd == "/provider" {
 		return e.handleProviderCard(prefix == "act", sessionKey, args)

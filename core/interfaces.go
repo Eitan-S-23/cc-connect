@@ -585,6 +585,14 @@ type PerTurnReasoningEffort interface {
 	ReasoningEffortAppliesPerTurn() bool
 }
 
+// SpeedModeSwitcher applies an explicit speed selection to the next turn of
+// an existing session. It must preserve the active turn and conversation.
+type SpeedModeSwitcher interface {
+	SetSpeedMode(mode string)
+	GetSpeedMode() string
+	AvailableSpeedModes() []string
+}
+
 // ModelOption describes a selectable model.
 type ModelOption struct {
 	Name  string // model identifier passed to CLI

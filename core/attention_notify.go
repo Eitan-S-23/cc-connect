@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -130,6 +132,39 @@ func (n *attentionTurn) notifyBlocked(requestID, text string) {
 		n.blocked[requestID] = true
 	}
 	n.engine.notifyBlocked(n.platform, n.replyCtx, n.userID, n.userName, text, n.heartbeat == nil)
+}
+
+// Some CLI transports report question tools without a separate input-request
+// event. Recognize explicit tool signals; never infer questions from prose.
+func (n *attentionTurn) notifyQuestionTool(event Event) {
+	if n == nil {
+		return
+	}
+	name := strings.ToLower(strings.ReplaceAll(event.ToolName, "_", ""))
+	switch name {
+	case "askuserquestion", "askuser", "askquestion", "requestuserinput", "question", "extensionselect":
+	case "notifyuser":
+		input := event.ToolInputRaw
+		if input == nil {
+			_ = json.Unmarshal([]byte(event.ToolInput), &input)
+		}
+		blocked, _ := input["BlockedOnUser"].(bool)
+		if !blocked {
+			return
+		}
+	default:
+		return
+	}
+	id := event.RequestID
+	if id == "" {
+		input := event.ToolInput
+		if input == "" && event.ToolInputRaw != nil {
+			data, _ := json.Marshal(event.ToolInputRaw)
+			input = string(data)
+		}
+		id = fmt.Sprintf("question-tool:%s:%x", name, sha256.Sum256([]byte(input)))
+	}
+	n.notifyBlocked(id, n.engine.i18n.T(MsgAttentionBlockedQuestion))
 }
 
 // notifyTurnComplete alerts that the agent stopped working.

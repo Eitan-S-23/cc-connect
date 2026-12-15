@@ -129,7 +129,7 @@ func TestAgyNativeToolStepsReachRichCardsWithoutDuplicateEvents(t *testing.T) {
 		}
 	}
 	use, result := next(), next()
-	if use.Type != core.EventToolUse || use.ToolName != "list_dir" || !strings.Contains(use.ToolInput, "DirectoryPath") {
+	if use.Type != core.EventToolUse || use.ToolName != "list_dir" || !strings.Contains(use.ToolInput, "DirectoryPath") || use.ToolInputRaw["DirectoryPath"] == nil {
 		t.Fatal("tool start was not forwarded", use)
 	}
 	if result.Type != core.EventToolResult || result.ToolSuccess == nil || *result.ToolSuccess || result.ToolStatus != "failed" || result.ToolResult != "unknown tool" {

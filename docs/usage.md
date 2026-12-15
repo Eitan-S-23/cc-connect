@@ -45,6 +45,8 @@ Each user gets an independent session with full conversation context. Manage ses
 | `/dir [path]` | Show or switch the agent work directory |
 | `/allow <tool>` | Pre-allow a tool (next session) |
 | `/reasoning [level]` | View or switch reasoning effort (Codex) |
+| `/speed [standard\|fast\|ultrafast]` | Select Codex generation speed for the next turn |
+| `/fast [on\|off]`, `/ultrafast [on\|off]` | Toggle the corresponding Codex speed; repeat to return to Standard |
 | `/mode [name]` | View or switch permission mode |
 | `/stop` | Stop current execution |
 | `/help` | Show available commands |
@@ -97,6 +99,26 @@ To restore the previous behavior of always continuing, set `reset_on_idle_mins =
 `/model` preserves the current session — the agent resumes the conversation with the new model (no extra token cost). Model switching affects the shared agent instance — if multiple platforms use the same project, the model change applies to all of them.
 
 ---
+
+## Codex Speed
+
+`/speed` shows the selected speed and a menu. `/speed standard`, `/speed fast`
+and `/speed ultrafast` select a tier. `/fast` and `/ultrafast` toggle their tier;
+use `on` or `off` for an explicit selection. Both Exec and App Server preserve
+the original thread and history. Changes apply to the next new turn; steering
+an active App Server turn keeps its current tier.
+
+Selections survive restart in the project state, independently per agent and
+workspace. Without a selection, Codex's own configuration is inherited. The
+optional agent setting `speed = "fast"` supplies a configured default.
+Standard explicitly overrides an inherited accelerated tier. Speed does not
+change the selected model, reasoning effort or permissions.
+
+Fast requests the `priority` service tier and Ultrafast requests `ultrafast`.
+Availability and billing depend on the model, provider, account and CLI version;
+an unsupported request is reported without silently retrying at another tier.
+See [Codex speed controls](https://learn.chatgpt.com/docs/agent-configuration/speed)
+and [Ultrafast API mode](https://developers.openai.com/api/docs/guides/ultrafast-mode).
 
 ## Permission Modes
 

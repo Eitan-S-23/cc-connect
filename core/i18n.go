@@ -424,6 +424,14 @@ const (
 	MsgReasoningDiscoveryFailed    MsgKey = "reasoning_discovery_failed"
 	MsgReasoningFixedModel         MsgKey = "reasoning_fixed_model"
 	MsgReasoningNotSupported       MsgKey = "reasoning_not_supported"
+	MsgCardTitleSpeed              MsgKey = "card_title_speed"
+	MsgSpeedCurrent                MsgKey = "speed_current"
+	MsgSpeedInherited              MsgKey = "speed_inherited"
+	MsgSpeedNextTurn               MsgKey = "speed_next_turn"
+	MsgSpeedNotSupported           MsgKey = "speed_not_supported"
+	MsgSpeedUsage                  MsgKey = "speed_usage"
+	MsgSpeedHint                   MsgKey = "speed_hint"
+	MsgSpeedSelect                 MsgKey = "speed_select"
 
 	MsgAgentPreferencesSaveFailed MsgKey = "agent_preferences_save_failed"
 
@@ -3672,6 +3680,15 @@ var messages = map[MsgKey]map[Language]string{
 		LangJapanese:           "このエージェントはモデルの切り替えをサポートしていません。",
 		LangSpanish:            "Este agente no soporta el cambio de modelo.",
 	},
+	MsgCardTitleSpeed:    relayWords("Speed", "速度模式", "速度模式", "速度", "Velocidad"),
+	"speed":              relayWords("View/switch generation speed", "查看/切换生成速度", "查看/切換生成速度", "生成速度の表示・切り替え", "Ver/cambiar velocidad"),
+	MsgSpeedCurrent:      relayWords("Selected speed: %s", "当前选择的速度：%s", "目前選擇的速度：%s", "選択中の速度: %s", "Velocidad seleccionada: %s"),
+	MsgSpeedInherited:    relayWords("inherited from agent configuration", "沿用 Agent 配置", "沿用 Agent 設定", "エージェント設定を継承", "heredada de la configuración del agente"),
+	MsgSpeedNextTurn:     relayWords("Speed set to `%s` for the next turn; the conversation is retained.", "速度已设为 `%s`，下一轮生效，继续原会话。", "速度已設為 `%s`，下一輪生效，繼續原會話。", "次のターンから速度を `%s` にします。会話は保持されます。", "Velocidad `%s` para el siguiente turno; se conserva la conversación."),
+	MsgSpeedNotSupported: relayWords("This agent does not expose speed controls.", "当前 Agent 未提供速度控制接口。", "目前 Agent 未提供速度控制介面。", "このエージェントは速度設定を提供していません。", "Este agente no ofrece controles de velocidad."),
+	MsgSpeedUsage:        relayWords("/speed [standard|fast|ultrafast] · /fast [on|off] · /ultrafast [on|off]", "/speed [standard|fast|ultrafast] · /fast [on|off] · /ultrafast [on|off]", "/speed [standard|fast|ultrafast] · /fast [on|off] · /ultrafast [on|off]", "/speed [standard|fast|ultrafast] · /fast [on|off] · /ultrafast [on|off]", "/speed [standard|fast|ultrafast] · /fast [on|off] · /ultrafast [on|off]"),
+	MsgSpeedHint:         relayWords("Availability depends on the model, provider and plan. Faster tiers may use more allowance or credits.", "可用性取决于模型、Provider 和套餐；加速档位可能消耗更多额度。", "可用性取決於模型、Provider 和方案；加速檔位可能消耗更多額度。", "利用可否はモデル・プロバイダー・プランによります。高速設定は使用量が増える場合があります。", "La disponibilidad depende del modelo, proveedor y plan. Las velocidades mayores pueden consumir más créditos."),
+	MsgSpeedSelect:       relayWords("Choose speed", "选择速度", "選擇速度", "速度を選択", "Elegir velocidad"),
 	MsgReasoningCurrent: {
 		LangEnglish:            "Current reasoning effort: %s",
 		LangChinese:            "当前推理强度: %s",

@@ -1709,6 +1709,14 @@ app_secret = "your-feishu-app-secret"
 # Optional: specify Codex reasoning effort / 可选：指定 Codex 推理强度
 # reasoning_effort = "high"  # "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra"
 #
+# Optional: generation speed, independent of reasoning effort (exec and app_server).
+# 可选：生成速度，独立于推理强度；支持 exec 和 app_server。
+# speed = "fast"             # "standard" | "fast" | "ultrafast"; omit to inherit Codex config
+# /speed, /fast and /ultrafast persist explicit selections and apply on the next turn.
+# /speed、/fast、/ultrafast 会保存选择，下一轮生效并保留原会话。
+# Actual availability and usage rates depend on the model, provider and plan.
+# 实际可用性和额度消耗由模型、Provider 和套餐决定。
+#
 # Optional: project system prompt / 可选：项目系统提示
 # Codex has no native system-prompt flag, so cc-connect injects this as a
 # preamble prepended to your first message of each new session (resumed

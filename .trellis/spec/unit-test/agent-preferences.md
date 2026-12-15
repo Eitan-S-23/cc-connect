@@ -39,6 +39,14 @@ Report platform skips, unrelated baseline failures and live-test gaps separately
 
 ## Codex Conversation Preservation
 
+- Speed: `TestCUJ_SpeedCommandsAndCardsPreserveConversationAcrossRestart`,
+  `TestSpeedSaveFailureAndInvalidInputPreserveState`,
+  `TestSpeedPreferences_WorkspacesStayIndependentAcrossRestart` cover history,
+  persistence, rollback and workspace scope. Codex speed tests assert actual
+  exec arguments and App Server requests, including unchanged `turn/steer`.
+  `TestCodexSpeedNativeCardPreservesConversation` exercises the rendered Feishu
+  selector, verified operator and persistence failure on both backends.
+
 - Use the real Codex adapter with Engine and a controlled subprocess to assert
   commands and card actions preserve the local session, backend ID and history;
   the next `exec resume` carries the same ID and selected effort.

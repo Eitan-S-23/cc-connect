@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/base64"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -15,7 +16,7 @@ type pendingUserInput struct {
 	responding bool
 }
 
-func (e *Engine) showAsyncUserInput(state *interactiveState, p Platform, replyCtx any, event Event) {
+func (e *Engine) showAsyncUserInput(state *interactiveState, p Platform, replyCtx any, event Event, attention ...*attentionTurn) {
 	if event.RequestID == "" || len(event.Questions) == 0 {
 		return
 	}
@@ -25,9 +26,37 @@ func (e *Engine) showAsyncUserInput(state *interactiveState, p Platform, replyCt
 		answers:   make([]string, len(event.Questions)),
 	}
 	state.mu.Lock()
+	if slices.Contains(state.recentUserInputRequests, event.RequestID) {
+		state.mu.Unlock()
+		return
+	}
+	// Bound replay protection across foreground/background reader handoffs.
+	if len(state.recentUserInputRequests) == 128 {
+		copy(state.recentUserInputRequests, state.recentUserInputRequests[1:])
+		state.recentUserInputRequests[127] = event.RequestID
+	} else {
+		state.recentUserInputRequests = append(state.recentUserInputRequests, event.RequestID)
+	}
 	state.pendingUserInput = pending
 	state.mu.Unlock()
 	e.sendAskQuestionPrompt(p, replyCtx, pending.questions, 0, pending.id)
+	if len(attention) > 0 {
+		attention[0].notifyBlocked(event.RequestID, e.i18n.T(MsgAttentionBlockedQuestion))
+	}
+}
+
+func clearBackgroundQuestion(state *interactiveState) {
+	state.mu.Lock()
+	pending := state.pending
+	if pending != nil && len(pending.Questions) > 0 {
+		state.pending = nil
+	} else {
+		pending = nil
+	}
+	state.mu.Unlock()
+	if pending != nil {
+		pending.resolve()
+	}
 }
 
 // Unlike a permission request, an async question neither stops the event reader

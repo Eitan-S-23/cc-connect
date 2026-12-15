@@ -47,6 +47,8 @@ cc-connect 完整功能使用指南。
 | `/show <引用>` | 按引用查看文件、目录或代码片段 |
 | `/allow <工具名>` | 预授权工具 |
 | `/reasoning [等级]` | 查看或切换推理强度（Codex）|
+| `/speed [standard\|fast\|ultrafast]` | 设置 Codex 下一轮的生成速度 |
+| `/fast [on\|off]`、`/ultrafast [on\|off]` | 切换对应速度；重复发送恢复 Standard |
 | `/mode [名称]` | 查看或切换权限模式 |
 | `/stop` | 停止当前执行 |
 | `/help` | 显示可用命令 |
@@ -95,6 +97,24 @@ reset_on_idle_mins = 60
 `/model` 切换模型时保留当前会话——agent 会在新模型下继续对话（不额外消耗 token）。注意模型切换作用于共享的 agent 实例——如果多个平台使用同一个 project，模型变更会影响所有平台。
 
 ---
+
+## Codex 速度模式
+
+`/speed` 查看当前选择及菜单；`/speed standard`、`/speed fast`、
+`/speed ultrafast` 明确选择档位。`/fast` 和 `/ultrafast` 切换对应档位，
+重复发送恢复 Standard；也可以用 `on`、`off` 明确开启、关闭。
+
+Exec 和 App Server 均保留原会话、线程和历史，下一轮新请求生效。
+正在执行的 App Server 回合及 `/ps`、`turn/steer` 保持本轮速度。
+选择按项目、Agent 类型和工作区分别保存，重启后恢复。未选择时沿用 Codex
+自身配置；也可通过 Agent 选项 `speed = "fast"` 设置默认值。
+Standard 会明确覆盖原有加速配置。速度档位与模型、推理强度、权限模式独立。
+
+Fast 传递 `priority` 服务档位，Ultrafast 传递 `ultrafast`。
+实际支持情况、额度消耗取决于模型、Provider、账号和 CLI 版本；不支持时会
+报告原始请求错误，不会静默改用其他档位重试。详见
+[Codex 速度说明](https://learn.chatgpt.com/docs/agent-configuration/speed) 和
+[Ultrafast API](https://developers.openai.com/api/docs/guides/ultrafast-mode)。
 
 ## 权限模式
 

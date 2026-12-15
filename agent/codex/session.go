@@ -51,6 +51,7 @@ type codexSession struct {
 
 	nextReasoningEffort func() string
 	appliedEffort       atomic.Pointer[string]
+	nextSpeedMode       func() string
 
 	pendingMsgs []string // buffered agent_message texts awaiting classification
 
@@ -352,6 +353,11 @@ func (cs *codexSession) buildExecArgs(prompt string, imagePaths []string) []stri
 	cs.appliedEffort.Store(&effort)
 	if effort != "" {
 		args = append(args, "-c", fmt.Sprintf("model_reasoning_effort=%q", effort))
+	}
+	if cs.nextSpeedMode != nil {
+		if tier := speedServiceTier(cs.nextSpeedMode()); tier != "" {
+			args = append(args, "-c", fmt.Sprintf("service_tier=%q", tier))
+		}
 	}
 
 	if isResume {

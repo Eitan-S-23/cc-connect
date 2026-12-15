@@ -486,7 +486,12 @@ func (s *acpSession) onServerRequest(method string, id json.RawMessage, params j
 	switch method {
 	case "session/request_permission":
 		s.handlePermissionRequest(id, params)
-	case "cursor/ask_question", "cursor/create_plan", "cursor/update_todos", "cursor/task", "cursor/generate_image":
+	case "cursor/ask_question":
+		// Preserve the extension acknowledgement while surfacing its explicit
+		// question signal to the shared attention-notification path.
+		s.emit(core.Event{Type: core.EventToolUse, RequestID: jsonIDKey(id), ToolName: "ask_question", ToolInput: string(params)})
+		_ = s.tr.respondSuccess(id, map[string]any{})
+	case "cursor/create_plan", "cursor/update_todos", "cursor/task", "cursor/generate_image":
 		// Cursor CLI extensions — acknowledge so tool flows do not block; IM UX is limited for these.
 		slog.Debug("acp: cursor extension request (no-op ack)", "method", method)
 		_ = s.tr.respondSuccess(id, map[string]any{})

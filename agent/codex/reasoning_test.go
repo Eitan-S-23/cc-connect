@@ -243,7 +243,7 @@ func TestCodexReasoningCLIHelper(t *testing.T) {
 			}
 			if request.Method == "turn/start" {
 				threadID, turnID := request.Params["threadId"], fmt.Sprintf("turn-%d", turn)
-				text := fmt.Sprintf("THREAD=%v EFFORT=%v", threadID, request.Params["effort"])
+				text := fmt.Sprintf("THREAD=%v EFFORT=%v TIER=%v", threadID, request.Params["effort"], request.Params["serviceTier"])
 				for _, event := range []any{
 					map[string]any{"method": "turn/started", "params": map[string]any{"threadId": threadID, "turn": map[string]any{"id": turnID, "status": "inProgress"}}},
 					map[string]any{"method": "item/completed", "params": map[string]any{"threadId": threadID, "turnId": turnID, "item": map[string]any{"type": "agentMessage", "text": text}}},

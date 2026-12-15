@@ -182,6 +182,7 @@ type appServerSession struct {
 
 	nextReasoningEffort func() string
 	appliedEffort       atomic.Pointer[string]
+	nextSpeedMode       func() string
 
 	// requestUserInputTimeout bounds the wait for an AskUserQuestion answer;
 	// <= 0 means defaultRequestUserInputTimeout.
@@ -645,6 +646,11 @@ func (s *appServerSession) startTurn(threadID string, input []map[string]any, tu
 	}
 	if approval, _ := appServerModeSettings(s.mode); approval != "" {
 		params["approvalPolicy"] = approval
+	}
+	if s.nextSpeedMode != nil {
+		if tier := speedServiceTier(s.nextSpeedMode()); tier != "" {
+			params["serviceTier"] = tier
+		}
 	}
 
 	var resp turnStartResponse

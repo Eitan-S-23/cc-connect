@@ -15,6 +15,7 @@ type AgentPreferences struct {
 	FallbackModel   string `json:"fallback_model,omitempty"`
 	Mode            string `json:"mode,omitempty"`
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	SpeedMode       string `json:"speed_mode,omitempty"`
 }
 
 // AgentPreferences returns a copy of the selections for an agent and workspace.
@@ -58,6 +59,14 @@ func (e *Engine) restoreAgentPreferences(agent Agent, workspace string) {
 		return
 	}
 	preferences := e.projectState.AgentPreferences(agent.Name(), workspace)
+	if switcher, ok := agent.(SpeedModeSwitcher); ok && preferences.SpeedMode != "" {
+		for _, mode := range switcher.AvailableSpeedModes() {
+			if strings.EqualFold(mode, preferences.SpeedMode) {
+				switcher.SetSpeedMode(mode)
+				break
+			}
+		}
+	}
 	if restorer, ok := agent.(ModelFallbackRestorer); ok && preferences.FallbackModel != "" && workspace == "" {
 		restorer.RestoreModelFallback(preferences.FallbackModel)
 	}

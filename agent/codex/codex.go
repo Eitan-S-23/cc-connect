@@ -39,6 +39,7 @@ type Agent struct {
 	workDir           string
 	model             string
 	reasoningEffort   string
+	speedMode         string
 	mode              string // "suggest" | "auto-edit" | "full-auto" | "yolo"
 	backend           string // "exec" | "app_server"
 	appServerURL      string
@@ -67,6 +68,14 @@ func New(opts map[string]any) (core.Agent, error) {
 	}
 	model, _ := opts["model"].(string)
 	reasoningEffort, _ := opts["reasoning_effort"].(string)
+	speed, speedString := opts["speed"].(string)
+	if raw := opts["speed"]; raw != nil && !speedString {
+		return nil, fmt.Errorf("codex: speed must be a string")
+	}
+	speedMode, validSpeed := normalizeSpeedMode(speed)
+	if !validSpeed {
+		return nil, fmt.Errorf("codex: speed must be standard, fast or ultrafast")
+	}
 	mode, _ := opts["mode"].(string)
 	backend, _ := opts["backend"].(string)
 	appServerURL, _ := opts["app_server_url"].(string)
@@ -122,6 +131,7 @@ func New(opts map[string]any) (core.Agent, error) {
 		workDir:                 workDir,
 		model:                   model,
 		reasoningEffort:         normalizeReasoningEffort(reasoningEffort),
+		speedMode:               speedMode,
 		mode:                    mode,
 		backend:                 backend,
 		appServerURL:            appServerURL,
@@ -580,6 +590,7 @@ func (a *Agent) StartProviderSession(ctx context.Context, sessionID, selected st
 	mode := a.mode
 	model := a.model
 	reasoningEffort := a.reasoningEffort
+	speedMode := a.speedMode
 	backend := a.backend
 	appServerURL := a.appServerURL
 	permissionProfile := a.permissionProfile
@@ -634,6 +645,9 @@ func (a *Agent) StartProviderSession(ctx context.Context, sessionID, selected st
 	}
 
 	if backend == "app_server" {
+		if tier := speedServiceTier(speedMode); tier != "" {
+			cliExtraArgs = append(append([]string(nil), cliExtraArgs...), "-c", fmt.Sprintf("service_tier=%q", tier))
+		}
 		session, err := newAppServerSession(ctx, cliBin, cliExtraArgs, appServerURL, workDir, model, reasoningEffort, mode, sessionID, baseURL, provName, extraEnv, codexHome, systemPrompt, appendPrompt, permissionProfile, requestUserInputTimeout, routeArgs...)
 		if err != nil {
 			return nil, err
@@ -643,6 +657,7 @@ func (a *Agent) StartProviderSession(ctx context.Context, sessionID, selected st
 			return nil, fmt.Errorf("%w: codex returned a different provider thread", core.ErrSessionResumeUnsafe)
 		}
 		session.nextReasoningEffort = a.GetReasoningEffort
+		session.nextSpeedMode = a.GetSpeedMode
 		return session, nil
 	}
 	if codexHome != "" {
@@ -655,6 +670,7 @@ func (a *Agent) StartProviderSession(ctx context.Context, sessionID, selected st
 		return nil, err
 	}
 	session.nextReasoningEffort = a.GetReasoningEffort
+	session.nextSpeedMode = a.GetSpeedMode
 	return session, nil
 }
 
@@ -734,6 +750,9 @@ func (a *Agent) WorkspaceAgentOptions() map[string]any {
 	}
 	if a.reasoningEffort != "" {
 		opts["reasoning_effort"] = a.reasoningEffort
+	}
+	if a.speedMode != "" {
+		opts["speed"] = a.speedMode
 	}
 	if a.appServerURL != "" {
 		opts["app_server_url"] = a.appServerURL

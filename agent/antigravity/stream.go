@@ -146,7 +146,7 @@ func (s *agyTurnStream) toolStep(step agyStreamStep) error {
 		return nil
 	}
 	if !state.started {
-		if err := s.emit(core.Event{Type: core.EventToolUse, ToolName: name, ToolInput: formatAgyToolInput(step.Tool.Parameters)}); err != nil {
+		if err := s.emit(core.Event{Type: core.EventToolUse, ToolName: name, ToolInput: formatAgyToolInput(step.Tool.Parameters), ToolInputRaw: step.Tool.Parameters}); err != nil {
 			return err
 		}
 		state.started = true

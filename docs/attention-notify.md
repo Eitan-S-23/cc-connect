@@ -7,6 +7,22 @@ look at the conversation. Feishu sends a newly created text message containing
 a real mention of the sender, rather than just editing a streaming card.
 Normal reply content, permission buttons and questions remain unchanged.
 
+Question alerts are shared by all adapters, rather than enabled by an agent
+name. Structured questions use their `Questions` payload, including adapters
+whose tool name is empty. Codex's asynchronous input requests notify in both
+foreground and background readers without blocking work or changing how
+answers steer or resume the thread. Repeated delivery of the same request
+does not reset the form or send another question alert.
+
+Transports that only expose tool activity also alert on explicit question
+tools (`AskUserQuestion`, `ask_user`, `ask_question`, `request_user_input`,
+`question`, `extension_select`). Agy's `notify_user` alerts when its structured
+`BlockedOnUser` flag is true, not for routine progress notifications. Plain
+assistant prose is not classified by question marks; agents without a
+structured question signal retain the normal turn-completion alert.
+The ACP adapter also surfaces the explicit `cursor/ask_question` extension as
+a question tool signal while preserving its existing acknowledgement contract.
+
 ## Configuration and Signatures
 
 The global configuration is applied to each project engine:
