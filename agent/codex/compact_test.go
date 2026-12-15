@@ -126,7 +126,9 @@ func TestManualCompactRealAppServer(t *testing.T) {
 		case "/v1/responses/compact":
 			calls.Add(1)
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprint(w, `{"output":[{"type":"compaction","encrypted_content":"test-summary"}]}`)
+			if _, err := fmt.Fprint(w, `{"output":[{"type":"compaction","encrypted_content":"test-summary"}]}`); err != nil {
+				t.Errorf("write mock compaction response: %v", err)
+			}
 		case "/v1/responses":
 			var body struct{ Model string }
 			if json.NewDecoder(r.Body).Decode(&body) != nil || body.Model != selected {
@@ -134,13 +136,15 @@ func TestManualCompactRealAppServer(t *testing.T) {
 			}
 			n := calls.Add(1)
 			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprintf(w, `data: {"type":"response.created","response":{"id":"resp_%d","status":"in_progress"}}
+			if _, err := fmt.Fprintf(w, `data: {"type":"response.created","response":{"id":"resp_%d","status":"in_progress"}}
 
 data: {"type":"response.output_item.done","output_index":0,"item":{"type":"message","role":"assistant","id":"msg_%d","status":"completed","content":[{"type":"output_text","text":"fixture answer","annotations":[]}]}}
 
 data: {"type":"response.completed","response":{"id":"resp_%d","status":"completed"}}
 
-`, n, n, n)
+`, n, n, n); err != nil {
+				t.Errorf("write mock response stream: %v", err)
+			}
 		default:
 			http.NotFound(w, r)
 		}
