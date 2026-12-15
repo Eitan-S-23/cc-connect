@@ -96,6 +96,29 @@ func TestCUJ_D1_DirListBrowseHomeAndSelect(t *testing.T) {
 	}
 }
 
+func TestCUJ_ModeCardPreservesHistoryAcrossRestart(t *testing.T) {
+	dir := t.TempDir()
+	e, a, p := preferenceTestEngine(t, dir)
+	const key = "plain:user"
+	s := e.sessions.GetOrCreateActive(key)
+	s.SetAgentSessionID("thread-one", a.Name())
+	s.AddHistory("user", "earlier question")
+	e.sessions.Save()
+	for _, action := range []string{"act:/mode yolo", "act:/mode yolo"} {
+		if card := e.handleCardNav(action, key); card == nil {
+			t.Fatal("missing mode card")
+		}
+	}
+	e.ReceiveMessage(p, &Message{SessionKey: key, Platform: "plain", UserID: "user", Content: "/history", ReplyCtx: "ctx"})
+	if !strings.Contains(strings.Join(p.getSent(), " "), "earlier question") {
+		t.Fatalf("history missing: %v", p.getSent())
+	}
+	after, agent, _ := preferenceTestEngine(t, dir)
+	if agent.GetMode() != "yolo" || after.sessions.GetOrCreateActive(key).GetAgentSessionID() != "thread-one" {
+		t.Fatal("lost mode or original thread")
+	}
+}
+
 func TestCUJ_M1_ManualModelRemainsInListAfterSwitchAndRestart(t *testing.T) {
 	statePath := filepath.Join(t.TempDir(), "project-state.json")
 	makeEngine := func() (*Engine, *stubPlatformEngine) {
@@ -2100,7 +2123,7 @@ func TestCUJ_F1_RecoverAfterFailedCloseThenSwitchProvider(t *testing.T) {
 	p.clearSent()
 	send("/switch broken-thread")
 	send("try the original thread")
-	if len(a.starts) != 2 || !strings.Contains(strings.Join(p.getSent(), " "), e.i18n.T("relay_resume_unavailable")) {
+	if len(a.starts) != 2 || !strings.Contains(strings.Join(p.getSent(), " "), e.i18n.T("resume_process_pending")) {
 		t.Fatalf("original thread lost its close guard: %v", p.getSent())
 	}
 }

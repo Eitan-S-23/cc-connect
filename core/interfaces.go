@@ -551,6 +551,12 @@ type ModelSwitcher interface {
 	AvailableModels(ctx context.Context) []ModelOption
 }
 
+// ModelFallbackRestorer restores a project selection without overriding a
+// provider that has its own explicit model.
+type ModelFallbackRestorer interface {
+	RestoreModelFallback(model string)
+}
+
 // ModelRefresher supports explicit provider discovery, bypassing local catalogs.
 // The key covers effective endpoint/auth settings and must not contain secrets.
 type ModelRefresher interface {
@@ -657,6 +663,18 @@ type ContextUsage struct {
 // that will be forwarded to the agent process. Return "" if not supported.
 type ContextCompressor interface {
 	CompressCommand() string
+}
+
+// NativeCompressionSupport distinguishes an idle backend from one that
+// cannot compact at all. Only a live session can perform the operation.
+type NativeCompressionSupport interface {
+	SupportsNativeCompression() bool
+}
+
+// NativeContextCompressor is a manual operation on a live session. It owns
+// its protocol notifications and returns only when the outcome is known.
+type NativeContextCompressor interface {
+	CompactContext(context.Context) error
 }
 
 // AgentSessionCanceller is an optional interface for agent sessions that support

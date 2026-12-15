@@ -253,6 +253,9 @@ func (a *Agent) SetModel(model string) {
 	slog.Info("codex: model changed", "model", model)
 }
 
+// Both GetModel and session startup prefer an explicit provider model over a.model.
+func (a *Agent) RestoreModelFallback(model string) { a.SetModel(model) }
+
 func (a *Agent) GetModel() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -767,6 +770,8 @@ func (a *Agent) SkillDirs() []string {
 // are not reliably executed in exec/resume mode — they may be treated as plain text.
 // See: https://github.com/chenhg5/cc-connect/issues/378
 func (a *Agent) CompressCommand() string { return "" }
+
+func (a *Agent) SupportsNativeCompression() bool { return a.backend == "app_server" }
 
 func codexSkillDirs(workDir, explicitCodexHome string) []string {
 	homeDir, _ := os.UserHomeDir()

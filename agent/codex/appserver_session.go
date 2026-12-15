@@ -217,6 +217,7 @@ type appServerSession struct {
 	stateMu          sync.Mutex
 	pendingMsgs      []string
 	currentTurn      string
+	compact          *manualCompact
 	lastFinishedTurn string
 	retryAwaitTurn   string // error notification received; await matching turn/completed
 	preambleSent     bool
@@ -571,6 +572,13 @@ func (s *appServerSession) Send(prompt string, messageID string, images []core.I
 	defer s.retrySendMu.Unlock()
 	if !s.alive.Load() {
 		return fmt.Errorf("session is closed")
+	}
+
+	s.stateMu.Lock()
+	compacting := s.compact != nil
+	s.stateMu.Unlock()
+	if compacting {
+		return fmt.Errorf("context compression in progress")
 	}
 
 	if len(files) > 0 {
@@ -1296,6 +1304,9 @@ func (s *appServerSession) waitLoop() {
 func (s *appServerSession) finishTransport(err error) {
 	s.stateMu.Lock()
 	s.alive.Store(false)
+	if s.compact != nil {
+		s.compact.finish(err)
+	}
 	active := s.currentTurn != ""
 	if active {
 		s.currentTurn = ""
@@ -1332,6 +1343,9 @@ func (s *appServerSession) handleResponse(resp rpcResponseEnvelope) {
 }
 
 func (s *appServerSession) handleNotification(method string, paramsRaw json.RawMessage) {
+	if s.handleCompactNotification(method, paramsRaw) {
+		return
+	}
 	switch method {
 	case "turn/started":
 		var notif turnNotification
@@ -1925,6 +1939,13 @@ func (s *appServerSession) request(method string, params any, out any) error {
 }
 
 func (s *appServerSession) requestWithTimeout(method string, params any, out any, timeout time.Duration) error {
+	return s.requestContext(context.Background(), method, params, out, timeout)
+}
+
+func (s *appServerSession) requestContext(ctx context.Context, method string, params any, out any, timeout time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	id := s.nextID.Add(1)
 	ch := make(chan rpcResponseEnvelope, 1)
 
@@ -1934,6 +1955,11 @@ func (s *appServerSession) requestWithTimeout(method string, params any, out any
 	}
 	s.pending[id] = ch
 	s.pendingMu.Unlock()
+	defer func() {
+		s.pendingMu.Lock()
+		delete(s.pending, id)
+		s.pendingMu.Unlock()
+	}()
 
 	payload := map[string]any{
 		"jsonrpc": "2.0",
@@ -1944,17 +1970,11 @@ func (s *appServerSession) requestWithTimeout(method string, params any, out any
 
 	deadline := time.Now().Add(timeout)
 	if err := s.writeJSONWithTimeout(method, payload, timeout); err != nil {
-		s.pendingMu.Lock()
-		delete(s.pending, id)
-		s.pendingMu.Unlock()
 		return err
 	}
 	remaining := time.Until(deadline)
 	if remaining <= 0 {
-		s.pendingMu.Lock()
-		delete(s.pending, id)
-		s.pendingMu.Unlock()
-		return fmt.Errorf("%s timed out", method)
+		return fmt.Errorf("%s timed out: %w", method, context.DeadlineExceeded)
 	}
 
 	timer := time.NewTimer(remaining)
@@ -1971,13 +1991,12 @@ func (s *appServerSession) requestWithTimeout(method string, params any, out any
 			}
 		}
 		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	case <-ctxDone:
 		return s.contextErr()
 	case <-timer.C:
-		s.pendingMu.Lock()
-		delete(s.pending, id)
-		s.pendingMu.Unlock()
-		return fmt.Errorf("%s timed out", method)
+		return fmt.Errorf("%s timed out: %w", method, context.DeadlineExceeded)
 	}
 }
 

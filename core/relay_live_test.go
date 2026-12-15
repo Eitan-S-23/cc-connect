@@ -262,7 +262,11 @@ func TestRelayLivePreservesUnavailableOriginalConversation(t *testing.T) {
 			done := f.send()
 			select {
 			case result := <-done:
-				if result.err == nil || !strings.Contains(result.err.Error(), "no new conversation") {
+				reason := MsgKey("resume_workspace_invalid")
+				if valid {
+					reason = "resume_backend_failed"
+				}
+				if result.err == nil || !strings.Contains(result.err.Error(), f.b.i18n.T(reason)) || strings.Contains(result.err.Error(), "transcript unavailable") {
 					t.Fatalf("expected explicit resume failure, got %+v", result)
 				}
 			case prompt := <-f.as.prompts:

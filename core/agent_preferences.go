@@ -12,6 +12,7 @@ import (
 
 // AgentPreferences contains explicit selections, not defaults from config.toml.
 type AgentPreferences struct {
+	FallbackModel   string `json:"fallback_model,omitempty"`
 	Mode            string `json:"mode,omitempty"`
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 }
@@ -28,7 +29,16 @@ func (ps *ProjectStateStore) updateAgentPreferences(agentName, workspace string,
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 	previous := ps.state.AgentPreferences
-	byAgent := maps.Clone(previous)
+	ps.updateAgentPreferencesLocked(agentName, workspace, update)
+	if err := ps.saveLocked(); err != nil {
+		ps.state.AgentPreferences = previous
+		return err
+	}
+	return nil
+}
+
+func (ps *ProjectStateStore) updateAgentPreferencesLocked(agentName, workspace string, update func(*AgentPreferences)) {
+	byAgent := maps.Clone(ps.state.AgentPreferences)
 	if byAgent == nil {
 		byAgent = make(map[string]map[string]AgentPreferences)
 	}
@@ -41,11 +51,6 @@ func (ps *ProjectStateStore) updateAgentPreferences(agentName, workspace string,
 	byWorkspace[workspace] = preferences
 	byAgent[agentName] = byWorkspace
 	ps.state.AgentPreferences = byAgent
-	if err := ps.saveLocked(); err != nil {
-		ps.state.AgentPreferences = previous
-		return err
-	}
-	return nil
 }
 
 func (e *Engine) restoreAgentPreferences(agent Agent, workspace string) {
@@ -53,6 +58,9 @@ func (e *Engine) restoreAgentPreferences(agent Agent, workspace string) {
 		return
 	}
 	preferences := e.projectState.AgentPreferences(agent.Name(), workspace)
+	if restorer, ok := agent.(ModelFallbackRestorer); ok && preferences.FallbackModel != "" && workspace == "" {
+		restorer.RestoreModelFallback(preferences.FallbackModel)
+	}
 	if switcher, ok := agent.(ModeSwitcher); ok && preferences.Mode != "" {
 		for _, mode := range switcher.PermissionModes() {
 			if strings.EqualFold(mode.Key, preferences.Mode) {
@@ -220,13 +228,18 @@ func (e *Engine) handleAgentPreferenceCardAction(cmd, args, sessionKey string) *
 	if err != nil {
 		return e.simpleCard(e.i18n.T(MsgCardTitleMode), "red", e.i18n.T(MsgAgentPreferencesSaveFailed))
 	}
-	e.cancelAutoRetry(sessionKey)
-	if !e.applyLiveModeChange(sessionKey, mode) {
-		e.cleanupInteractiveState(interactiveKey)
-		s := sessions.GetOrCreateActive(sessionKey)
-		s.SetAgentSessionID("", "")
-		s.ClearHistory()
-		sessions.Save()
-	}
+	e.afterModeChange(interactiveKey, sessionKey, mode)
 	return e.renderModeCard(agent)
+}
+
+func (e *Engine) afterModeChange(interactiveKey, sessionKey, mode string) bool {
+	e.cancelAutoRetry(sessionKey)
+	if e.applyLiveModeChange(interactiveKey, mode) {
+		return true
+	}
+	// Reopen the same thread with the new settings after any queued work.
+	if !e.deferRestartIfTurnInFlight(interactiveKey) {
+		e.cleanupInteractiveState(interactiveKey)
+	}
+	return false
 }

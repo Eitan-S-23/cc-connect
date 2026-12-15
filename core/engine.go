@@ -702,11 +702,12 @@ type interactiveState struct {
 	attentionStopRequested bool
 	attentionStopSilent    bool
 	activeRelayTurn        *relayTurn
-	// restartAfterTurn is set by /model when it arrives while a turn is in
+	// restartAfterTurn is set by a settings change while a turn is in
 	// flight: instead of killing the running agent process (and losing its
 	// reply), drainPendingMessages restarts the session once the session
-	// goes idle so the next turn picks up the new model.
+	// goes idle so the next turn picks up the new settings.
 	restartAfterTurn bool
+	compacting       bool
 }
 
 // latestUserMessageWatermarkLocked returns the highest UserMessageTimeMs among
@@ -3179,7 +3180,12 @@ func (e *Engine) handleMessage(p Platform, msg *Message) {
 
 	// Resolve aliases on user text BEFORE merging ExtraContent, so reply
 	// quotes and platform context survive alias resolution (PR #420 fix).
+	original := content
 	content = e.resolveAlias(content)
+	if isCompactCommand(content) && !isCompactCommand(original) {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgCompressUsage))
+		return
+	}
 	if msg.ExtraContent != "" {
 		if content == "" {
 			msg.Content = msg.ExtraContent
@@ -3295,7 +3301,7 @@ func (e *Engine) handleMessage(p Platform, msg *Message) {
 		interactiveKey = resolvedWorkspace + ":" + msg.SessionKey
 	}
 
-	if len(msg.Images) == 0 && strings.HasPrefix(content, "/") {
+	if (len(msg.Images) == 0 || isCompactCommand(content)) && strings.HasPrefix(content, "/") {
 		if e.handleCommand(p, msg, content) {
 			return
 		}
@@ -4572,8 +4578,8 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 	if agentOverride != nil {
 		agent = agentOverride
 	}
-	failResume := func() *interactiveState {
-		failed := &interactiveState{platform: p, replyCtx: replyCtx, agent: agent, eventsNeedResync: true, busySession: session, startError: errors.New(e.i18n.T("relay_resume_unavailable"))}
+	failResume := func(reason MsgKey) *interactiveState {
+		failed := &interactiveState{platform: p, replyCtx: replyCtx, agent: agent, eventsNeedResync: true, busySession: session, startError: errors.New(e.i18n.T(reason))}
 		adoptPendingFromPlaceholder(e.interactiveStates[sessionKey], failed)
 		e.interactiveStates[sessionKey] = failed
 		return failed
@@ -4651,7 +4657,7 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 	if startSessionID != "" {
 		if validator, ok := agent.(SessionIDValidator); ok && !validator.ValidateSessionID(e.ctx, startSessionID) {
 			if preserveConversation {
-				return failResume()
+				return failResume("resume_workspace_invalid")
 			}
 			slog.Warn("session ID does not belong to this project, clearing it",
 				"session_key", sessionKey, "invalid_session_id", startSessionID)
@@ -4666,7 +4672,7 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 	// two live agents on one transcript — both replying, both calling tools.
 	if startSessionID != "" && (!closeSettled || e.checkUnsafeResume(sessionKey, startSessionID, preserveConversation)) {
 		if preserveConversation {
-			return failResume()
+			return failResume("resume_process_pending")
 		}
 		slog.Warn("previous agent process not confirmed dead, starting a fresh session instead of resuming",
 			"session_key", sessionKey, "abandoned_session_id", startSessionID)
@@ -4681,8 +4687,8 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 	agentSession, err := startSessionForRecovery(e.ctx, agent, session, startSessionID)
 	startElapsed := time.Since(startAt)
 	if err != nil {
-		if preserveConversation && !pinned && startSessionID != "" {
-			return failResume()
+		if preserveConversation && startSessionID != "" {
+			return failResume("resume_backend_failed")
 		}
 		// If resume/continue failed, try a fresh session as fallback.
 		if !pinned && startSessionID != "" && (!errors.Is(err, ErrSessionResumeUnsafe) || session.hasRecoveryContext()) && (!session.wasRecovered() || session.hasRecoveryContext()) {
@@ -7278,12 +7284,12 @@ func (e *Engine) drainPendingMessages(state *interactiveState, session *Session,
 	for {
 		state.mu.Lock()
 		if len(state.pendingMessages) == 0 && state.restartAfterTurn {
-			// A /model switch was deferred while the turn ran. Its reply has
+			// A settings change was deferred while the turn ran. Its reply has
 			// been delivered, so restart the agent session now, while the
 			// session lock still keeps new turns off the old process.
 			state.restartAfterTurn = false
 			state.mu.Unlock()
-			slog.Info("applying model switch deferred until turn completion", "session", sessionKey)
+			slog.Info("applying settings deferred until turn completion", "session", sessionKey)
 			e.cleanupInteractiveState(sessionKey, state)
 			continue
 		}
@@ -7450,7 +7456,7 @@ func (e *Engine) cmdPs(p Platform, msg *Message, args []string) {
 	e.interactiveMu.Lock()
 	state, ok := e.interactiveStates[iKey]
 	e.interactiveMu.Unlock()
-	if !ok || state == nil || state.agentSession == nil || !state.agentSession.Alive() {
+	if !ok || state == nil {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgPsNoSession))
 		return
 	}
@@ -7463,7 +7469,18 @@ func (e *Engine) cmdPs(p Platform, msg *Message, args []string) {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgPsNoSession))
 		return
 	}
-	if err := state.agentSession.Send(text, "", nil, nil); err != nil {
+	state.mu.Lock()
+	compacting, as := state.compacting, state.agentSession
+	state.mu.Unlock()
+	if compacting {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgCompressBusy))
+		return
+	}
+	if as == nil || !as.Alive() {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgPsNoSession))
+		return
+	}
+	if err := as.Send(text, "", nil, nil); err != nil {
 		slog.Error("ps: send failed", "error", err)
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgPsSendFailed))
 		return
@@ -7593,7 +7610,7 @@ func (e *Engine) handleCommand(p Platform, msg *Message, raw string) bool {
 			"project", e.name, "command", cmdID)
 	}
 	switch cmdID {
-	case "stop", "cancel", "new", "switch", "recover", "workspace", "delete", "compress", "btw", "shell":
+	case "stop", "cancel", "new", "switch", "recover", "workspace", "delete", "btw", "shell":
 		e.cancelAutoRetry(msg.SessionKey)
 	case "dir":
 		if len(args) == 0 || !strings.EqualFold(args[0], "ls") {
@@ -7658,6 +7675,10 @@ func (e *Engine) handleCommand(p Platform, msg *Message, raw string) bool {
 		_, inPlace := p.(AuthenticatedCardNavigable)
 		e.replyWithCard(p, msg.ReplyCtx, e.autoRetryCommandCard(args, msg.SessionKey, msg.UserID, inPlace))
 	case "compress":
+		if !isCompactCommand(raw) || msg.ExtraContent != "" || len(msg.Images) > 0 || len(msg.Files) > 0 || msg.Location != nil || msg.FromVoice {
+			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgCompressUsage))
+			return true
+		}
 		e.cmdCompress(p, msg)
 	case "stop":
 		e.cmdStop(p, msg)
@@ -10902,12 +10923,11 @@ func (e *Engine) cmdModel(p Platform, msg *Message, args []string) {
 		target = resolveModelSwitchTarget(target, models)
 	}
 
-	target, err = e.switchModelOnAgent(agent, target, agent == e.agent)
+	target, err = e.switchModelForSession(agent, target, interactiveKey, msg.SessionKey)
 	if err != nil {
 		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgModelChangeFailed, err))
 		return
 	}
-	e.persistWorkspaceModelOverride(interactiveKey, msg.SessionKey, agent, target)
 	deferred := e.deferRestartIfTurnInFlight(interactiveKey)
 	if !deferred {
 		e.cleanupInteractiveState(interactiveKey)
@@ -11210,12 +11230,7 @@ func (e *Engine) cmdMode(p Platform, msg *Message, args []string) {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgAgentPreferencesSaveFailed))
 		return
 	}
-	e.cancelAutoRetry(msg.SessionKey)
-	appliedLive := e.applyLiveModeChange(msg.SessionKey, newMode)
-
-	if !appliedLive {
-		e.cleanupInteractiveState(interactiveKey)
-	}
+	appliedLive := e.afterModeChange(interactiveKey, msg.SessionKey, newMode)
 
 	modes := switcher.PermissionModes()
 	displayName := newMode
@@ -11230,11 +11245,11 @@ func (e *Engine) cmdMode(p Platform, msg *Message, args []string) {
 			break
 		}
 	}
-	reply := fmt.Sprintf(e.i18n.T(MsgModeChanged), displayName)
+	result := MsgModeChanged
 	if appliedLive {
-		reply += "\n\n(Current session updated immediately.)"
+		result = MsgModeChangedLive
 	}
-	e.reply(p, msg.ReplyCtx, reply)
+	e.reply(p, msg.ReplyCtx, e.i18n.Tf(result, displayName))
 }
 
 func (e *Engine) modeUsageText(modes []PermissionModeInfo) string {
@@ -11245,16 +11260,18 @@ func (e *Engine) modeUsageText(modes []PermissionModeInfo) string {
 	return e.i18n.Tf(MsgModeUsage, strings.Join(keys, " / "))
 }
 
-func (e *Engine) applyLiveModeChange(sessionKey, mode string) bool {
-	iKey := e.interactiveKeyForSessionKey(sessionKey)
+func (e *Engine) applyLiveModeChange(iKey, mode string) bool {
 	e.interactiveMu.Lock()
 	state, ok := e.interactiveStates[iKey]
 	e.interactiveMu.Unlock()
-	if !ok || state == nil || state.agentSession == nil || !state.agentSession.Alive() {
+	if !ok || state == nil {
 		return false
 	}
-	switcher, ok := state.agentSession.(LiveModeSwitcher)
-	if !ok {
+	state.mu.Lock()
+	as, stopped := state.agentSession, state.stopped
+	state.mu.Unlock()
+	switcher, ok := as.(LiveModeSwitcher)
+	if !ok || stopped || !as.Alive() {
 		return false
 	}
 	return switcher.SetLiveMode(mode)
@@ -11545,45 +11562,74 @@ normalCleanup:
 	return true
 }
 
+func isCompactCommand(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	return strings.EqualFold(raw, "/compact") || strings.EqualFold(raw, "/compress")
+}
+
 func (e *Engine) cmdCompress(p Platform, msg *Message) {
-	agent, sessions, _, err := e.commandContext(p, msg)
+	agent, sessions, iKey, err := e.commandContext(p, msg)
 	if err != nil {
 		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgWsResolutionError, err))
 		return
 	}
 
+	e.interactiveMu.Lock()
+	state := e.interactiveStates[iKey]
+	e.interactiveMu.Unlock()
+	var as AgentSession
+	if state != nil {
+		state.mu.Lock()
+		as = state.agentSession
+		state.mu.Unlock()
+	}
+
+	_, native := as.(NativeContextCompressor)
 	compressor, ok := agent.(ContextCompressor)
-	if !ok || compressor.CompressCommand() == "" {
-		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgCompressNotSupported))
+	if !native && (!ok || compressor.CompressCommand() == "") {
+		reason := MsgCompressNotSupported
+		if support, ok := agent.(NativeCompressionSupport); ok && support.SupportsNativeCompression() && (as == nil || !as.Alive()) {
+			reason = MsgCompressNoSession
+		}
+		e.reply(p, msg.ReplyCtx, e.i18n.T(reason))
 		return
 	}
-
-	iKey := e.interactiveKeyForSessionKey(msg.SessionKey)
-	e.interactiveMu.Lock()
-	state, hasState := e.interactiveStates[iKey]
-	e.interactiveMu.Unlock()
-
-	if !hasState || state == nil {
-		// Fallback: suffix scan for multi-workspace key mismatch
-		if found := e.findInteractiveKeyForSession(msg.SessionKey); found != "" && found != iKey {
-			e.interactiveMu.Lock()
-			state, hasState = e.interactiveStates[found]
-			e.interactiveMu.Unlock()
-		}
-	}
-
-	if !hasState || state == nil || state.agentSession == nil || !state.agentSession.Alive() {
+	if as == nil || !as.Alive() {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgCompressNoSession))
 		return
 	}
 
 	session := sessions.GetOrCreateActive(msg.SessionKey)
+	if id := session.GetAgentSessionID(); native && (id == "" || id != as.CurrentSessionID()) {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgCompressNoSession))
+		return
+	}
 	lockGen, locked := session.TryLock()
 	if !locked {
-		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgPreviousProcessing))
+		state.mu.Lock()
+		compacting := state.compacting
+		state.mu.Unlock()
+		reason := MsgPreviousProcessing
+		if compacting {
+			reason = MsgCompressBusy
+		}
+		e.reply(p, msg.ReplyCtx, e.i18n.T(reason))
 		return
 	}
 
+	state.mu.Lock()
+	if state.stopped || state.agentSession != as || (state.busySession != nil && state.busySession != session) {
+		state.mu.Unlock()
+		session.Unlock(lockGen)
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgCompressNoSession))
+		return
+	}
+	state.agentSessionIdleToken = 0
+	state.compacting = native
+	state.busySession = session
+	state.mu.Unlock()
+	e.cancelAgentSessionIdleClose(state)
+	e.cancelAutoRetry(msg.SessionKey)
 	e.send(p, msg.ReplyCtx, e.i18n.T(MsgCompressing))
 
 	go e.runCompress(state, session, sessions, iKey, p, msg.ReplyCtx, false, lockGen)
@@ -11608,11 +11654,23 @@ func (e *Engine) runCompress(state *interactiveState, session *Session, sessions
 	state.mu.Lock()
 	state.platform = p
 	state.replyCtx = replyCtx
+	as := state.agentSession
+	agent := state.agent
 	state.mu.Unlock()
 
-	drainEvents(state.agentSession.Events())
+	if as == nil || state.isStopped() {
+		return
+	}
+	if native, ok := as.(NativeContextCompressor); ok && !auto {
+		e.runNativeCompress(native, state, session, sessions, iKey, p, replyCtx, &compressUnlocked, lockGen)
+		return
+	}
+	drainEvents(as.Events())
 
-	compressor, ok := e.agent.(ContextCompressor)
+	if agent == nil {
+		agent = e.agent
+	}
+	compressor, ok := agent.(ContextCompressor)
 	if !ok || compressor.CompressCommand() == "" {
 		if !auto {
 			e.reply(p, replyCtx, e.i18n.T(MsgCompressNotSupported))
@@ -11621,7 +11679,7 @@ func (e *Engine) runCompress(state *interactiveState, session *Session, sessions
 	}
 
 	cmd := compressor.CompressCommand()
-	if err := state.agentSession.Send(cmd, "", nil, nil); err != nil {
+	if err := as.Send(cmd, "", nil, nil); err != nil {
 		if !auto {
 			e.reply(p, replyCtx, fmt.Sprintf(e.i18n.T(MsgError), err))
 		}
@@ -12099,6 +12157,9 @@ func (e *Engine) switchProvider(p Platform, msg *Message, sessions *SessionManag
 func (e *Engine) applyProviderSelection(sessions *SessionManager, interactiveKey, sessionKey string, switcher ProviderSwitcher, name string) error {
 	s := sessions.GetOrCreateActive(sessionKey)
 	pinned, keep := switcher.(ThreadProviderSwitcher)
+	if (!keep || name == "") && s.Busy() {
+		return errors.New(e.i18n.T(MsgPreviousProcessing))
+	}
 	if keep && name != "" {
 		for _, provider := range switcher.ListProviders() {
 			if provider.Name == name {
@@ -12113,7 +12174,9 @@ func (e *Engine) applyProviderSelection(sessions *SessionManager, interactiveKey
 		return errors.New(e.i18n.Tf(MsgProviderNotFound, name))
 	}
 	e.cancelAutoRetry(sessionKey)
-	e.cleanupInteractiveState(interactiveKey)
+	if !e.deferRestartIfTurnInFlight(interactiveKey) {
+		e.cleanupInteractiveState(interactiveKey)
+	}
 	if !keep || name == "" {
 		s.SetAgentSessionID("", "")
 		s.ClearHistory()
@@ -13449,11 +13512,8 @@ func (e *Engine) handleModelCardAction(args, sessionKey string) *Card {
 		cancel()
 	}
 
-	resolved, err := e.switchModelOnAgent(agent, target, agent == e.agent)
 	interactiveKey := e.interactiveKeyForSessionKey(sessionKey)
-	if err == nil {
-		e.persistWorkspaceModelOverride(interactiveKey, sessionKey, agent, resolved)
-	}
+	resolved, err := e.switchModelForSession(agent, target, interactiveKey, sessionKey)
 	if err == nil {
 		if e.deferRestartIfTurnInFlight(interactiveKey) {
 			sessions.Save()
@@ -13464,21 +13524,6 @@ func (e *Engine) handleModelCardAction(args, sessionKey string) *Card {
 	}
 
 	return e.renderModelSwitchResultCard(resolved, err)
-}
-
-func (e *Engine) persistWorkspaceModelOverride(interactiveKey, sessionKey string, agent Agent, model string) {
-	if e.projectState == nil || !e.multiWorkspace || model == "" {
-		return
-	}
-	if agent == e.agent {
-		return
-	}
-	workspace := workspaceModelOverrideKey(interactiveKey, sessionKey, agent)
-	if workspace == "" {
-		return
-	}
-	e.projectState.SetWorkspaceModelOverride(workspace, model)
-	e.projectState.Save()
 }
 
 func workspaceModelOverrideKey(interactiveKey, sessionKey string, agent Agent) string {
@@ -14006,14 +14051,13 @@ func (e *Engine) pushDeleteModeResultCard(sessionKey string) {
 }
 
 func (e *Engine) performModelSwitchAsync(sessionKey string, state *interactiveState, agent Agent, sessions *SessionManager, target string) {
-	resolved, err := e.switchModelOnAgent(agent, target, agent == e.agent)
+	interactiveKey := e.interactiveKeyForSessionKey(sessionKey)
+	resolved, err := e.switchModelForSession(agent, target, interactiveKey, sessionKey)
 	if err == nil {
-		interactiveKey := e.interactiveKeyForSessionKey(sessionKey)
-		e.persistWorkspaceModelOverride(interactiveKey, sessionKey, agent, resolved)
 		sessions.Save()
 	}
 
-	deferred := err == nil && e.deferRestartIfTurnInFlight(e.interactiveKeyForSessionKey(sessionKey))
+	deferred := err == nil && e.deferRestartIfTurnInFlight(interactiveKey)
 	resultCard := e.renderModelSwitchResultCard(resolved, err)
 	if deferred {
 		resultCard = e.simpleCard(e.i18n.T(MsgCardTitleModel), "green", e.i18n.Tf(MsgModelChangeQueued, resolved))

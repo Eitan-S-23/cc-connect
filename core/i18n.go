@@ -253,6 +253,7 @@ const (
 	MsgQuietGlobalOn             MsgKey = "quiet_global_on"
 	MsgQuietGlobalOff            MsgKey = "quiet_global_off"
 	MsgModeChanged               MsgKey = "mode_changed"
+	MsgModeChangedLive           MsgKey = "mode_changed_live"
 	MsgModeNotSupported          MsgKey = "mode_not_supported"
 	MsgSessionRestarting         MsgKey = "session_restarting"
 	MsgSessionNotStarted         MsgKey = "session_not_started"
@@ -427,6 +428,10 @@ const (
 	MsgAgentPreferencesSaveFailed MsgKey = "agent_preferences_save_failed"
 
 	MsgCompressNotSupported MsgKey = "compress_not_supported"
+	MsgCompressUsage        MsgKey = "compress_usage"
+	MsgCompressBusy         MsgKey = "compress_busy"
+	MsgCompressFailed       MsgKey = "compress_failed"
+	MsgCompressTimeout      MsgKey = "compress_timeout"
 	MsgCompressing          MsgKey = "compressing"
 	MsgCompressNoSession    MsgKey = "compress_no_session"
 	MsgCompressDone         MsgKey = "compress_done"
@@ -1915,11 +1920,18 @@ var messages = map[MsgKey]map[Language]string{
 		LangSpanish:            "🔔 Modo silencioso global desactivado — todas las sesiones mostrarán los mensajes de progreso.",
 	},
 	MsgModeChanged: {
-		LangEnglish:            "🔄 Permission mode switched to **%s**. New sessions will use this mode.",
-		LangChinese:            "🔄 权限模式已切换为 **%s**，新会话将使用此模式。",
-		LangTraditionalChinese: "🔄 權限模式已切換為 **%s**，新會話將使用此模式。",
-		LangJapanese:           "🔄 権限モードを **%s** に切り替えました。新しいセッションで有効になります。",
-		LangSpanish:            "🔄 Modo de permisos cambiado a **%s**. Las nuevas sesiones usarán este modo.",
+		LangEnglish:            "Permission mode switched to **%s**. The conversation is preserved. The mode takes effect after pending work finishes.",
+		LangChinese:            "权限模式已切换为 **%s**，保留原会话。当前任务和排队消息处理完后生效。",
+		LangTraditionalChinese: "權限模式已切換為 **%s**，保留原會話。目前任務和排隊訊息處理完後生效。",
+		LangJapanese:           "権限モードを **%s** に切り替えました。会話は保持され、処理中と待機中のタスクが完了した後に有効になります。",
+		LangSpanish:            "Modo de permisos cambiado a **%s**. La conversación se conserva. El cambio se aplicará al terminar las tareas pendientes.",
+	},
+	MsgModeChangedLive: {
+		LangEnglish:            "Permission mode switched to **%s**. Current session updated immediately.",
+		LangChinese:            "权限模式已切换为 **%s**，已在当前会话中立即生效。",
+		LangTraditionalChinese: "權限模式已切換為 **%s**，已在目前會話中立即生效。",
+		LangJapanese:           "権限モードを **%s** に切り替え、現在の会話にすぐに適用しました。",
+		LangSpanish:            "Modo de permisos cambiado a **%s**. El cambio se aplicó de inmediato a la conversación actual.",
 	},
 	MsgModeNotSupported: {
 		LangEnglish:            "This agent does not support permission mode switching.",
@@ -3792,6 +3804,10 @@ var messages = map[MsgKey]map[Language]string{
 			"`/memory global` — ver memoria global\n" +
 			"`/memory global add <texto>` — agregar a memoria global",
 	},
+	MsgCompressUsage:   relayWords("Send /compact or /compress by itself to compress context.", "请单独发送 /compact 或 /compress 来压缩上下文。", "請單獨傳送 /compact 或 /compress 以壓縮上下文。", "コンテキストを圧縮するには /compact または /compress のみを送信してください。", "Envía solo /compact o /compress para comprimir el contexto."),
+	MsgCompressFailed:  relayWords("Context compression was not confirmed. The original thread was retained.", "未能确认上下文压缩完成。已保留原会话。", "無法確認上下文壓縮完成。已保留原會話。", "圧縮の完了を確認できませんでした。元の会話を保持しました。", "No se pudo confirmar la compresión. Se conservó la conversación original."),
+	MsgCompressTimeout: relayWords("Context compression timed out. The original thread was retained.", "等待上下文压缩超时。已保留原会话。", "等待上下文壓縮逾時。已保留原會話。", "圧縮がタイムアウトしました。元の会話を保持しました。", "Se agotó el tiempo de compresión. Se conservó la conversación original."),
+	MsgCompressBusy:    relayWords("Context compression is in progress. Wait for it to finish.", "正在压缩上下文，请等待压缩完成。", "正在壓縮上下文，請等待壓縮完成。", "コンテキストの圧縮が完了するまでお待ちください。", "Se está comprimiendo el contexto. Espera a que termine."),
 	MsgCompressNotSupported: {
 		LangEnglish:            "This agent does not support context compression.",
 		LangChinese:            "当前 Agent 不支持上下文压缩。可以使用 `/new` 开始新会话。",
