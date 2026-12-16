@@ -54,11 +54,22 @@ func TestRichStreamTimestampFollowsSuccessfulContentAndStopsAtFinal(t *testing.T
 		t.Fatal("successful content did not update timestamp")
 	}
 	mu.Unlock()
+	if err := p.StreamRichStatus(context.Background(), h, "provider\nctx 5%"); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	if len(paths) != 4 || !strings.Contains(paths[3], "rich_update_time") {
+		t.Error("status refresh touched the body")
+	}
+	mu.Unlock()
 	if err := p.updateCardEntity(context.Background(), h, `{"config":{"streaming_mode":false}}`); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.StreamRichCardText(context.Background(), h, "late frame"); !errors.Is(err, core.ErrPreviewUpdateSkipped) {
 		t.Fatal("late stream overwrote a completed card")
+	}
+	if err := p.StreamRichStatus(context.Background(), h, "late"); !errors.Is(err, core.ErrPreviewUpdateSkipped) {
+		t.Fatal("late footer overwrote completion")
 	}
 	if err := p.updateCardEntity(context.Background(), h, `{"config":{"streaming_mode":true}}`); !errors.Is(err, core.ErrPreviewUpdateSkipped) {
 		t.Fatal("late full card overwrote completion")

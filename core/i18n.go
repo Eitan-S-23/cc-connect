@@ -593,6 +593,10 @@ const (
 	MsgDisplaySaved       MsgKey = "display_saved"
 	MsgDisplaySaveFailed  MsgKey = "display_save_failed"
 	MsgReplyCompletedAt   MsgKey = "reply_completed_at"
+	MsgRichProvider       MsgKey = "rich_provider"
+	MsgRichEffort         MsgKey = "rich_effort"
+	MsgRichEnded          MsgKey = "rich_ended"
+	MsgRichAverage        MsgKey = "rich_average"
 
 	MsgDoctorRunning MsgKey = "doctor_running"
 	MsgDoctorTitle   MsgKey = "doctor_title"
@@ -4385,6 +4389,10 @@ var messages = map[MsgKey]map[Language]string{
 	MsgDisplaySaved:       {LangEnglish: "Saved. Applies from the next turn.", LangChinese: "已保存，从下一轮回复生效。", LangTraditionalChinese: "已儲存，下一輪回覆生效。", LangJapanese: "保存しました。次のターンから適用します。", LangSpanish: "Guardado. Se aplica desde el siguiente turno."},
 	MsgDisplaySaveFailed:  {LangEnglish: "Could not save the mode. The previous setting is retained.", LangChinese: "显示模式保存失败，保留原设置。", LangTraditionalChinese: "顯示模式儲存失敗，保留原設定。", LangJapanese: "保存できませんでした。元の設定を維持します。", LangSpanish: "No se pudo guardar. Se conserva el ajuste anterior."},
 	MsgReplyCompletedAt:   {LangEnglish: "Completed at: %s", LangChinese: "完成时间：%s", LangTraditionalChinese: "完成時間：%s", LangJapanese: "完了時刻：%s", LangSpanish: "Finalizado: %s"},
+	MsgRichProvider:       {LangEnglish: "Provider %s", LangChinese: "供应商 %s", LangTraditionalChinese: "供應商 %s", LangJapanese: "プロバイダー %s", LangSpanish: "Proveedor %s"},
+	MsgRichEffort:         {LangEnglish: "Requested effort %s", LangChinese: "请求思考强度 %s", LangTraditionalChinese: "請求思考強度 %s", LangJapanese: "要求した推論強度 %s", LangSpanish: "Esfuerzo solicitado %s"},
+	MsgRichEnded:          {LangEnglish: "Ended at: %s", LangChinese: "结束时间：%s", LangTraditionalChinese: "結束時間：%s", LangJapanese: "終了時刻：%s", LangSpanish: "Terminó: %s"},
+	MsgRichAverage:        {LangEnglish: "Turn avg %.1f TPS", LangChinese: "本轮平均 %.1f TPS", LangTraditionalChinese: "本輪平均 %.1f TPS", LangJapanese: "ターン平均 %.1f TPS", LangSpanish: "Promedio del turno %.1f TPS"},
 	MsgConfigHint: {
 		LangEnglish: "Usage:\n" +
 			"`/config` — show all\n" +

@@ -960,6 +960,23 @@ func (cs *codexSession) GetContextUsage() *core.ContextUsage {
 	return cloneContextUsage(cs.contextUsage)
 }
 
+// Rich-card refreshes must never start a CLI to look up defaults.
+func (cs *codexSession) CachedTurnSettings() (string, string) {
+	cs.runtimeCfgMu.Lock()
+	defer cs.runtimeCfgMu.Unlock()
+	model, effort := cs.model, cs.effort
+	if applied := cs.appliedEffort.Load(); applied != nil {
+		effort = *applied
+	}
+	if model == "" {
+		model = cs.runtimeCfgModel
+	}
+	if effort == "" {
+		effort = cs.runtimeCfgEffort
+	}
+	return model, effort
+}
+
 func (cs *codexSession) runtimeConfig() (string, string) {
 	cs.runtimeCfgMu.Lock()
 	defer cs.runtimeCfgMu.Unlock()
@@ -1002,6 +1019,7 @@ func (cs *codexSession) refreshContextUsageFromRollout() {
 		if err == nil && usage != nil {
 			cs.contextMu.Lock()
 			cs.sessionFile = path
+			usage.ObservedAt = time.Now()
 			cs.contextUsage = cloneContextUsage(usage)
 			cs.contextMu.Unlock()
 			return

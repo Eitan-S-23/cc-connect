@@ -5215,6 +5215,22 @@ func (p *Platform) StreamRichCardTextWithStatus(ctx context.Context, previewHand
 	return nil
 }
 
+func (p *Platform) StreamRichStatus(ctx context.Context, handle any, footer string) error {
+	h, ok := handle.(*feishuPreviewHandle)
+	if !ok || h == nil {
+		return core.ErrNotSupported
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.finished {
+		return core.ErrPreviewUpdateSkipped
+	}
+	if h.cardID == "" {
+		return core.ErrNotSupported
+	}
+	return p.streamRichElementLocked(ctx, h, "rich_update_time", sanitizeCardMarkdownForCard(footer))
+}
+
 func (p *Platform) streamRichElementLocked(ctx context.Context, h *feishuPreviewHandle, elementID, text string) error {
 	h.sequence++
 	apiPath := fmt.Sprintf("/open-apis/cardkit/v1/cards/%s/elements/%s/content",
@@ -7165,7 +7181,12 @@ func buildRichCardJSONBytes(status core.CardStatus, steps []core.ToolStep, markd
 	// rendering when statusFooter is empty (footer disabled / nothing to show).
 	var footerElements []map[string]any
 	if statusFooter != "" {
-		for _, line := range strings.Split(statusFooter, "\n") {
+		lines := strings.Split(statusFooter, "\n")
+		if streaming {
+			// One addressable element lets a status-only update replace all lines.
+			lines = []string{statusFooter}
+		}
+		for _, line := range lines {
 			line = strings.TrimSpace(line)
 			if line == "" {
 				continue

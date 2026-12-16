@@ -224,9 +224,13 @@ type appServerSession struct {
 	preambleSent     bool
 	turnRevision     uint64 // terminal notifications can precede the turn/start response
 
-	runtimeMu sync.RWMutex
-	usage     *core.UsageReport
-	context   *core.ContextUsage
+	runtimeMu                     sync.RWMutex
+	usage                         *core.UsageReport
+	context                       *core.ContextUsage
+	outputBase                    int
+	outputSeen                    bool
+	reportedModel, reportedEffort string
+	reportedAt                    time.Time
 }
 
 var appServerCloseTimeout = 2 * time.Second
@@ -562,10 +566,31 @@ func (s *appServerSession) storeUsage(report *core.UsageReport) {
 	s.usage = cloneUsageReport(report)
 }
 
-func (s *appServerSession) storeContextUsage(usage *core.ContextUsage) {
+func (s *appServerSession) storeContextUsage(notif *appServerThreadTokenUsageNotification) {
 	s.runtimeMu.Lock()
 	defer s.runtimeMu.Unlock()
-	s.context = cloneContextUsage(usage)
+	if notif == nil {
+		s.context = nil
+		s.outputSeen = false
+		return
+	}
+	u := mapAppServerTokenUsage(*notif)
+	if u == nil {
+		return
+	}
+	u.ObservedAt = time.Now()
+	// Last is one model call. Total spans the thread, including resumed history.
+	total := notif.TokenUsage.Total.OutputTokens
+	if total > 0 && total >= u.OutputTokens {
+		if !s.outputSeen {
+			s.outputBase = total - u.OutputTokens
+			s.outputSeen = true
+		}
+		if total >= s.outputBase {
+			u.TurnOutputTokens = total - s.outputBase
+		}
+	}
+	s.context = u
 }
 
 func (s *appServerSession) Send(prompt string, messageID string, images []core.ImageAttachment, files []core.FileAttachment) error {
@@ -1170,6 +1195,16 @@ func (s *appServerSession) GetContextUsage() *core.ContextUsage {
 	return s.cachedContextUsage()
 }
 
+// Thread notifications are observations, never inputs to the next turn/start.
+func (s *appServerSession) ReportedSettingsSince(start time.Time) (string, string) {
+	s.runtimeMu.RLock()
+	defer s.runtimeMu.RUnlock()
+	if s.reportedAt.Before(start) {
+		return "", ""
+	}
+	return s.reportedModel, s.reportedEffort
+}
+
 func (s *appServerSession) Alive() bool {
 	return s.alive.Load()
 }
@@ -1400,6 +1435,18 @@ func (s *appServerSession) handleNotification(method string, paramsRaw json.RawM
 			}
 		}
 
+	case "thread/settings/updated":
+		var notif struct {
+			ThreadID string                         `json:"threadId"`
+			Settings struct{ Model, Effort string } `json:"threadSettings"`
+		}
+		if json.Unmarshal(paramsRaw, &notif) == nil && notif.ThreadID != "" && notif.ThreadID == s.CurrentSessionID() {
+			s.runtimeMu.Lock()
+			s.reportedModel, s.reportedEffort = notif.Settings.Model, notif.Settings.Effort
+			s.reportedAt = time.Now()
+			s.runtimeMu.Unlock()
+		}
+
 	case "thread/status/changed":
 		// Thread status has neither a turn ID nor a terminal outcome. An idle
 		// notification may precede the final items or a failed turn/completed,
@@ -1416,7 +1463,7 @@ func (s *appServerSession) handleNotification(method string, paramsRaw json.RawM
 	case "thread/tokenUsage/updated":
 		var notif appServerThreadTokenUsageNotification
 		if err := json.Unmarshal(paramsRaw, &notif); err == nil && s.acceptsTurnNotification(method, notif.ThreadID, notif.TurnID) {
-			s.storeContextUsage(mapAppServerTokenUsage(notif))
+			s.storeContextUsage(&notif)
 		}
 
 	case "error":

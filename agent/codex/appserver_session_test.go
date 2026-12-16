@@ -19,6 +19,38 @@ import (
 	"github.com/chenhg5/cc-connect/core"
 )
 
+func TestRichThreadSettingsAndTurnTokens(t *testing.T) {
+	s := &appServerSession{effort: "max"}
+	s.threadID.Store("parent")
+	start := time.Now()
+	s.handleNotification("thread/settings/updated", []byte(`{"threadId":"parent","threadSettings":{"model":"m","effort":"none"}}`))
+	s.handleNotification("thread/settings/updated", []byte(`{"threadId":"child","threadSettings":{"model":"other","effort":"low"}}`))
+	if m, v := s.ReportedSettingsSince(start); m != "m" || v != "none" || s.GetReasoningEffort() != "max" {
+		t.Fatalf("model=%q effort=%q requested=%q", m, v, s.GetReasoningEffort())
+	}
+	if m, v := s.ReportedSettingsSince(time.Now().Add(time.Second)); m != "" || v != "" {
+		t.Fatal("settings crossed turn boundary")
+	}
+	var n appServerThreadTokenUsageNotification
+	n.TokenUsage.ModelContextWindow = 200000
+	n.TokenUsage.Last.OutputTokens = 10
+	n.TokenUsage.Total.OutputTokens = 5010
+	s.storeContextUsage(&n)
+	n.TokenUsage.Total.OutputTokens = 5040
+	n.TokenUsage.Last.OutputTokens = 30
+	s.storeContextUsage(&n)
+	s.storeContextUsage(&n)
+	if u := s.GetContextUsage(); u == nil || u.TurnOutputTokens != 40 {
+		t.Fatalf("duplicate or historical output: %+v", u)
+	}
+	s.storeContextUsage(nil)
+	n.TokenUsage.Total.OutputTokens = 5070
+	s.storeContextUsage(&n)
+	if u := s.GetContextUsage(); u == nil || u.TurnOutputTokens != 30 {
+		t.Fatalf("next turn: %+v", u)
+	}
+}
+
 func TestAppServerSession_ApplyThreadRuntimeState(t *testing.T) {
 	s := &appServerSession{}
 	effort := "xhigh"

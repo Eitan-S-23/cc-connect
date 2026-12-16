@@ -620,6 +620,7 @@ func (cs *copilotSession) addContextUsage(inputTokens, outputTokens int) {
 		cs.contextUsage = &core.ContextUsage{}
 	}
 	cs.contextUsage.OutputTokens += outputTokens
+	cs.contextUsage.ObservedAt = time.Now()
 	cs.contextUsage.InputTokens += inputTokens
 	cs.contextUsage.TotalTokens = cs.contextUsage.InputTokens + cs.contextUsage.OutputTokens
 	cs.contextUsage.UsedTokens = cs.contextUsage.TotalTokens

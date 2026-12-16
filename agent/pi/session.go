@@ -1094,6 +1094,7 @@ func (s *piSession) handleAgentEnd(raw map[string]any) {
 		}
 
 		usage := &core.ContextUsage{
+			ObservedAt:               time.Now(),
 			UsedTokens:               used,
 			TotalTokens:              total,
 			InputTokens:              input,

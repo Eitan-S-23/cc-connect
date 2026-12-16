@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/chenhg5/cc-connect/core"
 )
@@ -185,6 +186,7 @@ func (s *agyTurnStream) terminal() core.Event {
 			e.InputTokens, e.OutputTokens, e.CacheReadInputTokens = usage.Input, usage.Output, usage.CacheRead
 			e.CacheCreationInputTokens = usage.CacheWrite
 			s.session.usage = &core.ContextUsage{
+				ObservedAt: time.Now(), TurnOutputTokens: usage.Output,
 				InputTokens: usage.Input, OutputTokens: usage.Output,
 				CachedInputTokens: usage.CacheRead, CacheCreationInputTokens: usage.CacheWrite,
 				ReasoningOutputTokens: usage.Thinking, TotalTokens: usage.Total,

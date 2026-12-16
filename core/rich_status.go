@@ -1,0 +1,201 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+)
+
+const richRefreshInterval = 3 * time.Second
+
+type richStatusStreamer interface {
+	StreamRichStatus(context.Context, any, string) error
+}
+
+// Only the foreground event loop owns this snapshot. Never re-read mutable
+// project defaults after a provider/model switch or a queued message.
+type richTurnStatus struct {
+	engine                       *Engine
+	session                      AgentSession
+	start, refreshed             time.Time
+	provider, model, effort, dir string
+	usage                        *ContextUsage
+	cached                       string
+	sampleAt                     time.Time
+	sampleOutput                 int
+	rate                         float64
+}
+
+func (e *Engine) newRichStatus(mode string, start time.Time, agent Agent, session AgentSession, chat *Session, dir string) *richTurnStatus {
+	if mode != "rich" || !e.replyFooterEnabled {
+		return nil
+	}
+	r := &richTurnStatus{engine: e, session: session, start: start}
+	if e.showWorkdirIndicator {
+		r.dir = replyFooterWorkDir(session, agent, dir)
+	}
+	if !e.showContextIndicator {
+		return r
+	}
+	r.model = replyFooterModel(nil, agent)
+	r.effort = replyFooterReasoningEffort(nil, agent)
+	if _, ok := agent.(ThreadProviderSwitcher); ok && chat != nil {
+		r.provider = chat.GetActiveProvider()
+	}
+	if r.provider == "" {
+		if sw, ok := agent.(ProviderSwitcher); ok {
+			if p := sw.GetActiveProvider(); p != nil {
+				r.provider = p.Name
+			}
+		}
+	}
+	r.provider = strings.TrimSpace(r.provider)
+	if strings.ContainsAny(r.provider, "/<>[]\r\n") || strings.HasPrefix(strings.ToLower(r.provider), "www.") {
+		r.provider = ""
+	}
+	return r
+}
+
+func (r *richTurnStatus) identity() string {
+	var parts []string
+	if r.provider != "" {
+		parts = append(parts, r.engine.i18n.Tf(MsgRichProvider, r.provider))
+	}
+	model, effort := r.model, r.effort
+	var currentModel, currentEffort string
+	if cached, ok := r.session.(interface{ CachedTurnSettings() (string, string) }); ok {
+		currentModel, currentEffort = cached.CachedTurnSettings()
+	} else {
+		currentModel = replyFooterModel(r.session, nil)
+		currentEffort = replyFooterReasoningEffort(r.session, nil)
+	}
+	if currentModel != "" {
+		model = currentModel
+	}
+	if currentEffort != "" {
+		effort = currentEffort
+	}
+	var reported string
+	if reporter, ok := r.session.(interface {
+		ReportedSettingsSince(time.Time) (string, string)
+	}); ok {
+		m, v := reporter.ReportedSettingsSince(r.start)
+		if m != "" {
+			model = m
+		}
+		reported = v
+	}
+	if model != "" {
+		parts = append(parts, model)
+	}
+	if reported != "" {
+		if effort != "" && reported != effort {
+			reported = effort + " → " + reported
+		}
+		parts = append(parts, reported)
+	} else if effort != "" {
+		parts = append(parts, r.engine.i18n.Tf(MsgRichEffort, effort))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func (r *richTurnStatus) metrics(now time.Time, live bool, output int) string {
+	if sample := replyFooterSessionContextUsage(r.session); sample != nil && (sample.ObservedAt.IsZero() || !sample.ObservedAt.Before(r.start)) {
+		u := *sample
+		r.usage = &u
+	}
+	if r.usage == nil && output <= 0 {
+		return ""
+	}
+	var u ContextUsage
+	if r.usage != nil {
+		u = *r.usage
+	}
+	if output <= 0 {
+		output = u.TurnOutputTokens
+	}
+	if output > 0 {
+		u.OutputTokens = output
+	}
+	line := "out " + formatStatusTokenCount(output)
+	if r.usage != nil {
+		line = buildClaudeStatusLineFooter("", "", &u)
+	}
+	if u.UsedTokens > 0 && u.ContextWindow > 0 {
+		line += fmt.Sprintf(" (%s/%s)", formatStatusTokenCount(u.UsedTokens), formatStatusTokenCount(u.ContextWindow))
+	}
+	if output <= 0 {
+		return line
+	}
+	if !live {
+		if elapsed := now.Sub(r.start).Seconds(); elapsed > 0 {
+			line += " · " + r.engine.i18n.Tf(MsgRichAverage, float64(output)/elapsed)
+		}
+		return line
+	}
+	// A thread total or a last-call output alone cannot establish a generation rate.
+	if u.ObservedAt.After(r.sampleAt) {
+		r.rate = 0
+		if !r.sampleAt.IsZero() && output > r.sampleOutput {
+			r.rate = float64(output-r.sampleOutput) / u.ObservedAt.Sub(r.sampleAt).Seconds()
+		}
+		r.sampleAt, r.sampleOutput = u.ObservedAt, output
+	}
+	if r.rate > 0 && now.Sub(r.sampleAt) < 2*richRefreshInterval {
+		line += fmt.Sprintf(" · %.1f TPS", r.rate)
+	}
+	return line
+}
+
+func (r *richTurnStatus) render(now time.Time, live bool, failure MsgKey, output int) string {
+	if r == nil {
+		return ""
+	}
+	e := r.engine
+	if live && !r.refreshed.IsZero() && now.Sub(r.refreshed) < richRefreshInterval {
+		return r.cached
+	}
+	lines := []string{formatElapsed(now.Sub(r.start), live, e.i18n.currentLang())}
+	if failure != "" {
+		lines = append([]string{e.i18n.T(failure)}, lines...)
+	}
+	if e.showContextIndicator {
+		if id := r.identity(); id != "" {
+			lines = append(lines, id)
+		}
+		if metrics := r.metrics(now, live, output); metrics != "" {
+			lines = append(lines, metrics)
+		}
+	}
+	if !live && r.dir != "" {
+		lines = append(lines, r.dir)
+	}
+	if live {
+		lines = append(lines, e.updatedTimeFooter(r.start, now))
+		r.refreshed, r.cached = now, strings.Join(lines, "\n")
+		return r.cached
+	}
+	if failure != "" {
+		lines = append(lines, e.i18n.Tf(MsgRichEnded, now.In(e.completionLocation()).Format("2006-01-02 15:04:05 (UTC-07:00)")))
+	} else {
+		lines = append(lines, e.completionTimeFooter(now))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (r *richTurnStatus) live() string { return r.render(time.Now(), true, "", 0) }
+
+func (r *richTurnStatus) refresh(p Platform, handle any) {
+	streamer, ok := p.(richStatusStreamer)
+	if !ok || handle == nil || time.Since(r.refreshed) < richRefreshInterval {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.engine.ctx, time.Second)
+	defer cancel()
+	if err := streamer.StreamRichStatus(ctx, handle, r.live()); err != nil && !errors.Is(err, ErrNotSupported) && !errors.Is(err, ErrPreviewUpdateSkipped) {
+		slog.Debug("rich status refresh failed", "error", err)
+	}
+}

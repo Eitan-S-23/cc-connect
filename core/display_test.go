@@ -57,22 +57,23 @@ func TestRichCompletionTimeFixedAcrossRefreshAndMidnight(t *testing.T) {
 	e.SetReplyFooterEnabled(true)
 	end := time.Date(2026, 12, 5, 16, 0, 5, 0, time.UTC)
 	start := end.Add(-83 * time.Second)
-	first := e.composeCompletedRichStatusFooter(start, end, nil, nil, "")
+	r := e.newRichStatus("rich", start, nil, nil, nil, "")
+	first := r.render(end, false, "", 0)
 	if !strings.Contains(first, "Elapsed 1m 23s") || !strings.HasSuffix(first, "Completed at: 2026-12-06 00:00:05 (UTC+08:00)") {
 		t.Fatalf("incorrect elapsed/timezone: %q", first)
 	}
-	if got := e.composeCompletedRichStatusFooter(start, end, nil, nil, ""); got != first {
+	if got := r.render(end, false, "", 0); got != first {
 		t.Fatalf("refresh changed completion: %q", got)
 	}
 	e.display.CompletionLocation = time.UTC
 	if !strings.Contains(e.completionTimeFooter(end), "2026-12-05 16:00:05 (UTC+00:00)") {
 		t.Fatal("configured timezone not applied")
 	}
-	if got := e.composeRichStatusFooterAt(true, start, end, nil, nil, ""); !strings.HasPrefix(got, "Last updated:") || strings.Contains(got, "Completed at:") {
+	if got := r.render(end, true, "", 0); !strings.Contains(got, "Last updated:") || strings.Contains(got, "Completed at:") {
 		t.Fatal("streaming timestamp missing or advertised completion")
 	}
 	e.SetReplyFooterEnabled(false)
-	if got := e.composeCompletedRichStatusFooter(start, end, nil, nil, ""); got != "" {
+	if got := e.newRichStatus("rich", start, nil, nil, nil, "").render(end, false, "", 0); got != "" {
 		t.Fatal("footer disabled but timestamp still visible")
 	}
 }

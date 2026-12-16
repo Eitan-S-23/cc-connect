@@ -649,6 +649,10 @@ type ContextUsageReporter interface {
 
 // ContextUsage describes runtime context consumption for the active session.
 type ContextUsage struct {
+	// ObservedAt distinguishes fresh samples from a previous turn on a reused session.
+	ObservedAt time.Time `json:"-"`
+	// TurnOutputTokens is a verified per-turn count, independent of the last context snapshot.
+	TurnOutputTokens int `json:"-"`
 	// UsedTokens is the current token load to compare against ContextWindow when
 	// computing remaining context capacity for the next turn.
 	UsedTokens int

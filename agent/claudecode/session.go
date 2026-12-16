@@ -716,6 +716,7 @@ func (cs *claudeSession) handleAssistant(raw map[string]any) {
 				prevOutput = cs.lastUsage.OutputTokens
 			}
 			cs.lastUsage = &core.ContextUsage{
+				ObservedAt:               time.Now(),
 				UsedTokens:               used,
 				TotalTokens:              used + prevOutput,
 				InputTokens:              input,
@@ -876,6 +877,7 @@ func (cs *claudeSession) handleResult(raw map[string]any) {
 		cs.usageMu.Lock()
 		if cs.lastUsage != nil {
 			cs.lastUsage.OutputTokens = outputTokens
+			cs.lastUsage.TurnOutputTokens = outputTokens
 			cs.lastUsage.TotalTokens = cs.lastUsage.UsedTokens + outputTokens
 		}
 		cs.usageMu.Unlock()
@@ -1012,6 +1014,13 @@ func (cs *claudeSession) handleControlRequest(raw map[string]any) {
 // Files are saved to local temp files and referenced in the text prompt
 // so Claude Code can read them with its built-in tools.
 func (cs *claudeSession) Send(prompt string, messageID string, images []core.ImageAttachment, files []core.FileAttachment) (sendErr error) {
+	cs.usageMu.Lock()
+	if cs.lastUsage != nil {
+		cs.lastUsage.OutputTokens = 0
+		cs.lastUsage.TurnOutputTokens = 0
+		cs.lastUsage.TotalTokens = cs.lastUsage.UsedTokens
+	}
+	cs.usageMu.Unlock()
 	cs.BeginRetryWork()
 	defer cs.EndRetryWork()
 	cs.StartRetryTurn()
