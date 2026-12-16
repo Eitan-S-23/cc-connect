@@ -34,7 +34,11 @@ func TestSumConcurrentAndReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = open()
-	defer s.Close()
+	defer func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	rows, err = s.Query("", "2026-12-16", "one")
 	if err != nil || len(rows) != 1 || rows[k].Turns != 41 || rows[k].Failures != 1 {
 		t.Fatal(rows, err)

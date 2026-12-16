@@ -180,7 +180,7 @@ func (s *Store) flush() (err error) {
 	return tx.Commit()
 }
 
-func (s *Store) Query(first, last, project string) (map[Key]Stats, error) {
+func (s *Store) Query(first, last, project string) (result map[Key]Stats, err error) {
 	if err := s.flush(); err != nil {
 		return nil, err
 	}
@@ -188,7 +188,7 @@ func (s *Store) Query(first, last, project string) (map[Key]Stats, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { err = errors.Join(err, rows.Close()) }()
 	out := make(map[Key]Stats)
 	for rows.Next() {
 		var k Key
