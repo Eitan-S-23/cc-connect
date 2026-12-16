@@ -78,7 +78,8 @@ func (cs *codexSession) PrepareRetry(ctx context.Context) error {
 	return waitRetryReady(ctx, func() bool {
 		cs.cmdMu.Lock()
 		defer cs.cmdMu.Unlock()
-		return len(cs.cmds) == 0
+		// runTurn removes the process before draining output and releasing the turn.
+		return len(cs.cmds) == 0 && !cs.turnInFlight.Load()
 	})
 }
 

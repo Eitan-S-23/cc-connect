@@ -65,6 +65,26 @@ func TestCodexAutoRetryBufferedAssistantProgress(t *testing.T) {
 	}
 }
 
+func TestCodexAutoRetryWaitsForTurnCleanupAfterProcessExit(t *testing.T) {
+	s := &codexSession{ctx: context.Background()}
+	if err := s.beginTurn(); err != nil {
+		t.Fatal(err)
+	}
+	defer s.wg.Done()
+	// runTurn removes the command before emitting the failure and releasing the turn.
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	defer cancel()
+	if err := s.PrepareRetry(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("retry permitted before endTurn: %v", err)
+	}
+	s.endTurn()
+	ready, stop := context.WithTimeout(context.Background(), time.Second)
+	defer stop()
+	if err := s.PrepareRetry(ready); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCodexAutoRetryWaitsForFailedProcess(t *testing.T) {
 	s := &codexSession{cmds: map[*exec.Cmd]struct{}{new(exec.Cmd): {}}}
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
