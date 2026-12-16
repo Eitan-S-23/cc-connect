@@ -24,6 +24,7 @@ type richTurnStatus struct {
 	provider, model, effort, dir string
 	usage                        *ContextUsage
 	cached                       string
+	estimate                     string
 	sampleAt                     time.Time
 	sampleOutput                 int
 	rate                         float64
@@ -63,6 +64,9 @@ func (r *richTurnStatus) identity() string {
 	var parts []string
 	if r.provider != "" {
 		parts = append(parts, r.engine.i18n.Tf(MsgRichProvider, r.provider))
+	}
+	if r.usage == nil && r.estimate != "" {
+		parts = append(parts, r.estimate)
 	}
 	model, effort := r.model, r.effort
 	var currentModel, currentEffort string
@@ -163,10 +167,11 @@ func (r *richTurnStatus) render(now time.Time, live bool, failure MsgKey, output
 		lines = append([]string{e.i18n.T(failure)}, lines...)
 	}
 	if e.showContextIndicator {
+		metrics := r.metrics(now, live, output)
 		if id := r.identity(); id != "" {
 			lines = append(lines, id)
 		}
-		if metrics := r.metrics(now, live, output); metrics != "" {
+		if metrics != "" {
 			lines = append(lines, metrics)
 		}
 	}

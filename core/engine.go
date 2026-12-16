@@ -6723,6 +6723,13 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			// through BuildRichCard, so re-appending the legacy footer here
 			// would double-print model/ctx/workdir into the card body.
 			var statusFooter string
+			if hasRichCard && richStatus != nil && e.showContextIndicator {
+				if sdkPlausible {
+					richStatus.estimate = contextIndicatorText(event.InputTokens)
+				} else if selfPct > 0 {
+					richStatus.estimate = fmt.Sprintf("[ctx: ~%d%%]", selfPct)
+				}
+			}
 			if !isSilent && !hasRichCard {
 				footerContext := replyFooterContextText(replyFooterSessionContextUsage(state.agentSession), e.i18n)
 				if e.showContextIndicator {
