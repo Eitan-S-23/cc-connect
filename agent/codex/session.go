@@ -521,7 +521,7 @@ func (cs *codexSession) handleEvent(raw map[string]any) {
 		cs.markTurnCompleted()
 		cs.refreshContextUsageFromRollout()
 		cs.flushPendingAsText()
-		evt := core.Event{Type: core.EventResult, SessionID: cs.CurrentSessionID(), Done: true}
+		evt := core.Event{Type: core.EventResult, SessionID: cs.CurrentSessionID(), Done: true, TurnUsage: execMeter(raw)}
 		select {
 		case cs.events <- evt:
 		case <-cs.ctx.Done():
@@ -538,7 +538,7 @@ func (cs *codexSession) handleEvent(raw map[string]any) {
 			errMsg = "turn failed (no details)"
 		}
 		slog.Warn("codexSession: turn failed", "error", errMsg)
-		evt := core.Event{Type: core.EventError, Error: fmt.Errorf("%s", errMsg)}
+		evt := core.Event{Type: core.EventError, Error: fmt.Errorf("%s", errMsg), TurnUsage: execMeter(raw)}
 		select {
 		case cs.events <- evt:
 		case <-cs.ctx.Done():

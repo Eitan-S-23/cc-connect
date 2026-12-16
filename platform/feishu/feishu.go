@@ -5206,11 +5206,11 @@ func (p *Platform) StreamRichCardTextWithStatus(ctx context.Context, previewHand
 	if h.finished {
 		return core.ErrPreviewUpdateSkipped
 	}
-	if err := p.streamRichElementLocked(ctx, h, richCardMainTextElementID, fullText); err != nil {
+	if err := p.updateRichElementLocked(ctx, h, richCardMainTextElementID, fullText); err != nil {
 		return err
 	}
 	if status != nil {
-		return p.streamRichElementLocked(ctx, h, "rich_update_time", status(time.Now()))
+		return p.updateRichElementLocked(ctx, h, richCardStatusElementID, status(time.Now()))
 	}
 	return nil
 }
@@ -5228,46 +5228,59 @@ func (p *Platform) StreamRichStatus(ctx context.Context, handle any, footer stri
 	if h.cardID == "" {
 		return core.ErrNotSupported
 	}
-	return p.streamRichElementLocked(ctx, h, "rich_update_time", sanitizeCardMarkdownForCard(footer))
+	return p.updateRichElementLocked(ctx, h, richCardStatusElementID, footer)
 }
 
-func (p *Platform) streamRichElementLocked(ctx context.Context, h *feishuPreviewHandle, elementID, text string) error {
-	h.sequence++
-	apiPath := fmt.Sprintf("/open-apis/cardkit/v1/cards/%s/elements/%s/content",
-		h.cardID, elementID)
-	body := map[string]any{
-		"content":  text,
-		"sequence": h.sequence,
+func (p *Platform) updateRichElementLocked(ctx context.Context, h *feishuPreviewHandle, elementID, text string) error {
+	apiPath := fmt.Sprintf("/open-apis/cardkit/v1/cards/%s/elements/%s", h.cardID, elementID)
+	operation := "stream rich card text"
+	request := (*lark.Client).Put
+	body := make(map[string]any, 2)
+	if elementID == richCardStatusElementID {
+		// Elapsed time changes at the start of every frame. A streaming PUT
+		// would replay the entire footer, temporarily hiding its last lines.
+		partial, err := json.Marshal(map[string]string{"content": sanitizeCardMarkdownForCard(text)})
+		if err != nil {
+			return fmt.Errorf("%s: encode rich card status: %w", p.tag(), err)
+		}
+		operation = "patch rich card status"
+		request = (*lark.Client).Patch
+		body["partial_element"] = string(partial)
+	} else {
+		apiPath += "/content"
+		body["content"] = text
 	}
+	h.sequence++
+	body["sequence"] = h.sequence
 
 	var apiResp *larkcore.ApiResp
-	if err := p.withFreshTenantAccessTokenRetry(ctx, "stream rich card text", func(client *lark.Client, options ...larkcore.RequestOptionFunc) error {
+	if err := p.withFreshTenantAccessTokenRetry(ctx, operation, func(client *lark.Client, options ...larkcore.RequestOptionFunc) error {
 		var err error
-		apiResp, err = client.Put(ctx, apiPath, body, larkcore.AccessTokenTypeTenant, options...)
+		apiResp, err = request(client, ctx, apiPath, body, larkcore.AccessTokenTypeTenant, options...)
 		return err
 	}); err != nil {
-		return fmt.Errorf("%s: stream rich card text: %w", p.tag(), err)
+		return fmt.Errorf("%s: %s: %w", p.tag(), operation, err)
 	}
 	if apiResp == nil {
-		return fmt.Errorf("%s: stream rich card text: empty response", p.tag())
+		return fmt.Errorf("%s: %s: empty response", p.tag(), operation)
 	}
 	if apiResp.StatusCode == http.StatusTooManyRequests {
 		return core.ErrPreviewUpdateSkipped
 	}
 	if apiResp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s: stream rich card text: HTTP status %d", p.tag(), apiResp.StatusCode)
+		return fmt.Errorf("%s: %s: HTTP status %d", p.tag(), operation, apiResp.StatusCode)
 	}
 	var resp struct {
 		Code int    `json:"code"`
 		Msg  string `json:"msg"`
 	}
 	if err := json.Unmarshal(apiResp.RawBody, &resp); err != nil {
-		return fmt.Errorf("%s: stream rich card text: parse response: %w", p.tag(), err)
+		return fmt.Errorf("%s: %s: parse response: %w", p.tag(), operation, err)
 	}
 	if resp.Code != 0 {
-		err := classifyFeishuCardAPIError("stream rich card text", resp.Code, resp.Msg)
+		err := classifyFeishuCardAPIError(operation, resp.Code, resp.Msg)
 		if errors.Is(err, errFeishuCardRateLimited) {
-			slog.Debug(p.tag()+": stream rich card text rate limited; skipping frame", "code", resp.Code)
+			slog.Debug(p.tag()+": "+operation+" rate limited; skipping frame", "code", resp.Code)
 			return core.ErrPreviewUpdateSkipped
 		}
 		return fmt.Errorf("%s: %w", p.tag(), err)
@@ -5833,6 +5846,7 @@ func classifyFeishuCardAPIError(api string, code int, msg string) error {
 // targets card elements by this id (PUT /open-apis/cardkit/v1/cards/{card_id}/elements/{element_id}/content).
 // Hardcoded because each rich card has exactly one streaming-text element.
 const richCardMainTextElementID = "main_text"
+const richCardStatusElementID = "rich_update_time"
 
 type toolSanitizer string
 
@@ -7198,8 +7212,8 @@ func buildRichCardJSONBytes(status core.CardStatus, steps []core.ToolStep, markd
 			})
 		}
 		if streaming && len(footerElements) > 0 {
-			footerElements[len(footerElements)-1]["element_id"] = "rich_update_time"
-			footerElements[len(footerElements)-1]["text_align"] = "right"
+			footerElements[0]["element_id"] = richCardStatusElementID
+			footerElements[0]["text_align"] = "left"
 		}
 	}
 

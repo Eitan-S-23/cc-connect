@@ -78,6 +78,7 @@ type piSession struct {
 	thinkingMu  sync.Mutex
 	modelsCW    map[string]int // cached from ~/.pi/agent/models.json
 	usageMu     sync.Mutex
+	turnUsage   *core.TurnUsage
 	lastUsage   *core.ContextUsage
 
 	// pendingErr buffers the most recent assistant errorMessage. Pi
@@ -428,6 +429,7 @@ func (s *piSession) sendJSON(prompt string, atFiles []string) error {
 	if err != nil && (stderrBuf.Len() > 0 || !s.terminalFailure) {
 		slog.Error("piSession: process error", "cmd", s.cmd, "error", err, "stderr", stderrBuf.String())
 		evt := core.Event{Type: core.EventError, Error: fmt.Errorf("pi: %s: %w", strings.TrimSpace(stderrBuf.String()), err)}
+		evt.TurnUsage = s.takeTurnUsage()
 		select {
 		case s.events <- evt:
 		case <-s.ctx.Done():
@@ -439,6 +441,7 @@ func (s *piSession) sendJSON(prompt string, atFiles []string) error {
 	// agent_end handler normally flushes pendingErr already).
 	if s.pendingErr != "" {
 		errEvt := core.Event{Type: core.EventError, Error: fmt.Errorf("%s", s.pendingErr)}
+		errEvt.TurnUsage = s.takeTurnUsage()
 		s.pendingErr = ""
 		select {
 		case s.events <- errEvt:
@@ -447,6 +450,7 @@ func (s *piSession) sendJSON(prompt string, atFiles []string) error {
 	}
 	sid := s.CurrentSessionID()
 	evt := core.Event{Type: core.EventResult, SessionID: sid, Done: true, Synthetic: failed}
+	evt.TurnUsage = s.takeTurnUsage()
 	select {
 	case s.events <- evt:
 	case <-s.ctx.Done():
@@ -632,6 +636,7 @@ func (s *piSession) handleEvent(raw map[string]any) {
 			// Turn is really over and the last assistant message failed:
 			// surface the deferred error before closing the turn.
 			evt := core.Event{Type: core.EventError, Error: fmt.Errorf("%s", s.pendingErr)}
+			evt.TurnUsage = s.takeTurnUsage()
 			s.pendingErr = ""
 			select {
 			case s.events <- evt:
@@ -643,6 +648,7 @@ func (s *piSession) handleEvent(raw map[string]any) {
 			// on process exit to emit EventResult.
 			sid := s.CurrentSessionID()
 			evt := core.Event{Type: core.EventResult, SessionID: sid, Done: true, Synthetic: failed}
+			evt.TurnUsage = s.takeTurnUsage()
 			select {
 			case s.events <- evt:
 			case <-s.ctx.Done():
@@ -1017,6 +1023,31 @@ func (s *piSession) handleMessageEnd(raw map[string]any) {
 		}
 
 	case "assistant":
+		if rawUsage, ok := msg["usage"].(map[string]any); ok {
+			in, hasIn := rawUsage["input"].(float64)
+			out, hasOut := rawUsage["output"].(float64)
+			read, hasRead := rawUsage["cacheRead"].(float64)
+			write, hasWrite := rawUsage["cacheWrite"].(float64)
+			if hasIn && hasOut {
+				if s.turnUsage == nil {
+					s.turnUsage = &core.TurnUsage{Reasoning: -1}
+				}
+				u := s.turnUsage
+				u.Calls++
+				u.Input += int(in + read + write)
+				u.Output += int(out)
+				if hasRead && u.Read >= 0 {
+					u.Read += int(read)
+				} else {
+					u.Read = -1
+				}
+				if hasWrite && u.Write >= 0 {
+					u.Write += int(write)
+				} else {
+					u.Write = -1
+				}
+			}
+		}
 		if errMsg, ok := msg["errorMessage"].(string); ok && errMsg != "" {
 			// Defer surfacing: Pi may auto-retry this turn (announced
 			// via agent_end.willRetry). The buffered error is flushed
@@ -1031,6 +1062,7 @@ func (s *piSession) handleMessageEnd(raw map[string]any) {
 	}
 }
 
+func (s *piSession) takeTurnUsage() *core.TurnUsage { u := s.turnUsage; s.turnUsage = nil; return u }
 func extractToolResult(msg map[string]any) string {
 	content, _ := msg["content"].([]any)
 	for _, c := range content {

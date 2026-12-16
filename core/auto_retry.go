@@ -360,8 +360,12 @@ func (e *Engine) processInteractiveEvents(state *interactiveState, session *Sess
 	state.mu.Lock()
 	as := state.agentSession
 	setup := state.activeSetup
+	agent := state.agent
 	state.mu.Unlock()
 	policy, supported := as.(RateLimitRetrySession)
+	var accounting sumTurn
+	accounting.begin(e, agent, as, session, turnStart)
+	defer accounting.finish()
 	var r *autoRetryRun
 	if supported && setup == nil {
 		r = e.beginAutoRetry(sessionKey, session, sessions)
@@ -381,7 +385,7 @@ func (e *Engine) processInteractiveEvents(state *interactiveState, session *Sess
 		if r != nil {
 			buffered, r.completed = r.completed, nil
 		}
-		err := e.processInteractiveAttempt(state, session, sessions, sessionKey, msgID, turnStart, stopTyping, sendDone, replyCtx, r, lockGen, buffered, turn)
+		err := e.processInteractiveAttempt(state, session, sessions, sessionKey, msgID, turnStart, stopTyping, sendDone, replyCtx, r, lockGen, buffered, &accounting, turn)
 		if r == nil || !e.waitAutoRetry(r, state, session, sessions, as, policy, err) {
 			if err == nil {
 				err = fmt.Errorf("%s", e.i18n.T(MsgRelayLiveInterrupted))
@@ -401,5 +405,6 @@ func (e *Engine) processInteractiveEvents(state *interactiveState, session *Sess
 		replyCtx = state.replyCtx
 		state.mu.Unlock()
 		sendDone, msgID, turnStart, stopTyping = next, "", time.Now(), nil
+		accounting.retry(turnStart)
 	}
 }

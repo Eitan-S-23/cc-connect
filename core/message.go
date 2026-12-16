@@ -491,6 +491,7 @@ type UserQuestionOption struct {
 
 // Event represents a single piece of agent output streamed back to the engine.
 type Event struct {
+	TurnUsage                *TurnUsage // Normalized attempt totals on terminal events only.
 	Type                     EventType
 	Content                  string
 	ToolName                 string         // populated for EventToolUse, EventPermissionRequest

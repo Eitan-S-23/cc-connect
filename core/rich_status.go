@@ -43,21 +43,27 @@ func (e *Engine) newRichStatus(mode string, start time.Time, agent Agent, sessio
 	}
 	r.model = replyFooterModel(nil, agent)
 	r.effort = replyFooterReasoningEffort(nil, agent)
+	r.provider = turnProvider(agent, chat)
+	return r
+}
+
+func turnProvider(agent Agent, chat *Session) string {
+	var provider string
 	if _, ok := agent.(ThreadProviderSwitcher); ok && chat != nil {
-		r.provider = chat.GetActiveProvider()
+		provider = chat.GetActiveProvider()
 	}
-	if r.provider == "" {
+	if provider == "" {
 		if sw, ok := agent.(ProviderSwitcher); ok {
 			if p := sw.GetActiveProvider(); p != nil {
-				r.provider = p.Name
+				provider = p.Name
 			}
 		}
 	}
-	r.provider = strings.TrimSpace(r.provider)
-	if strings.ContainsAny(r.provider, "/<>[]\r\n") || strings.HasPrefix(strings.ToLower(r.provider), "www.") {
-		r.provider = ""
+	provider = strings.TrimSpace(provider)
+	if strings.ContainsAny(provider, "/<>[]\r\n") || strings.HasPrefix(strings.ToLower(provider), "www.") {
+		return ""
 	}
-	return r
+	return provider
 }
 
 func (r *richTurnStatus) identity() string {
@@ -101,7 +107,7 @@ func (r *richTurnStatus) identity() string {
 		}
 		parts = append(parts, reported)
 	} else if effort != "" {
-		parts = append(parts, r.engine.i18n.Tf(MsgRichEffort, effort))
+		parts = append(parts, effort)
 	}
 	return strings.Join(parts, " · ")
 }
@@ -127,6 +133,7 @@ func (r *richTurnStatus) metrics(now time.Time, live bool, output int) string {
 	line := "out " + formatStatusTokenCount(output)
 	if r.usage != nil {
 		line = buildClaudeStatusLineFooter("", "", &u)
+		line = strings.Replace(line, " · ctx ", "\nctx ", 1)
 	}
 	if u.UsedTokens > 0 && u.ContextWindow > 0 {
 		line += fmt.Sprintf(" (%s/%s)", formatStatusTokenCount(u.UsedTokens), formatStatusTokenCount(u.ContextWindow))
@@ -162,7 +169,7 @@ func (r *richTurnStatus) render(now time.Time, live bool, failure MsgKey, output
 	if live && !r.refreshed.IsZero() && now.Sub(r.refreshed) < richRefreshInterval {
 		return r.cached
 	}
-	lines := []string{formatElapsed(now.Sub(r.start), live, e.i18n.currentLang())}
+	lines := []string{formatElapsed(now.Sub(r.start), live, e.i18n.CurrentLang())}
 	if failure != "" {
 		lines = append([]string{e.i18n.T(failure)}, lines...)
 	}
@@ -175,7 +182,7 @@ func (r *richTurnStatus) render(now time.Time, live bool, failure MsgKey, output
 			lines = append(lines, metrics)
 		}
 	}
-	if !live && r.dir != "" {
+	if r.dir != "" {
 		lines = append(lines, r.dir)
 	}
 	if live {

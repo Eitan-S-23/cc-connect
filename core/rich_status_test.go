@@ -24,6 +24,24 @@ func (p *richStatusProbe) StreamRichStatus(_ context.Context, _ any, text string
 	return nil
 }
 
+func TestRichLiveDirectoryAndShortEffort(t *testing.T) {
+	e := newNotifyTestEngine(t, "bot")
+	e.SetReplyFooterEnabled(true)
+	e.SetShowContextIndicator(true)
+	e.SetShowWorkdirIndicator(true)
+	s := newControllableSession("session")
+	s.model = "sample"
+	s.reasoningEffort = "high"
+	got := e.newRichStatus("rich", time.Now(), nil, s, nil, "/work/demo").live()
+	if !strings.Contains(got, "sample · high") || !strings.Contains(got, "demo") || strings.Contains(got, "Requested") {
+		t.Fatal(got)
+	}
+	e.SetShowWorkdirIndicator(false)
+	if strings.Contains(e.newRichStatus("rich", time.Now(), nil, s, nil, "/work/demo").live(), "demo") {
+		t.Fatal("workdir visible")
+	}
+}
+
 func TestRichRefreshUsesSingleStatusUpdate(t *testing.T) {
 	e := newNotifyTestEngine(t, "bot")
 	e.SetReplyFooterEnabled(true)
@@ -34,6 +52,23 @@ func TestRichRefreshUsesSingleStatusUpdate(t *testing.T) {
 	r.refresh(p, "active")
 	if len(p.updates) != 1 || !strings.Contains(p.updates[0], "Last updated:") {
 		t.Fatal(p.updates)
+	}
+}
+
+func TestRichLiveFooterRetainsCacheBetweenSamples(t *testing.T) {
+	e := newNotifyTestEngine(t, "bot")
+	e.SetReplyFooterEnabled(true)
+	e.SetShowContextIndicator(true)
+	start := time.Now()
+	s := newControllableSession("test")
+	s.contextUsage = &ContextUsage{ObservedAt: start, CachedInputTokens: 20, CacheCreationInputTokens: 5}
+	r := e.newRichStatus("rich", start, nil, s, nil, "")
+	for i := 0; i < 3; i++ {
+		footer := r.render(start.Add(time.Duration(i)*richRefreshInterval), true, "", 0)
+		if !strings.Contains(footer, "cw 5 cr 20") || !strings.Contains(footer, "Last updated:") {
+			t.Fatalf("frame %d lost status: %s", i, footer)
+		}
+		s.contextUsage = nil
 	}
 }
 

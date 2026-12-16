@@ -52,6 +52,7 @@ type claudeSession struct {
 
 	// usageMu guards lastUsage. Populated from the most recent result event.
 	usageMu   sync.Mutex
+	callIDs   map[string]struct{}
 	lastUsage *core.ContextUsage
 
 	// gracefulStopTimeout is how long Close() waits for a clean exit
@@ -688,6 +689,14 @@ func (cs *claudeSession) handleAssistant(raw map[string]any) {
 	if !ok {
 		return
 	}
+	if id, _ := msg["id"].(string); id != "" {
+		cs.usageMu.Lock()
+		if cs.callIDs == nil {
+			cs.callIDs = make(map[string]struct{})
+		}
+		cs.callIDs[id] = struct{}{}
+		cs.usageMu.Unlock()
+	}
 
 	// Capture per-sub-call input/cache values to drive the reply footer's
 	// "ctx N%". Each tool-using turn produces several API sub-calls (one
@@ -893,6 +902,31 @@ func (cs *claudeSession) handleResult(raw map[string]any) {
 		CacheCreationInputTokens: cacheCreationTokens,
 		CacheReadInputTokens:     cacheReadTokens,
 	}
+	if !isCompaction {
+		cs.usageMu.Lock()
+		calls := len(cs.callIDs)
+		cs.callIDs = nil
+		cs.usageMu.Unlock()
+		if calls == 0 {
+			calls = -1
+		}
+		u := &core.TurnUsage{Input: -1, Output: -1, Read: -1, Write: -1, Reasoning: -1, Calls: calls}
+		if usage, ok := raw["usage"].(map[string]any); ok {
+			if _, ok := usage["input_tokens"]; ok {
+				u.Input = inputTokens + cacheCreationTokens + cacheReadTokens
+			}
+			if _, ok := usage["output_tokens"]; ok {
+				u.Output = outputTokens
+			}
+			if _, ok := usage["cache_read_input_tokens"]; ok {
+				u.Read = cacheReadTokens
+			}
+			if _, ok := usage["cache_creation_input_tokens"]; ok {
+				u.Write = cacheCreationTokens
+			}
+		}
+		evt.TurnUsage = u
+	}
 	isError, _ := raw["is_error"].(bool)
 	subtype := resultSubtype(raw)
 	if !isCompaction && (isError || subtype == "error" || strings.HasPrefix(subtype, "error_")) {
@@ -1015,6 +1049,7 @@ func (cs *claudeSession) handleControlRequest(raw map[string]any) {
 // so Claude Code can read them with its built-in tools.
 func (cs *claudeSession) Send(prompt string, messageID string, images []core.ImageAttachment, files []core.FileAttachment) (sendErr error) {
 	cs.usageMu.Lock()
+	cs.callIDs = nil
 	if cs.lastUsage != nil {
 		cs.lastUsage.OutputTokens = 0
 		cs.lastUsage.TurnOutputTokens = 0

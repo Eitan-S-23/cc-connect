@@ -23,21 +23,22 @@ import (
 // JSON-RPC 2.0 over Content-Length framed stdio.
 type copilotSession struct {
 	core.RetrySupport
-	turnFailure  error // read-loop owned; only session.idle is terminal
-	messageDelta bool
-	cmd          *exec.Cmd
-	rpc          *rpcClient
-	reader       *lspReader
-	events       chan core.Event
-	sessionID    atomic.Value // stores string - Copilot session ID
-	mode         string       // permission mode
-	model        string
-	provider     *copilotWireProviderConfig
-	workDir      string
-	ctx          context.Context
-	cancel       context.CancelFunc
-	done         chan struct{}
-	alive        atomic.Bool
+	turnFailure               error // read-loop owned; only session.idle is terminal
+	usageEvents, messageUsage *core.TurnUsage
+	messageDelta              bool
+	cmd                       *exec.Cmd
+	rpc                       *rpcClient
+	reader                    *lspReader
+	events                    chan core.Event
+	sessionID                 atomic.Value // stores string - Copilot session ID
+	mode                      string       // permission mode
+	model                     string
+	provider                  *copilotWireProviderConfig
+	workDir                   string
+	ctx                       context.Context
+	cancel                    context.CancelFunc
+	done                      chan struct{}
+	alive                     atomic.Bool
 
 	// autoApprove is set when mode == "bypassPermissions"
 	autoApprove atomic.Bool
@@ -430,6 +431,7 @@ func (cs *copilotSession) handleSessionEvent(params json.RawMessage) {
 		cs.messageDelta = false
 		usage := copilotEventUsage(evt.Event.Data)
 		if len(evt.Event.Data) > 0 {
+			addTurnUsage(&cs.messageUsage, usage)
 			cs.addContextUsage(usage.inputTokens, usage.outputTokens)
 
 			e := core.Event{
@@ -446,6 +448,7 @@ func (cs *copilotSession) handleSessionEvent(params json.RawMessage) {
 
 	case "assistant.usage":
 		usage := copilotEventUsage(evt.Event.Data)
+		addTurnUsage(&cs.usageEvents, usage)
 		cs.addContextUsage(usage.inputTokens, usage.outputTokens)
 
 	case "permission.requested":
@@ -472,6 +475,11 @@ func (cs *copilotSession) handleSessionEvent(params json.RawMessage) {
 		defer cs.EndRetryWork()
 		cs.FinishRetryTurn()
 		result := core.Event{Type: core.EventResult, Done: true, SessionID: cs.CurrentSessionID()}
+		result.TurnUsage = cs.usageEvents
+		if result.TurnUsage == nil {
+			result.TurnUsage = cs.messageUsage
+		}
+		cs.usageEvents, cs.messageUsage = nil, nil
 		if cs.turnFailure != nil {
 			result.Type, result.Error = core.EventError, cs.turnFailure
 		}
@@ -565,6 +573,17 @@ func copilotEventText(raw json.RawMessage) string {
 		}
 	}
 	return ""
+}
+
+func addTurnUsage(dst **core.TurnUsage, u copilotUsage) {
+	if u.inputTokens+u.outputTokens <= 0 {
+		return
+	}
+	if *dst == nil {
+		*dst = &core.TurnUsage{Read: -1, Write: -1, Reasoning: -1, Calls: -1}
+	}
+	(*dst).Input += u.inputTokens
+	(*dst).Output += u.outputTokens
 }
 
 type copilotUsage struct {

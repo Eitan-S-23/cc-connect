@@ -25,6 +25,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/chenhg5/cc-connect/internal/sumstore"
 )
 
 const maxPlatformMessageLen = 4000
@@ -509,6 +511,7 @@ type Engine struct {
 	attentionNotifyMu   sync.RWMutex
 	references          ReferenceRenderCfg
 	relayManager        *RelayManager
+	sumStore            *sumstore.Store
 	eventIdleTimeout    time.Duration
 	maxTurnTime         time.Duration // absolute wall-clock cap per turn (0 = disabled)
 	staleLockBreakAfter time.Duration
@@ -2647,7 +2650,12 @@ func (e *Engine) initPlatformCapabilities(p Platform) {
 		nav.SetCardNavigationHandler(e.handleCardNav)
 	}
 	if nav, ok := p.(AuthenticatedCardNavigable); ok {
-		nav.SetAuthenticatedCardNavigationHandler(e.handleAuthenticatedCardNav)
+		nav.SetAuthenticatedCardNavigationHandler(func(action, key, user string) *Card {
+			if args, ok := strings.CutPrefix(action, "act:/sum "); ok {
+				return e.sumCard(p.Name(), user, strings.Fields(args), true)
+			}
+			return e.handleAuthenticatedCardNav(action, key, user)
+		})
 	}
 }
 
@@ -4252,6 +4260,9 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 	defer stopRecallMonitor()
 
 	if state.agentSession == nil {
+		if e.sumStore != nil {
+			e.sumStore.Record(time.Now(), sumstore.Key{Project: e.name, Agent: e.agent.Name()}, sumstore.Stats{Turns: 1, Failures: 1})
+		}
 		message := e.i18n.T(MsgFailedToStartAgentSession)
 		if state.startError != nil {
 			message += "\n" + e.i18n.Tf(MsgError, state.startError)
@@ -5606,7 +5617,7 @@ var agentErrorHandlers = []agentErrorHandler{
 	{"Session not found", MsgSessionNotFound},
 }
 
-func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Session, sessions *SessionManager, sessionKey string, msgID string, turnStart time.Time, stopTypingFn func(), sendDone <-chan error, replyCtx any, retry *autoRetryRun, lockGen uint64, bufferedEvents []Event, turns ...*relayTurn) (retryErr error) {
+func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Session, sessions *SessionManager, sessionKey string, msgID string, turnStart time.Time, stopTypingFn func(), sendDone <-chan error, replyCtx any, retry *autoRetryRun, lockGen uint64, bufferedEvents []Event, accounting *sumTurn, turns ...*relayTurn) (retryErr error) {
 	var turn *relayTurn
 	if len(turns) > 0 {
 		turn = turns[0]
@@ -5957,6 +5968,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			attention.failure = MsgAttentionStopped
 		}
 		retry.observe(event)
+		accounting.observe(event)
 
 		// main codebase has no per-session quiet flag; pr309 referenced
 		// sessionQuiet which we drop. e.display.ThinkingMessages /
@@ -6933,6 +6945,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			// before auto-compress can return through a separate event loop.
 			richFinished = true
 			attention.finish(true, isSilent)
+			accounting.finish()
 			relayDelivered = true
 			if turn != nil {
 				turn.targetDelivery(true)
@@ -7068,6 +7081,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				segmentStart = 0
 				toolCount = 0
 				turnStart = time.Now()
+				accounting.begin(e, replyAgent, state.agentSession, session, turnStart)
 				attention = e.newAttentionTurn(state, queued.replyCtx, turnStart)
 				attention.trackWorkCard(queued.platform, func() any { return cardMessageID })
 				firstEventLogged = false
@@ -7484,6 +7498,7 @@ var builtinCommands = []struct {
 	{[]string{"current"}, "current"},
 	{[]string{"status"}, "status"},
 	{[]string{"usage", "quota"}, "usage"},
+	{[]string{"sum"}, "sum"},
 	{[]string{"history"}, "history"},
 	{[]string{"allow"}, "allow"},
 	{[]string{"model"}, "model"},
@@ -7725,6 +7740,9 @@ func (e *Engine) handleCommand(p Platform, msg *Message, raw string) bool {
 		e.cmdStatus(p, msg)
 	case "usage":
 		e.cmdUsage(p, msg)
+	case "sum":
+		_, interactive := p.(AuthenticatedCardNavigable)
+		e.replyWithCard(p, msg.ReplyCtx, e.sumCard(p.Name(), msg.UserID, args, interactive && supportsCards(p)))
 	case "history":
 		e.cmdHistory(p, msg, args)
 	case "allow":
@@ -10618,6 +10636,7 @@ func helpCardGroups() []helpCardGroup {
 				{command: "/status", action: "nav:/status"},
 				{command: "/doctor", action: "nav:/doctor"},
 				{command: "/usage", action: "cmd:/usage"},
+				{command: "/sum", action: "cmd:/sum"},
 				{command: "/config", action: "nav:/config"},
 				{command: "/display", action: "nav:/display"},
 				{command: "/bind", action: "cmd:/bind"},

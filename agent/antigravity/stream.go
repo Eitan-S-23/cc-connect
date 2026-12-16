@@ -185,6 +185,11 @@ func (s *agyTurnStream) terminal() core.Event {
 		if usage := s.result.Usage; usage != nil {
 			e.InputTokens, e.OutputTokens, e.CacheReadInputTokens = usage.Input, usage.Output, usage.CacheRead
 			e.CacheCreationInputTokens = usage.CacheWrite
+			input := usage.Input
+			if usage.Total > 0 && usage.Total == input+usage.CacheRead+usage.CacheWrite+usage.Output {
+				input += usage.CacheRead + usage.CacheWrite
+			}
+			e.TurnUsage = &core.TurnUsage{Input: input, Output: usage.Output, Read: usage.CacheRead, Write: usage.CacheWrite, Reasoning: usage.Thinking, Calls: -1}
 			s.session.usage = &core.ContextUsage{
 				ObservedAt: time.Now(), TurnOutputTokens: usage.Output,
 				InputTokens: usage.Input, OutputTokens: usage.Output,

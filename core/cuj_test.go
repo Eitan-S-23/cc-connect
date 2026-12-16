@@ -3075,6 +3075,29 @@ func TestCUJ_AN1_QueuedFailureAndRecoveryMentionsEachSender(t *testing.T) {
 
 // User asks for the list, refreshes it, sees it again, then experiences a
 // provider failure. All responses travel through the platform-facing entrypoint.
+func TestCUJ_Sum1_QueryScopeAndQuota(t *testing.T) {
+	e, p, a := newRefreshTestEngine(t)
+	setupSum(t, e)
+	var turn sumTurn
+	turn.begin(e, a, nil, nil, time.Now())
+	turn.observe(Event{Type: EventResult, Done: true, TurnUsage: &TurnUsage{Input: 110, Output: 13}})
+	turn.finish()
+	send := func(id, command string) string {
+		before := len(p.getSent())
+		e.ReceiveMessage(p, &Message{Platform: "plain", SessionKey: "plain:owner", UserID: "owner", MessageID: id, ReplyCtx: "ctx", Content: command})
+		return strings.Join(p.getSent()[before:], "\n")
+	}
+	if got := send("all", "/sum all"); !strings.Contains(got, "Tokens 123") {
+		t.Fatal(got)
+	}
+	if got := send("filter", "/sum all missing-agent"); !strings.Contains(got, "No recorded turns") {
+		t.Fatal(got)
+	}
+	if got := send("quota", "/usage"); !strings.Contains(got, "/usage") {
+		t.Fatal(got)
+	}
+}
+
 func TestCUJ_M1_ModelRefreshPersistsAndFailureKeepsList(t *testing.T) {
 	e, p, a := newRefreshTestEngine(t)
 	send := func(id, content string) {

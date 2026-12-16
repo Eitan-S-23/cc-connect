@@ -22,6 +22,7 @@ import (
 	"github.com/chenhg5/cc-connect/config"
 	"github.com/chenhg5/cc-connect/core"
 	"github.com/chenhg5/cc-connect/daemon"
+	"github.com/chenhg5/cc-connect/internal/sumstore"
 	// Agent and platform imports are in separate plugin_*.go files
 	// controlled by build tags. See Makefile for selective compilation.
 )
@@ -394,6 +395,10 @@ func main() {
 	}
 
 	engines := make([]*core.Engine, 0, len(cfg.Projects))
+	usageStore, usageErr := sumstore.Open(cfg.DataDir, config.EffectiveCompletionLocation(cfg, nil))
+	if usageErr != nil {
+		slog.Warn("daily usage statistics unavailable", "error", usageErr)
+	}
 	effectiveWorkDirs := make([]string, 0, len(cfg.Projects))
 
 	for _, proj := range cfg.Projects {
@@ -473,6 +478,7 @@ func main() {
 		engine.SetBaseWorkDir(workDir)
 		engine.SetProjectStateStore(projectState)
 		engine.SetDataDir(cfg.DataDir)
+		engine.SetSumStore(usageStore)
 
 		// Wire multi-workspace mode
 		if proj.Mode == "multi-workspace" {
@@ -1458,6 +1464,11 @@ waitForShutdown:
 	for _, e := range engines {
 		if err := e.Stop(); err != nil {
 			slog.Error("shutdown error", "error", err)
+		}
+	}
+	if usageStore != nil {
+		if err := usageStore.Close(); err != nil {
+			slog.Error("daily usage shutdown", "error", err)
 		}
 	}
 	if logCloser != nil {

@@ -15,6 +15,31 @@ import (
 	lark "github.com/larksuite/oapi-sdk-go/v3"
 )
 
+const liveFooter = "Elapsed 3s\nProvider test\nin 30 cw 5 cr 20\nLast updated: 01:02:04"
+
+func TestRichLiveFooterLeftAligned(t *testing.T) {
+	for _, status := range []core.CardStatus{core.CardStatusThinking, core.CardStatusWorking} {
+		var card struct {
+			Body struct{ Elements []map[string]any }
+		}
+		if err := json.Unmarshal([]byte(buildRichCard(status, "", nil, "body", true, liveFooter)), &card); err != nil {
+			t.Fatal(err)
+		}
+		found := 0
+		for _, element := range card.Body.Elements {
+			if element["element_id"] == "rich_update_time" {
+				found++
+				if element["text_align"] != "left" || element["content"] != liveFooter {
+					t.Errorf("unexpected live footer: %v", element)
+				}
+			}
+		}
+		if found != 1 {
+			t.Fatalf("got %d live footers", found)
+		}
+	}
+}
+
 func TestRichStreamTimestampFollowsSuccessfulContentAndStopsAtFinal(t *testing.T) {
 	var mu sync.Mutex
 	var paths []string
@@ -27,6 +52,23 @@ func TestRichStreamTimestampFollowsSuccessfulContentAndStopsAtFinal(t *testing.T
 		}
 		mu.Lock()
 		paths = append(paths, r.URL.Path)
+		var request struct {
+			Sequence int
+			Partial  string `json:"partial_element"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Sequence != len(paths) {
+			t.Errorf("unexpected card sequence %d for request %d: %v", request.Sequence, len(paths), err)
+		}
+		if strings.Contains(r.URL.Path, "rich_update_time") {
+			var patch map[string]string
+			if r.Method != http.MethodPatch || r.URL.Path != "/open-apis/cardkit/v1/cards/fixture/elements/rich_update_time" || json.Unmarshal([]byte(request.Partial), &patch) != nil {
+				t.Errorf("expected a non-streaming footer patch, got %s %s %q", r.Method, r.URL.Path, request.Partial)
+			} else if len(paths) == 4 && patch["content"] != liveFooter {
+				t.Errorf("incomplete footer: %v", patch)
+			}
+		} else if len(paths) <= 2 && (r.Method != http.MethodPut || !strings.HasSuffix(r.URL.Path, "/main_text/content")) {
+			t.Errorf("body no longer streams: %s %s", r.Method, r.URL.Path)
+		}
 		code := 0
 		if rateLimited {
 			code = 99991400
@@ -54,7 +96,7 @@ func TestRichStreamTimestampFollowsSuccessfulContentAndStopsAtFinal(t *testing.T
 		t.Fatal("successful content did not update timestamp")
 	}
 	mu.Unlock()
-	if err := p.StreamRichStatus(context.Background(), h, "provider\nctx 5%"); err != nil {
+	if err := p.StreamRichStatus(context.Background(), h, liveFooter); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()

@@ -229,6 +229,7 @@ type appServerSession struct {
 	context                       *core.ContextUsage
 	outputBase                    int
 	outputSeen                    bool
+	daily                         codexTurnMeter
 	reportedModel, reportedEffort string
 	reportedAt                    time.Time
 }
@@ -572,8 +573,10 @@ func (s *appServerSession) storeContextUsage(notif *appServerThreadTokenUsageNot
 	if notif == nil {
 		s.context = nil
 		s.outputSeen = false
+		s.daily = codexTurnMeter{}
 		return
 	}
+	s.daily.observe(*notif)
 	u := mapAppServerTokenUsage(*notif)
 	if u == nil {
 		return
@@ -1896,7 +1899,7 @@ func (s *appServerSession) completeTurn() {
 	s.turnRevision++
 	s.stateMu.Unlock()
 	s.flushPendingAsText()
-	s.emit(core.Event{Type: core.EventResult, SessionID: s.CurrentSessionID(), Done: true})
+	s.emit(core.Event{Type: core.EventResult, SessionID: s.CurrentSessionID(), Done: true, TurnUsage: s.takeMeter()})
 }
 
 func (s *appServerSession) failTurn(err error) bool {
@@ -1972,7 +1975,7 @@ func (s *appServerSession) emitError(err error) {
 	if err == nil {
 		return
 	}
-	s.emit(core.Event{Type: core.EventError, Error: err})
+	s.emit(core.Event{Type: core.EventError, Error: err, TurnUsage: s.takeMeter()})
 }
 
 func (s *appServerSession) rejectPending(err error) {
