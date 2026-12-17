@@ -105,31 +105,36 @@ func writeCountingModelsBin(t *testing.T, countPath, gatePath string, lines []st
 	})
 }
 
-func waitForModelsInPersistentCache(t *testing.T, cachePath string, want []string) {
+func waitForModelRefresh(t *testing.T, a *Agent) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		cache, err := loadOpencodePersistentModelCache(cachePath)
-		if err == nil && cache != nil && len(cache.Models) == len(want) {
-			match := true
-			for i, model := range cache.Models {
-				if model.Name != want[i] {
-					match = false
-					break
-				}
-			}
-			if match {
-				return
-			}
-		}
-		time.Sleep(10 * time.Millisecond)
+	// Polling the file can block the writer's atomic rename on Windows.
+	done := make(chan struct{})
+	go func() {
+		a.refreshWg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("background model refresh did not finish")
 	}
+}
 
+func checkRefreshedModelCache(t *testing.T, a *Agent, cachePath string, want []string) {
+	t.Helper()
+	waitForModelRefresh(t, a)
 	cache, err := loadOpencodePersistentModelCache(cachePath)
 	if err != nil {
 		t.Fatalf("loadOpencodePersistentModelCache(%q) error = %v", cachePath, err)
 	}
-	t.Fatalf("persistent cache models = %v, want %v", cache, want)
+	if cache == nil || len(cache.Models) != len(want) {
+		t.Fatalf("persistent cache models = %v, want %v", cache, want)
+	}
+	for i, model := range cache.Models {
+		if model.Name != want[i] {
+			t.Fatalf("persistent cache model %d = %q, want %q", i, model.Name, want[i])
+		}
+	}
 }
 
 func waitForFileContent(t *testing.T, path, want string) {
@@ -701,9 +706,11 @@ func TestAvailableModels_BackgroundRefreshUpdatesDiskCache(t *testing.T) {
 		t.Fatalf("os.WriteFile(%q) error = %v", gatePath, err)
 	}
 
-	waitForModelsInPersistentCache(t, cachePath, []string{"fresh/model", "second/model"})
+	a := agent.(*Agent)
+	checkRefreshedModelCache(t, a, cachePath, []string{"fresh/model", "second/model"})
 
 	got = switcher.AvailableModels(context.Background())
+	waitForModelRefresh(t, a)
 	if len(got) != 2 || got[0].Name != "fresh/model" || got[1].Name != "second/model" {
 		t.Fatalf("AvailableModels() after refresh = %v, want refreshed cache", got)
 	}
@@ -735,6 +742,7 @@ func TestAvailableModels_BackgroundRefreshFailurePreservesCache(t *testing.T) {
 		t.Fatalf("os.WriteFile(%q) error = %v", gatePath, err)
 	}
 	waitForFileContent(t, countPath, "1")
+	waitForModelRefresh(t, a)
 
 	cache, err := loadOpencodePersistentModelCache(cachePath)
 	if err != nil {
@@ -777,7 +785,7 @@ func TestAvailableModels_BackgroundRefreshSingleFlight(t *testing.T) {
 	if err := os.WriteFile(gatePath, []byte("ok"), 0o644); err != nil {
 		t.Fatalf("os.WriteFile(%q) error = %v", gatePath, err)
 	}
-	waitForModelsInPersistentCache(t, cachePath, []string{"fresh/model"})
+	checkRefreshedModelCache(t, a, cachePath, []string{"fresh/model"})
 	data, err := os.ReadFile(countPath)
 	if err != nil {
 		t.Fatalf("os.ReadFile(%q) error = %v", countPath, err)
@@ -817,7 +825,7 @@ func TestStartInitialModelRefresh_UsesCurrentProviderWiring(t *testing.T) {
 	if err := os.WriteFile(gatePath, []byte("ok"), 0o644); err != nil {
 		t.Fatalf("os.WriteFile(%q) error = %v", gatePath, err)
 	}
-	waitForModelsInPersistentCache(t, cachePath, []string{"provider/model"})
+	checkRefreshedModelCache(t, a, cachePath, []string{"provider/model"})
 }
 
 func TestStartInitialModelRefresh_PrewarmsColdStartCacheAfterProviderWiring(t *testing.T) {
@@ -854,7 +862,7 @@ func TestStartInitialModelRefresh_PrewarmsColdStartCacheAfterProviderWiring(t *t
 	if err := os.WriteFile(gatePath, []byte("ok"), 0o644); err != nil {
 		t.Fatalf("os.WriteFile(%q) error = %v", gatePath, err)
 	}
-	waitForModelsInPersistentCache(t, cachePath, []string{"provider/model"})
+	checkRefreshedModelCache(t, a, cachePath, []string{"provider/model"})
 }
 
 func TestAvailableModels_DiscoveryUsesProviderEnv(t *testing.T) {
@@ -970,7 +978,7 @@ func TestAvailableModels_BackgroundRefreshPersistsProviderKey(t *testing.T) {
 	if err := os.WriteFile(gatePath, []byte("ok"), 0o644); err != nil {
 		t.Fatalf("os.WriteFile(%q) error = %v", gatePath, err)
 	}
-	waitForModelsInPersistentCache(t, cachePath, []string{"fresh/model"})
+	checkRefreshedModelCache(t, a, cachePath, []string{"fresh/model"})
 	payload := readPersistentModelCachePayload(t, cachePath)
 	if payload["provider_key"] != providerAKey {
 		t.Fatalf("provider_key = %v, want %q", payload["provider_key"], providerAKey)
@@ -1009,7 +1017,7 @@ func TestAvailableModels_BackgroundRefreshUsesProviderSnapshot(t *testing.T) {
 	if err := os.WriteFile(gatePath, []byte("ok"), 0o644); err != nil {
 		t.Fatalf("os.WriteFile(%q) error = %v", gatePath, err)
 	}
-	waitForModelsInPersistentCache(t, cachePath, []string{"provider-a/model"})
+	checkRefreshedModelCache(t, a, cachePath, []string{"provider-a/model"})
 	payload := readPersistentModelCachePayload(t, cachePath)
 	if payload["provider_key"] != providerAKey {
 		t.Fatalf("provider_key after provider switch = %v, want %q snapshot", payload["provider_key"], providerAKey)
