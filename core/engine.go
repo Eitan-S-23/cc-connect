@@ -4213,12 +4213,13 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 
 	turnStart := time.Now()
 
-	e.i18n.DetectAndSet(msg.Content)
-	session.AddHistory("user", msg.Content)
-	// Persist user message immediately so crashes between user input and
-	// assistant reply don't lose it (the assistant-side Save below depends
-	// on the turn completing without a process crash).
-	sessions.Save()
+	if msg.relayFollowup == nil {
+		e.i18n.DetectAndSet(msg.Content)
+		// Persist user input before startup. Automatic results are recorded
+		// only once their current task state has been checked at dispatch.
+		session.AddHistory("user", msg.Content)
+		sessions.Save()
+	}
 
 	// Use the agent override when available (multi-workspace mode)
 	var agentOverride Agent
@@ -4262,6 +4263,9 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 	defer stopRecallMonitor()
 
 	if state.agentSession == nil {
+		if msg.relayFollowup != nil {
+			msg.relayFollowup(false)
+		}
 		if e.sumStore != nil {
 			e.sumStore.Record(time.Now(), sumstore.Key{Project: e.name, Agent: e.agent.Name()}, sumstore.Stats{Turns: 1, Failures: 1})
 		}
@@ -4337,6 +4341,17 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 		drainEvents(state.agentSession.Events())
 	}
 
+	if msg.relayFollowup != nil {
+		msg.Content = msg.relayFollowup(true)
+		if msg.Content == "" {
+			if !state.isStopped() && session.ownsTurn(lockGen) {
+				unlocked = e.drainPendingMessages(state, session, sessions, interactiveKey, lockGen)
+			}
+			return
+		}
+		session.AddHistory("user", msg.Content)
+		sessions.Save()
+	}
 	promptContent := e.buildSenderPrompt(msg.Content, msg.UserID, msg.UserName, msg.Platform, msg.SessionKey, msg.ChannelKey)
 	promptContent = session.withRecoveryContext(promptContent)
 
@@ -4355,9 +4370,6 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 		return
 	}
 	if msg.relaySetup != nil && !msg.relaySetup.valid(session, sessions) {
-		return
-	}
-	if msg.relayFollowup != nil && !msg.relayFollowup() {
 		return
 	}
 	sendDone := make(chan error, 1)

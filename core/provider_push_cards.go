@@ -288,11 +288,12 @@ func (e *Engine) renderPush(state providerManageFormState) *Card {
 		color = "red"
 	}
 	cb := NewCard().Title(title, color).Markdown(e.i18n.Tf("provider_push_summary", e.name, q.AgentType, q.Count, len(f.selected), len(f.rows)))
-	if q.Mode == providersync.Replace {
+	switch q.Mode {
+	case providersync.Replace:
 		cb.Markdown(e.i18n.T("provider_push_warn"))
-	} else if q.Mode == providersync.Edit {
+	case providersync.Edit:
 		cb.Markdown(e.i18n.T("provider_sync_help"))
-	} else {
+	default:
 		cb.Note(e.i18n.T("provider_push_skip"))
 	}
 	if f.newForm != nil {

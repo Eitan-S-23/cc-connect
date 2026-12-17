@@ -170,7 +170,7 @@ func (rm *RelayManager) resumeRelaySources(tasks []relaytask.Task) {
 		if !needsRelayWake(&t) || t.Terminal() && time.Since(t.Updated) < 250*time.Millisecond || t.SourceNode != rm.tasks.Node {
 			continue
 		}
-		if len(groups[t.SourceRoute]) < 8 {
+		if len(groups[t.SourceRoute]) < 8 && rm.sourceStillBound(&t) {
 			groups[t.SourceRoute] = append(groups[t.SourceRoute], t)
 		}
 	}
@@ -234,61 +234,55 @@ func (e *Engine) resumeRelayBatch(r relaytask.Route, group []relaytask.Task) {
 	if !ok {
 		return
 	}
-	var claimed []relaytask.Task
-	var prompts []string
+	var candidates []relaytask.Task
 	for _, t := range group {
-		if !rm.sourceStillBound(&t) || !current() {
-			continue
-		}
-		err := rm.tasks.Update(t.ID, func(fresh *relaytask.Task) error {
-			if !needsRelayWake(fresh) || fresh.State != t.State || fresh.QuestionID != t.QuestionID || fresh.SourceRoute != r {
-				return errors.New("relay: continuation already claimed")
-			}
-			if fresh.Terminal() {
-				fresh.Continuation = "requested"
-			} else {
-				fresh.QuestionNotified = t.QuestionID
-			}
-			return nil
-		})
-		if err != nil {
-			continue
-		}
-		claimed = append(claimed, t)
-		body := truncateRelay(relayResultText(&t), 12000/len(group))
-		if !t.Terminal() {
-			prompts = append(prompts, e.i18n.Tf("relay_question_prompt", body))
-		} else {
-			prompts = append(prompts, e.i18n.Tf("relay_continue_prompt", t.ID, body))
+		fresh, err := rm.tasks.Get(t.ID)
+		if err == nil && fresh.SourceRoute == r && needsRelayWake(fresh) {
+			candidates = append(candidates, *fresh)
 		}
 	}
-	if len(claimed) == 0 {
+	if len(candidates) == 0 || !current() {
 		s.UnlockWithoutUpdate(gen)
 		return
 	}
-	msg := &Message{Platform: r.Platform, SessionKey: r.Session, UserID: r.User, ReplyCtx: ctx, Content: strings.Join(prompts, "\n\n"), relayDepth: r.Depth + 1}
-	msg.relayFollowup = func() bool {
+	msg := &Message{Platform: r.Platform, SessionKey: r.Session, UserID: r.User, ReplyCtx: ctx, relayDepth: r.Depth + 1}
+	msg.relayFollowup = func(ready bool) string {
 		if !current() || !s.ownsTurn(gen) {
-			return false
+			return ""
 		}
-		for _, t := range claimed {
+		// The session lock serializes automatic wakes. Claim each result only
+		// at dispatch so a concurrent ack cannot discard the rest of the batch.
+		var prompts []string
+		for _, t := range candidates {
 			if !rm.sourceStillBound(&t) {
-				return false
+				continue
 			}
 			if err := rm.tasks.Update(t.ID, func(v *relaytask.Task) error {
-				if v.StopRequested || v.ModelRead || v.State != t.State || v.QuestionID != t.QuestionID {
+				if !needsRelayWake(v) || v.SourceRoute != r || v.State != t.State || v.QuestionID != t.QuestionID {
 					return errors.New("relay: follow-up no longer valid")
 				}
-				if t.Terminal() {
-					v.Continuation = "accepted"
+				if v.Terminal() {
+					// On startup failure leave the manual Continue action available
+					// without attempting to start the agent on every delivery tick.
+					if ready {
+						v.Continuation = "accepted"
+					}
 					v.ResumePending = false
+				} else {
+					v.QuestionNotified = v.QuestionID
 				}
 				return nil
-			}); err != nil {
-				return false
+			}); err != nil || !ready {
+				continue
+			}
+			body := truncateRelay(relayResultText(&t), 12000/len(candidates))
+			if t.Terminal() {
+				prompts = append(prompts, e.i18n.Tf("relay_continue_prompt", t.ID, body))
+			} else {
+				prompts = append(prompts, e.i18n.Tf("relay_question_prompt", body))
 			}
 		}
-		return true
+		return strings.Join(prompts, "\n\n")
 	}
 	e.ensureInteractiveStateForQueueing(key, p, ctx)
 	go e.processInteractiveMessageWith(p, msg, s, agent, sm, key, r.WorkDir, r.Session, gen)

@@ -423,13 +423,13 @@ type Message struct {
 	ChatName      string // human-readable chat/group name (optional)
 	Content       string
 	Form          *CardFormSubmission
-	Images        []ImageAttachment   // attached images (if any)
-	Files         []FileAttachment    // attached files (if any)
-	Audio         *AudioAttachment    // voice message (if any)
-	Location      *LocationAttachment // geographical location (if any)
-	ExtraContent  string              // platform-enriched content (e.g. location text, reply quote) prepended for the agent
-	OnAccepted    func()              // called once when the engine accepts this message for an agent turn
-	relayFollowup func() bool
+	Images        []ImageAttachment       // attached images (if any)
+	Files         []FileAttachment        // attached files (if any)
+	Audio         *AudioAttachment        // voice message (if any)
+	Location      *LocationAttachment     // geographical location (if any)
+	ExtraContent  string                  // platform-enriched content (e.g. location text, reply quote) prepended for the agent
+	OnAccepted    func()                  // called once when the engine accepts this message for an agent turn
+	relayFollowup func(ready bool) string // Recheck pending results after the source session starts.
 	relayDepth    int
 	relayTurn     *relayTurn          // immutable delegated execution identity
 	relaySetup    *relaySetupDelivery // internal current-conversation instruction receipt

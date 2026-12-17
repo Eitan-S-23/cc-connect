@@ -167,6 +167,8 @@ func TestRelayWakeRejectsChangedSourceOrStoppedTask(t *testing.T) {
 
 func TestRelayWakeCoalescesAndSkipsToolReturn(t *testing.T) {
 	f, src, s := relaySourceFixture(t)
+	gen, _ := s.TryLock()
+	defer s.Unlock(gen)
 	req := f.request()
 	req.Async = true
 	group := []relaytask.Task{}
@@ -188,6 +190,7 @@ func TestRelayWakeCoalescesAndSkipsToolReturn(t *testing.T) {
 		task.Updated = time.Now().Add(-time.Minute)
 		group = append(group, *task)
 	}
+	s.Unlock(gen)
 	f.rm.resumeRelaySources(group)
 	prompt := liveAwaitPrompt(t, src)
 	if !strings.Contains(prompt, "first result") || !strings.Contains(prompt, "second result") || strings.Contains(prompt, "synchronous result") {
@@ -198,5 +201,54 @@ func TestRelayWakeCoalescesAndSkipsToolReturn(t *testing.T) {
 	f.rm.resumeRelaySources(group)
 	if s.Busy() {
 		t.Fatal("stale snapshot re-admitted")
+	}
+}
+
+type relayWakeStartAgent struct {
+	*liveTestAgent
+	beforeStart func() error
+}
+
+func (a *relayWakeStartAgent) StartSession(ctx context.Context, id string) (AgentSession, error) {
+	if err := a.beforeStart(); err != nil {
+		return nil, err
+	}
+	return a.liveTestAgent.StartSession(ctx, id)
+}
+
+func TestRelayWakeRechecksBatchBeforeDispatch(t *testing.T) {
+	f, src, s := relaySourceFixture(t)
+	gen, _ := s.TryLock()
+	defer s.Unlock(gen)
+	var ids []string
+	f.a.agent = &relayWakeStartAgent{f.a.agent.(*liveTestAgent), func() error {
+		return f.rm.tasks.Update(ids[1], func(v *relaytask.Task) error { v.ModelRead = true; return nil })
+	}}
+	req := f.request()
+	req.Async = true
+	for _, body := range []string{"unread result", "already acknowledged"} {
+		v, err := f.rm.Send(context.Background(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, v.TaskID)
+		liveAwaitPrompt(t, f.as)
+		f.as.events <- Event{Type: EventResult, Content: body, Done: true}
+		liveWait(t, func() bool {
+			task, _ := f.rm.tasks.Get(v.TaskID)
+			return task.Terminal() && !f.b.sessions.GetOrCreateActive("test:b-chat:admin").Busy()
+		})
+	}
+	s.Unlock(gen)
+	prompt := liveAwaitPrompt(t, src)
+	if !strings.Contains(prompt, "unread result") || strings.Contains(prompt, "already acknowledged") {
+		t.Fatal(prompt)
+	}
+	src.events <- Event{Type: EventResult, Done: true, Content: "processed"}
+	liveWait(t, func() bool { return !s.Busy() })
+	for _, entry := range s.GetHistory(10) {
+		if strings.Contains(entry.Content, "already acknowledged") {
+			t.Fatal("stale result leaked into history")
+		}
 	}
 }

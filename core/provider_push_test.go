@@ -23,7 +23,11 @@ func runProviderPushJourney(t *testing.T) {
 	target, _, _ := providerFormEngine(t)
 	target.name = "second"
 	rm := NewRelayManager(t.TempDir())
-	defer rm.Close()
+	defer func() {
+		if err := rm.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	for _, a := range []*Engine{e, target} {
 		a.SetRelayManager(rm)
 		rm.RegisterEngine(a.name, a)
@@ -157,5 +161,31 @@ func TestProviderPushRetainsSelectionsAcrossPages(t *testing.T) {
 	}
 	if !f.update("push-clear", "") || f.update("push-preview", "") {
 		t.Fatal("empty selection accepted")
+	}
+}
+
+func TestProviderPushRefreshKeepsOnlyConfirmedTargets(t *testing.T) {
+	f := newLiveFixture(t)
+	f.setup()
+	rm := f.rm
+	if err := rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	owner := relaypeer.Owner{Project: "a", Platform: "test", User: "admin", Session: f.request().SessionKey}
+	rm.SetInstanceAdmins([]RelayInstanceAdmin{{Project: owner.Project, Platform: owner.Platform, User: owner.User}})
+	id := relaytask.NewID()
+	b := providerSyncBatch{ID: id, Owner: owner, State: "complete", Query: providersync.Query{Mode: providersync.Merge},
+		Targets: []providerSyncTarget{{Node: rm.tasks.Node, State: "unknown", Results: []providerSyncResult{{Project: "b", State: "unknown"}}}}}
+	if err := rm.tasks.SetMeta("provider_sync_out_"+id, b); err != nil {
+		t.Fatal(err)
+	}
+	// A timeout can leave the receiver with just its unfiltered preview.
+	in := providerSyncReceipt{ID: id, State: "ready", Query: b.Query, Results: []providerSyncResult{{Project: "b", State: "ready"}, {Project: "unselected", State: "ready"}}}
+	if err := rm.tasks.SetMeta("provider_sync_in_"+id, in); err != nil {
+		t.Fatal(err)
+	}
+	got, err := rm.refreshProviderSync(context.Background(), id, owner)
+	if err != nil || len(got.Targets) != 1 || len(got.Targets[0].Results) != 1 || got.Targets[0].Results[0].Project != "b" || got.Targets[0].Results[0].State != "unknown" {
+		t.Fatal("refresh expanded the selection or reported an unconfirmed result", got.Targets, err)
 	}
 }

@@ -484,7 +484,7 @@ func (rm *RelayManager) refreshProviderSync(ctx context.Context, id string, owne
 		if target.Node == rm.tasks.Node {
 			var receipt providerSyncReceipt
 			if rm.tasks.Meta("provider_sync_in_"+id, &receipt) == nil {
-				target.State, target.Results = receipt.State, receipt.Results
+				target.refreshResults(receipt.State, receipt.Results)
 			}
 		} else {
 			var reply providerSyncTarget
@@ -492,9 +492,23 @@ func (rm *RelayManager) refreshProviderSync(ctx context.Context, id string, owne
 			err := rm.peers.Call(callCtx, target.Node, "provider_sync_status", providerSyncWire{ID: id, Generation: target.Generation, Query: providersync.Query{Mode: batch.Query.Mode}}, &reply)
 			cancel()
 			if err == nil {
-				target.State, target.Results = reply.State, reply.Results
+				target.refreshResults(reply.State, reply.Results)
 			}
 		}
 	}
 	return batch, nil
+}
+
+func (t *providerSyncTarget) refreshResults(state string, results []providerSyncResult) {
+	// Before apply, the receiver still has the entire preview. Only a receipt
+	// for the confirmed projects can resolve an ambiguous delivery.
+	if state == "ready" || len(results) != len(t.Results) {
+		return
+	}
+	for i, row := range results {
+		if row.Project != t.Results[i].Project {
+			return
+		}
+	}
+	t.State, t.Results = state, results
 }
