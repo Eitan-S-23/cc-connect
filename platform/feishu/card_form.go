@@ -185,9 +185,14 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 		submission = &core.CardFormSubmission{ID: id, Values: values}
 	}
 	hasChatContext := event.Event.Context != nil && event.Event.Context.OpenChatID != ""
+	// Local creation also works with legacy forms that have no scope selector.
+	verifyChat := action == "cmd:/provider new submit" && values["sync"] != "" && values["sync"] != "local"
+	if privateCardCommand(action) {
+		verifyChat = true
+	}
 	dispatchRC := rc
 	go func() {
-		if privateCardCommand(action) || action == "cmd:/provider new submit" && values["sync"] != "" && values["sync"] != "local" {
+		if verifyChat {
 			if !hasChatContext {
 				done <- cardFormResult{message: i18n.T(core.MsgNativeFormChatUnverified)}
 				return

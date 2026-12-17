@@ -3,7 +3,9 @@ package feishu
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/chenhg5/cc-connect/core"
@@ -178,6 +180,36 @@ func TestRelayMenuAndPeerButtonsUpdateTheClickedCard(t *testing.T) {
 				t.Fatal("button did not replace original card", response, err)
 			}
 		})
+	}
+}
+
+func TestRelayPrivateChatProviderDistributionVerifiesScopeAfterRestart(t *testing.T) {
+	var lookups atomic.Int32
+	server := privateChatTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		lookups.Add(1)
+		writeJSON(t, w, map[string]any{"code": 0, "data": map[string]any{"chat_mode": "p2p"}})
+	})
+	for _, scope := range []string{"", "local", "pick", "instance", "all"} {
+		p := privateChatTestPlatform(t, server.URL)
+		before := lookups.Load()
+		event := privateChatTestEvent("cmd:/provider new submit")
+		event.Event.Action.Value["form_id"] = "new-form"
+		if scope != "" {
+			event.Event.Action.FormValue = map[string]any{"sync": scope}
+		}
+		wantPrivate := scope != "" && scope != "local"
+		var handled atomic.Bool
+		p.handler = func(received core.Platform, msg *core.Message) {
+			if msg.Form == nil || msg.Form.Values["sync"] != scope || p.IsPrivateChat(msg.ReplyCtx) != wantPrivate {
+				t.Error("incorrect verification or scope for provider form", scope)
+			}
+			handled.Store(true)
+			_ = received.Reply(context.Background(), msg.ReplyCtx, "handled")
+		}
+		response, err := p.onCardAction(event)
+		if err != nil || response == nil || !handled.Load() || (lookups.Load() > before) != wantPrivate {
+			t.Fatal("unexpected provider chat lookup", scope, err)
+		}
 	}
 }
 
