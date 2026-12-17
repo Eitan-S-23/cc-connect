@@ -266,6 +266,7 @@ func (rm *RelayManager) ListBoundBots(chatID, selfProject string) map[string]str
 
 // RelayRequest is the payload for a relay send.
 type RelayRequest struct {
+	Async      bool `json:"async,omitempty"`
 	composeID  string
 	From       string   `json:"from"`        // source project name
 	To         string   `json:"to"`          // target project name

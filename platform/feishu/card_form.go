@@ -125,6 +125,13 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 		values["token"], _ = event.Event.Action.FormValue["token"].(string)
 	}
 	if action == "cmd:/provider new submit" {
+		if v, exists := event.Event.Action.FormValue["sync"]; exists {
+			choice, ok := v.(string)
+			if !ok {
+				return invalid()
+			}
+			values["sync"] = choice
+		}
 		for _, name := range []string{"name", "base_url", "api_key", "model"} {
 			values[name], _ = event.Event.Action.FormValue[name].(string)
 		}
@@ -152,7 +159,7 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 		}
 		values["providers"] = strings.Join(tokens, ",")
 	}
-	if (strings.HasPrefix(action, "cmd:/relay ") || strings.HasPrefix(action, "cmd:/project ")) && core.IsNativeFormCommand(strings.TrimPrefix(action, "cmd:")) {
+	if (strings.HasPrefix(action, "cmd:/relay ") || strings.HasPrefix(action, "cmd:/project ") || strings.HasPrefix(action, "cmd:/provider manage push-")) && core.IsNativeFormCommand(strings.TrimPrefix(action, "cmd:")) {
 		for name, v := range event.Event.Action.FormValue {
 			if text, ok := v.(string); ok {
 				values[name] = text
@@ -180,7 +187,7 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 	hasChatContext := event.Event.Context != nil && event.Event.Context.OpenChatID != ""
 	dispatchRC := rc
 	go func() {
-		if privateCardCommand(action) {
+		if privateCardCommand(action) || action == "cmd:/provider new submit" && values["sync"] != "" && values["sync"] != "local" {
 			if !hasChatContext {
 				done <- cardFormResult{message: i18n.T(core.MsgNativeFormChatUnverified)}
 				return

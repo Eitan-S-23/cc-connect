@@ -97,6 +97,7 @@ type providerManageFormState struct {
 	selected []string          // selected provider Names for delete-confirm
 	syncID   string
 	syncKey  string // memory only; cleared on confirmation, cancellation or expiry
+	push     *providerPushForm
 }
 
 // SetProviderManageFuncs registers project-scoped persistence callbacks used by
@@ -228,6 +229,10 @@ func (e *Engine) cmdProviderManage(p Platform, msg *Message, args []string) {
 	}
 
 	switch action {
+	case "push", "push-force":
+		e.openPush(p, msg, scope, action, "")
+	case "push-next", "push-prev", "push-all", "push-clear", "push-preview", "push-back", "push-confirm", "push-page", "push-node":
+		e.advancePush(p, msg, scope, action)
 	case "":
 		e.openProviderManageMenu(p, msg, cb)
 	case "edit":
@@ -336,7 +341,7 @@ func (e *Engine) submitProviderManageEditSelect(p Platform, msg *Message, scope 
 }
 
 func (e *Engine) submitProviderManageEditSave(p Platform, msg *Message, scope providerImportScope, cb *providerManageCallbacks) {
-	if msg.Form != nil && msg.Form.Values["sync"] == "all" {
+	if msg.Form != nil && (msg.Form.Values["sync"] == "all" || msg.Form.Values["sync"] == "pick") {
 		e.previewProviderSync(p, msg, scope)
 		return
 	}
@@ -857,6 +862,7 @@ func (e *Engine) renderProviderManageEditForm(id string, snap *ProviderManageSna
 				Options: []CardSelectOption{
 					{Text: e.i18n.T("provider_sync_local"), Value: "local"},
 					{Text: e.i18n.T("provider_sync_all"), Value: "all"},
+					{Text: e.i18n.T("provider_push_pick"), Value: "pick"},
 				},
 			},
 		},

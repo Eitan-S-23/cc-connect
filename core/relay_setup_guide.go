@@ -72,6 +72,8 @@ Directory search: cc-connect relay share search --to TARGET --share SHARE --path
 Directory search covers up to 32 immediate regular files, not recursive descendants. Continue with the returned --manifest-id, --file-index and --start-line; check skipped_files. Line numbers start at 1. The manifest is a fixed captured collection with a capture window, not an atomic filesystem snapshot.
 For remote files always communicate TARGET + SHARE + relative path, or explicitly attach an input file. A D:\ path or /workspace path from the other machine is not a local path.
 Only when the user requests actual work: cc-connect relay send --to TARGET --message-file PATH
+For independent tasks, add --async. A late result resumes the original conversation when available. Do not resubmit on timeout. Check with cc-connect relay query TASK_ID.
+Answer a worker with cc-connect relay answer TASK_ID QUESTION_ID "answer". Use cc-connect relay steer TASK_ID "supplement" for supported active workers and cc-connect relay stop-tree TASK_ID for a requested cascade. Never use an answer as a tool approval.
 --message-file - accepts UTF-8 on stdin without shell quoting loss. Oversized text must be sent as an explicitly authorized input attachment; never silently truncate.
 Save the returned task ID. Query with cc-connect relay query TASK_ID; inspect the result before cc-connect relay ack TASK_ID. A timeout is not proof that a task was never accepted: query the original task before resubmitting.
 The receiving project can retrieve its full saved task with cc-connect relay received TASK_ID and its authorized inputs with cc-connect relay input --help. Source-only query authorization is not a reason to guess another source identity.

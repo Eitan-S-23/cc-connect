@@ -3172,6 +3172,10 @@ func TestCUJ_F6_ProviderNewFormValidateSaveAndSwitch(t *testing.T) {
 	runProviderFormJourney(t)
 }
 
+func TestCUJ_P3_ProviderCreateSelectedProjects(t *testing.T) {
+	runProviderPushJourney(t)
+}
+
 func TestCUJ_Relay2_LateCompletionNoticeDoesNotResumeModel(t *testing.T) {
 	f := newLiveFixture(t)
 	f.setup() // /bind here -> /relay on -> /bind b via ReceiveMessage

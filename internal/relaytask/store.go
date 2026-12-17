@@ -31,11 +31,17 @@ var (
 )
 
 type Route struct {
-	ComposeID string `json:"compose_id,omitempty"`
-	Project   string `json:"project,omitempty"` // Actual local project; never transmitted.
-	Platform  string `json:"platform"`
-	Session   string `json:"session"`
-	User      string `json:"user"`
+	Conversation string `json:"conversation,omitempty"`
+	Thread       string `json:"thread,omitempty"`
+	Activation   int64  `json:"activation,omitempty"`
+	WorkDir      string `json:"work_dir,omitempty"`
+	ParentID     string `json:"parent_id,omitempty"`
+	Depth        int    `json:"depth,omitempty"`
+	ComposeID    string `json:"compose_id,omitempty"`
+	Project      string `json:"project,omitempty"` // Actual local project; never transmitted.
+	Platform     string `json:"platform"`
+	Session      string `json:"session"`
+	User         string `json:"user"`
 }
 
 type File struct {
@@ -97,6 +103,14 @@ type Task struct {
 	ResultAcked        bool            `json:"result_acked"`
 	ModelRead          bool            `json:"model_read"`
 	Continuation       string          `json:"continuation,omitempty"`
+	ResumePending      bool            `json:"resume_pending,omitempty"`
+	StopRequested      bool            `json:"stop_requested,omitempty"`
+	Question           string          `json:"question,omitempty"`
+	QuestionID         string          `json:"question_id,omitempty"`
+	QuestionNotified   string          `json:"question_notified,omitempty"`
+	Answer             string          `json:"answer,omitempty"`
+	Questions          int             `json:"questions,omitempty"`
+	Reassigned         bool            `json:"reassigned,omitempty"`
 	ToolReturned       bool            `json:"tool_returned"`
 	Created            time.Time       `json:"created"`
 	Updated            time.Time       `json:"updated"`
@@ -472,6 +486,9 @@ func (s *Store) Finish(id, state, text, problem string, silent bool) error {
 		if t.Terminal() {
 			return nil
 		}
+		if t.State == "stop_requested" {
+			t.StopRequested = true
+		}
 		if t.State == "stop_requested" && state == "completed" {
 			state = "interrupted"
 			problem = "stop requested; execution outcome not confirmed"
@@ -535,6 +552,12 @@ func (s *Store) recover() error {
 	for _, t := range tasks {
 		if t.Terminal() && time.Now().After(t.Expires) {
 			continue
+		}
+		// A former synchronous waiter cannot consume a late receipt after restart.
+		if t.SourceNode == s.Node && t.SourceRoute.Conversation != "" && t.Continuation == "" && !t.ToolReturned && !t.ModelRead && !t.StopRequested && !t.ResumePending && !t.Reassigned {
+			if err := s.Update(t.ID, func(v *Task) error { v.ResumePending = true; return nil }); err != nil {
+				return err
+			}
 		}
 		if t.SourceNode == s.Node && t.State == "allocated" && !t.SendStarted {
 			if err = s.Finish(t.ID, "failed_before_exec", "", "allocated but never submitted before restart", false); err != nil {

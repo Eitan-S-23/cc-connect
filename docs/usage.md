@@ -1046,6 +1046,12 @@ The shell configuration applies to all command execution in cc-connect:
 
 ---
 
+## Distributing providers
+
+Instance administrators can open /provider in a private chat. Merge skips duplicate names and credentials. Replacement overwrites lists and references, interrupts active tasks and clears session bindings. Review all destinations before confirming. Choose individual projects across pages or select entire instances. New entries stay local by default. Matching edits support a subset of projects.
+
+Grant imports and replacement explicitly on each trusted receiving instance under /relay. Pairing and URL/key edit grants alone do not suffice. Each project commits independently. Refresh uncertain receipts before trying again.
+
 ## Multi-Bot Relay
 
 Cross-platform bot communication in group chats.

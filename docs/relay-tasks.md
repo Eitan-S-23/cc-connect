@@ -26,9 +26,30 @@ The query response distinguishes execution state, `source_received`,
 `source_chat`, `target_chat`, `tool_returned`, and `model_read`.
 Returning through the local tool is not proof that the model processed it.
 After actually reading the result, the model can call `relay ack`.
-Notifications alone never mark it read or resume an ended model turn.
-Continue in the original chat and ask the agent to query the task ID or its
-pending results.
+Chat notifications do not mark results read. After a wait timeout or an
+explicit `--async` send, the journal separately schedules a continuation in
+the original source conversation. It waits for idle, checks the current
+binding, workspace and thread, and groups up to eight results per turn.
+No automatic continuation runs for a manual composer submission, a completed
+synchronous tool return, an unknown outcome, a stop request, or a changed
+conversation. Use the task card to inspect an interrupted continuation.
+The receipt records admission, not model acknowledgement. A running agent can
+ask up to five clarification questions per task. The CLI waits up to ten
+minutes per question. Tool approvals stay with the user.
+
+```sh
+cc-connect relay send --async --to b "Review the tests"
+cc-connect relay ask TASK_ID "Which test group?"
+cc-connect relay answer TASK_ID QUESTION_ID "Core only"
+cc-connect relay steer TASK_ID "Also check the form handler"
+cc-connect relay reassign FAILED_TASK_ID c "Review the remaining test changes"
+cc-connect relay stop-tree TASK_ID
+```
+
+Reassignment creates a fresh attempt with explicit remaining work. Verify
+partial effects first. Never resend an uncertain submission automatically.
+Tree stops use the original routes and permissions. Verify descendant states
+separately, particularly across disconnected or older peers.
 
 On restart, tasks accepted but not dispatched become `failed_before_exec`;
 tasks that might have reached the agent become `unknown`. Neither is retried

@@ -22,6 +22,8 @@ func (s *APIServer) handleRelayTask(w http.ResponseWriter, r *http.Request) {
 		Session   string `json:"session_key"`
 		ID        string `json:"task_id"`
 		Operation string `json:"operation"`
+		Text      string `json:"text"`
+		Reference string `json:"reference"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -31,6 +33,8 @@ func (s *APIServer) handleRelayTask(w http.ResponseWriter, r *http.Request) {
 	var result any
 	var err error
 	switch req.Operation {
+	case "ask", "answer", "steer", "stop-tree", "reassign", "answer-status":
+		result, err = s.relay.exchange(r.Context(), req.Operation, req.From, req.Session, req.ID, req.Reference, req.Text)
 	case "received":
 		result, err = s.relay.ReceivedTask(req.From, req.Session, req.ID)
 	case "pending":

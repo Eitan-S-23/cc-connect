@@ -72,17 +72,20 @@ type relayWireRequest struct {
 
 // Only public execution fields cross the wire; routes/actors stay local.
 type relayWireResult struct {
-	TextBytes          int64
-	TextSHA256         string
-	Request            relaytask.Request
-	State, Text, Error string
-	Silent             bool
-	DispatchStarted    bool
-	Artifacts          []relaytask.File
+	Question, QuestionID string
+	StopRequested        bool
+	TextBytes            int64
+	TextSHA256           string
+	Request              relaytask.Request
+	State, Text, Error   string
+	Silent               bool
+	DispatchStarted      bool
+	Artifacts            []relaytask.File
 }
 
 func wireResult(t *relaytask.Task) relayWireResult {
 	out := relayWireResult{Request: t.Request, State: t.State, Text: t.Text, Error: t.Error, Silent: t.Silent, DispatchStarted: t.DispatchStarted, Artifacts: t.Artifacts}
+	out.Question, out.QuestionID, out.StopRequested = t.Question, t.QuestionID, t.StopRequested
 	b, _ := json.Marshal(t.Text)
 	if len(b) > 16<<10 {
 		out.TextBytes = int64(len(t.Text))
@@ -355,6 +358,7 @@ func (rm *RelayManager) sendRemote(ctx context.Context, req RelayRequest) (*Rela
 	route := taskRoute(binding.Source)
 	route.Project = req.From
 	route.ComposeID = req.composeID
+	rm.pinRelaySource(&route, req)
 	task, err := rm.tasks.Allocate(relaytask.Request{SourceProject: binding.SourceProject, TargetProject: binding.Project, TargetNode: binding.Node, Generation: desc.Generation, InboxGeneration: binding.Inbox, Message: req.Message, Inputs: inputs, Preset: binding.Preset, BindingID: binding.BindingID}, route, desc.HighWater)
 	if err != nil {
 		return nil, err
@@ -374,6 +378,9 @@ func (rm *RelayManager) sendRemote(ctx context.Context, req RelayRequest) (*Rela
 	lock.Unlock()
 	locked = false
 	rm.wakeTasks()
+	if req.Async && callErr == nil {
+		return rm.detachRelay(task.ID)
+	}
 	waitCtx, cancel := rm.relayContext(ctx)
 	defer cancel()
 	tick := time.NewTicker(200 * time.Millisecond)
@@ -390,7 +397,13 @@ func (rm *RelayManager) sendRemote(ctx context.Context, req RelayRequest) (*Rela
 			saved.ToolReturned = true
 			return rm.taskResponse(saved), nil
 		}
+		if saved.Question != "" {
+			return rm.detachRelay(task.ID)
+		}
 		if callErr != nil {
+			if err := rm.armRelay(task.ID); err != nil {
+				return nil, err
+			}
 			response := rm.taskResponse(saved)
 			response.Response = "Submission unconfirmed; do not repeat. Query task " + task.ID
 			return response, nil
@@ -398,6 +411,9 @@ func (rm *RelayManager) sendRemote(ctx context.Context, req RelayRequest) (*Rela
 		select {
 		case <-tick.C:
 		case <-waitCtx.Done():
+			if err := rm.armRelay(task.ID); err != nil {
+				return nil, err
+			}
 			response := rm.taskResponse(saved)
 			response.Response = "Task " + task.ID + " accepted; result pending. Query this ID."
 			return response, nil
@@ -414,6 +430,8 @@ func (rm *RelayManager) receiveRemoteResult(result relayWireResult) error {
 			return nil
 		}
 		t.State = result.State
+		t.Question, t.QuestionID = result.Question, result.QuestionID
+		t.StopRequested = t.StopRequested || result.StopRequested
 		t.Text = result.Text
 		t.Error = result.Error
 		t.Silent = result.Silent
@@ -503,7 +521,7 @@ func (rm *RelayManager) handlePeer(ctx context.Context, c *relaypeer.Connection,
 	}
 	permission := op
 	switch op {
-	case "describe", "fence_query", "execution_presets", "execution_check":
+	case "describe", "fence_query", "execution_presets", "execution_check", "answer", "steer":
 		permission = "submit"
 	case "result_ack", "result_text":
 		permission = "query"
@@ -519,7 +537,7 @@ func (rm *RelayManager) handlePeer(ctx context.Context, c *relaypeer.Connection,
 	switch op {
 	case "file_begin", "file_chunk", "file_seal", "file_abort":
 		boundOperation = true
-	case "query", "stop", "result_ack", "result_text", "file_read":
+	case "query", "stop", "result_ack", "result_text", "file_read", "answer", "steer":
 		id := req.ID
 		if op == "file_read" {
 			id = req.Task.ID
@@ -534,6 +552,12 @@ func (rm *RelayManager) handlePeer(ctx context.Context, c *relaypeer.Connection,
 		guard = func(fn func() error) error {
 			return rm.peers.GuardBindingOperation(c, req.Source, req.Target, permission, bindingID, fn)
 		}
+	}
+	if op == "answer" || op == "steer" {
+		if err := guard(func() error { return nil }); err != nil {
+			return nil, err
+		}
+		return rm.sendToWorker(op, req.ID, req.Query, string(req.Data))
 	}
 	if permission == "input" || permission == "artifact" || permission == "read" {
 		if err := guard(func() error { return nil }); err != nil {
@@ -661,6 +685,9 @@ func (rm *RelayManager) handlePeer(ctx context.Context, c *relaypeer.Connection,
 				}
 				result = []byte(t.Text[req.Offset:min(int(req.Offset)+(48<<10), len(t.Text))])
 				return nil
+			}
+			if op == "stop" && req.Query == "cascade" {
+				go rm.stopDescendants(req.ID)
 			}
 			if op == "stop" && !t.Terminal() {
 				rm.tasksMu.Lock()

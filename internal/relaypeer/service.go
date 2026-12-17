@@ -332,6 +332,15 @@ func (s *Service) Guard(c *Connection, source, target, op string, fn func() erro
 // GuardProviderSync keeps revocation, pairing generation and permission-version
 // checks under the same lock as the bounded configuration commit.
 func (s *Service) GuardProviderSync(c *Connection, generation string, version uint64, fn func() error) error {
+	return s.guardProvider(c, generation, version, "provider_sync", "provider-sync", fn)
+}
+
+// Existing URL/key edit grants never authorize imports or replacements.
+func (s *Service) GuardProviderPush(c *Connection, generation string, version uint64, fn func() error) error {
+	return s.guardProvider(c, generation, version, "provider_push", "provider-push", fn)
+}
+
+func (s *Service) guardProvider(c *Connection, generation string, version uint64, op, binding string, fn func() error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if c == nil {
@@ -341,7 +350,7 @@ func (s *Service) GuardProviderSync(c *Connection, generation string, version ui
 	if !ok || p.Generation != generation || p.PermissionVersion != version {
 		return errors.New("relay: provider sync authority changed")
 	}
-	return s.guardOperationLocked(c, "*", "*", "provider_sync", "provider-sync", true, fn)
+	return s.guardOperationLocked(c, "*", "*", op, binding, true, fn)
 }
 
 // Task and transfer operations retain the identity of their approved binding.

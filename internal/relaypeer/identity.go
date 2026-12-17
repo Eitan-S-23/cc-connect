@@ -214,8 +214,13 @@ func ValidateScopes(scopes []Scope) error {
 					return errors.New("relay: provider sync requires an explicit instance permission")
 				}
 			}
+			if op == "provider_push" || s.BindingID == "provider-push" {
+				if op != "provider_push" || !s.Instance || !s.Future || s.BindingID != "provider-push" || s.Preset != "" || len(s.Operations) != 1 {
+					return errors.New("relay: provider distribution requires an explicit instance permission")
+				}
+			}
 			switch op {
-			case "submit", "query", "stop", "input", "artifact", "read", "request", "provider_sync":
+			case "submit", "query", "stop", "input", "artifact", "read", "request", "provider_sync", "provider_push":
 			default:
 				return errors.New("relay: invalid operation")
 			}

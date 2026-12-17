@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/chenhg5/cc-connect/internal/providersync"
 	"github.com/chenhg5/cc-connect/internal/relaytask"
 )
 
@@ -39,6 +40,9 @@ func (e *Engine) previewProviderSync(p Platform, msg *Message, scope providerImp
 		e.reply(p, msg.ReplyCtx, e.i18n.T("provider_sync_prepare_failed"))
 		return
 	}
+	if msg.Form.Values["sync"] == "pick" {
+		query.Mode, query.AgentType, query.Count = providersync.Edit, state.snapshot.AgentType, 1
+	}
 	state.step = "sync-building"
 	e.providerManageForms[scope] = state
 	e.providerTransferMu.Unlock()
@@ -61,6 +65,15 @@ func (e *Engine) previewProviderSync(p Platform, msg *Message, scope providerImp
 	}
 	state.id, state.step, state.syncID, state.syncKey = rand.Text(), providerSyncPreviewStep, batch.ID, key
 	state.expires = batch.Expires
+	if query.Mode == providersync.Edit {
+		state.step = "push-select"
+		state.push = buildPushForm(batch, nil, "pick")
+		e.providerManageForms[scope] = state
+		card := e.renderPush(state)
+		e.providerTransferMu.Unlock()
+		e.replyWithCard(p, msg.ReplyCtx, card)
+		return
+	}
 	e.providerManageForms[scope] = state
 	e.providerTransferMu.Unlock()
 	e.replyWithCard(p, msg.ReplyCtx, e.providerSyncCard(batch, state.id, 0))
@@ -129,6 +142,9 @@ func (e *Engine) showProviderSync(p Platform, msg *Message, scope providerImport
 }
 
 func (e *Engine) providerSyncCard(batch providerSyncBatch, formID string, page int) *Card {
+	if batch.Query.Mode != "" {
+		return e.pushReport(batch, page)
+	}
 	cb := NewCard().Title(e.i18n.T("provider_sync_title"), "blue").Markdown(e.i18n.T("provider_sync_help"))
 	cb.Markdown(batch.Query.URL + " → " + batch.Query.NewURL)
 	keyStatus := MsgProviderManageEditKeyKept

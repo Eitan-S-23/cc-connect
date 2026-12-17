@@ -44,16 +44,21 @@ func ExportProjectProviders(projectName string) ([]byte, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
+	data, err := EncodeProviderBundle(providers)
+	return data, len(providers), err
+}
+
+func EncodeProviderBundle(providers []ProviderConfig) ([]byte, error) {
 	data, err := json.MarshalIndent(ProviderBundle{
 		Format: providerBundleFormat, Version: providerBundleVersion, Providers: providers,
 	}, "", "  ")
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	if len(data) > maxProviderBundleBytes {
-		return nil, 0, fmt.Errorf("provider export exceeds 8 MiB")
+		return nil, fmt.Errorf("provider export exceeds 8 MiB")
 	}
-	return data, len(providers), nil
+	return data, nil
 }
 
 // ImportProjectProviders validates every attachment before writing, deduplicates
@@ -70,6 +75,19 @@ func ReplaceProjectProviders(projectName string, bundles [][]byte) (*ProviderImp
 }
 
 func importProjectProviders(projectName string, bundles [][]byte, replace bool) (*ProviderImportResult, error) {
+	return importProvidersAtRevision(projectName, bundles, replace, "", "", 0)
+}
+
+// ApplyProviderBundle pins the target to the same effective configuration
+// inspected at preview, including shared refs, credentials and active selection.
+func ApplyProviderBundle(projectName, agentType, revision string, count int, data []byte, replace bool) (*ProviderImportResult, error) {
+	if agentType == "" || revision == "" || count < 1 {
+		return nil, ErrProviderManageRevisionMismatch
+	}
+	return importProvidersAtRevision(projectName, [][]byte{data}, replace, agentType, revision, count)
+}
+
+func importProvidersAtRevision(projectName string, bundles [][]byte, replace bool, agentType, revision string, count int) (*ProviderImportResult, error) {
 	providers, err := decodeProviderBundles(bundles)
 	if err != nil {
 		return nil, err
@@ -90,12 +108,24 @@ func importProjectProviders(projectName string, bundles [][]byte, replace bool) 
 	if project == nil {
 		return nil, fmt.Errorf("target project not found")
 	}
-	if replace {
+	if replace && revision == "" {
 		return replaceProjectProviders(cfg, project, providers)
 	}
 	existing, err := effectiveProjectProviders(cfg, projectName)
 	if err != nil {
 		return nil, err
+	}
+	if revision != "" {
+		actual, err := projectProviderManageRevision(cfg, project, existing)
+		if err != nil {
+			return nil, err
+		}
+		if actual != revision || !strings.EqualFold(strings.TrimSpace(project.Agent.Type), agentType) || len(providers) != count {
+			return nil, ErrProviderManageRevisionMismatch
+		}
+		if replace {
+			return replaceProjectProviders(cfg, project, providers)
+		}
 	}
 	result := &ProviderImportResult{Providers: existing}
 	names := make(map[string]bool, len(existing))

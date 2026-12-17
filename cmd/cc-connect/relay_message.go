@@ -11,6 +11,7 @@ import (
 )
 
 type relayMessageRequest struct {
+	Async      bool     `json:"async,omitempty"`
 	From       string   `json:"from"`
 	To         string   `json:"to"`
 	SessionKey string   `json:"session_key"`
@@ -26,6 +27,10 @@ func parseRelayMessage(args []string, stdin io.Reader, getenv func(string) strin
 	messageFile := ""
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		if arg == "--async" {
+			req.Async = true
+			continue
+		}
 		if arg == "--" {
 			positional = append(positional, args[i+1:]...)
 			break

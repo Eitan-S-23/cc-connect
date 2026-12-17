@@ -53,6 +53,17 @@ func (e *Engine) cmdProviderNew(p Platform, msg *Message, args []string) {
 		e.replyWithCard(p, msg.ReplyCtx, e.renderProviderNewForm(state.id))
 		return
 	}
+	if args[0] == "submit" && msg.Form != nil {
+		switch choice := msg.Form.Values["sync"]; choice {
+		case "", "local":
+		case "all", "instance", "pick":
+			e.openPush(p, msg, scope, "create", choice)
+			return
+		default:
+			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgNativeFormInvalid))
+			return
+		}
+	}
 	feedback := e.submitProviderForm(scope, msg.Form, args[0])
 	if feedback != "" {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(feedback))
@@ -145,17 +156,24 @@ func (e *Engine) providerFormMenu(sessionKey string) *Card {
 }
 
 func (e *Engine) renderProviderNewForm(id string) *Card {
-	return NewCard().Title(e.i18n.T(MsgProviderFormTitle), "indigo").
-		Markdown(e.i18n.T(MsgProviderFormHint)).
-		Form(CardForm{
-			ID: id,
-			Fields: []CardFormField{
-				{Name: "name", Label: e.i18n.T(MsgProviderFormName), Placeholder: "my-api", Required: true, MaxLength: 64},
-				{Name: "base_url", Label: e.i18n.T(MsgProviderFormURL), Placeholder: "https://api.example.com/v1", Required: true, MaxLength: 1000},
-				{Name: "api_key", Label: e.i18n.T(MsgProviderFormKey), Placeholder: "sk-…", Required: true, Secret: true, MaxLength: 1000},
-				{Name: "model", Label: e.i18n.T(MsgProviderFormModel), Placeholder: e.i18n.T(MsgProviderFormModelHint), MaxLength: 200},
-			},
-			Submit: PrimaryBtn(e.i18n.T(MsgProviderFormSave), "cmd:/provider new submit"),
-			Cancel: DefaultBtn(e.i18n.T(MsgProviderFormCancel), "cmd:/provider new cancel"),
-		}).Build()
+	form := CardForm{
+		ID: id,
+		Fields: []CardFormField{
+			{Name: "name", Label: e.i18n.T(MsgProviderFormName), Placeholder: "my-api", Required: true, MaxLength: 64},
+			{Name: "base_url", Label: e.i18n.T(MsgProviderFormURL), Placeholder: "https://api.example.com/v1", Required: true, MaxLength: 1000},
+			{Name: "api_key", Label: e.i18n.T(MsgProviderFormKey), Placeholder: "sk-…", Required: true, Secret: true, MaxLength: 1000},
+			{Name: "model", Label: e.i18n.T(MsgProviderFormModel), Placeholder: e.i18n.T(MsgProviderFormModelHint), MaxLength: 200},
+		},
+		Submit: PrimaryBtn(e.i18n.T(MsgProviderFormSave), "cmd:/provider new submit"),
+		Cancel: DefaultBtn(e.i18n.T(MsgProviderFormCancel), "cmd:/provider new cancel"),
+	}
+	if e.providerManageCallbacksSnapshot() != nil {
+		form.Fields = append(form.Fields, CardFormField{Name: "sync", Label: e.i18n.T("provider_sync_scope"), DefaultValue: "local", Options: []CardSelectOption{
+			{Text: e.i18n.T("provider_sync_local"), Value: "local"},
+			{Text: e.i18n.T("provider_push_instance"), Value: "instance"},
+			{Text: e.i18n.T("provider_push_all"), Value: "all"},
+			{Text: e.i18n.T("provider_push_pick"), Value: "pick"},
+		}})
+	}
+	return NewCard().Title(e.i18n.T(MsgProviderFormTitle), "indigo").Markdown(e.i18n.T(MsgProviderFormHint)).Form(form).Build()
 }

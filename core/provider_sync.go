@@ -20,6 +20,8 @@ import (
 // ProviderSyncCallbacks keep credential resolution and atomic config CAS in
 // the config package. Runtime publication shares the ordinary edit lock.
 type ProviderSyncCallbacks struct {
+	Pack    func(ProviderConfig) ([]byte, error)
+	Import  func(providersync.Query, providersync.Match, []byte) (*ProviderImportResult, error)
 	Prepare func(ProviderEditRequest, string) (providersync.Query, error)
 	Inspect func(providersync.Query) (*providersync.Match, error)
 	Apply   func(providersync.Query, providersync.Match, string) (*ProviderManageResult, error)
@@ -32,9 +34,10 @@ func (e *Engine) SetProviderSyncFuncs(callbacks *ProviderSyncCallbacks) {
 }
 
 type providerSyncResult struct {
-	Project string
-	Names   []string
-	State   string
+	Project                  string
+	Names                    []string
+	State                    string
+	Existing, Added, Skipped int
 }
 
 type providerSyncReceipt struct {
@@ -65,7 +68,10 @@ type providerSyncBatch struct {
 type providerSyncWire struct {
 	ID, Generation string
 	Query          providersync.Query
-	Key            string `json:",omitempty"`
+	Key            string          `json:",omitempty"`
+	Projects       []string        `json:",omitempty"`
+	Bundle         json.RawMessage `json:",omitempty"`
+	Exclude        string          `json:"-"`
 }
 
 func validProviderSyncID(id string) bool {
@@ -100,6 +106,12 @@ func (rm *RelayManager) prepareProviderSyncReceipt(origin, generation string, ve
 	}
 	receipt = providerSyncReceipt{ID: request.ID, Origin: origin, Generation: generation, PermissionVersion: version, Query: request.Query, Expires: time.Now().Add(providerManageFormTTL), State: "ready"}
 	for _, e := range rm.providerSyncEngines() {
+		if request.Query.IsBundle() {
+			if e.name != request.Exclude {
+				receipt.inspectPush(e)
+			}
+			continue
+		}
 		e.providerTransferMu.Lock()
 		cb := e.providerSync
 		var match *providersync.Match
@@ -150,6 +162,11 @@ func (rm *RelayManager) applyProviderSyncReceiptGuarded(origin, generation strin
 	if time.Now().After(receipt.Expires) || receipt.Query.ChangeKey != (request.Key != "") {
 		return receipt, errors.New("provider sync preview expired or invalid")
 	}
+	if receipt.Query.Mode != "" {
+		if err := receipt.limitPush(request); err != nil {
+			return receipt, err
+		}
+	}
 	// Persist unknown outcomes before touching config. A replay or restart may
 	// query these receipts but cannot blindly apply the operation a second time.
 	receipt.State = "unknown"
@@ -163,12 +180,15 @@ func (rm *RelayManager) applyProviderSyncReceiptGuarded(origin, generation strin
 	}
 	for _, match := range receipt.Matches {
 		state := "failed"
+		var added, skipped int
 		rm.mu.RLock()
 		e := rm.engines[match.Project]
 		rm.mu.RUnlock()
 		if e != nil {
 			e.providerTransferMu.Lock()
-			if cb := e.providerSync; cb != nil && cb.Apply != nil {
+			if receipt.Query.IsBundle() {
+				state, added, skipped = e.applyPush(request, match, guard)
+			} else if cb := e.providerSync; cb != nil && cb.Apply != nil {
 				var result *ProviderManageResult
 				err := guard(func() error {
 					var applyErr error
@@ -179,6 +199,7 @@ func (rm *RelayManager) applyProviderSyncReceiptGuarded(origin, generation strin
 					// Process teardown can wait for an agent. Keep it outside
 					// the peer lock so unrelated Relay traffic stays responsive.
 					e.publishManagedProviders(result, match.Names)
+					added = len(match.Names)
 					state = "applied"
 				} else if isProviderManageStaleError(err) {
 					state = "stale"
@@ -189,6 +210,7 @@ func (rm *RelayManager) applyProviderSyncReceiptGuarded(origin, generation strin
 		for i := range receipt.Results {
 			if receipt.Results[i].Project == match.Project {
 				receipt.Results[i].State = state
+				receipt.Results[i].Added, receipt.Results[i].Skipped = added, skipped
 			}
 		}
 		if err := rm.tasks.SetMeta("provider_sync_in_"+request.ID, receipt); err != nil {
@@ -202,6 +224,7 @@ func (rm *RelayManager) applyProviderSyncReceiptGuarded(origin, generation strin
 type providerSyncCapabilities struct {
 	Version    int  `json:"version"`
 	Authorized bool `json:"authorized"`
+	Push       bool `json:"push"`
 }
 
 func providerSyncPreviewFailure(err error) string {
@@ -232,11 +255,15 @@ func (rm *RelayManager) handleProviderSync(c *relaypeer.Connection, operation st
 		return nil, errors.New("provider sync connection changed")
 	}
 	guard := func(commit func() error) error {
+		if request.Query.IsBundle() {
+			return rm.peers.GuardProviderPush(c, peer.Generation, peer.PermissionVersion, commit)
+		}
 		return rm.peers.GuardProviderSync(c, peer.Generation, peer.PermissionVersion, commit)
 	}
 	check := func() error { return nil }
 	if operation == "provider_sync_capabilities" {
-		return providerSyncCapabilities{Version: 1, Authorized: guard(check) == nil}, nil
+		return providerSyncCapabilities{Version: 2, Authorized: rm.peers.GuardProviderSync(c, peer.Generation, peer.PermissionVersion, check) == nil,
+			Push: rm.peers.GuardProviderPush(c, peer.Generation, peer.PermissionVersion, check) == nil}, nil
 	}
 	if err := guard(check); err != nil {
 		return nil, errors.New("provider sync permission unavailable")
@@ -245,7 +272,7 @@ func (rm *RelayManager) handleProviderSync(c *relaypeer.Connection, operation st
 	var err error
 	switch operation {
 	case "provider_sync_prepare":
-		if request.Query.Validate() != nil || request.Key != "" {
+		if request.Query.Validate() != nil || request.Key != "" || len(request.Bundle) > 0 || len(request.Projects) > 0 {
 			return nil, errors.New("invalid provider sync preview")
 		}
 		receipt, err = rm.prepareProviderSyncReceipt(c.Node, peer.Generation, peer.PermissionVersion, request)
@@ -253,7 +280,7 @@ func (rm *RelayManager) handleProviderSync(c *relaypeer.Connection, operation st
 		receipt, err = rm.applyProviderSyncReceiptGuarded(c.Node, peer.Generation, peer.PermissionVersion, request, guard)
 	default:
 		err = rm.tasks.Meta("provider_sync_in_"+request.ID, &receipt)
-		if err == nil && (receipt.Origin != c.Node || receipt.Generation != peer.Generation) {
+		if err == nil && (receipt.Origin != c.Node || receipt.Generation != peer.Generation || receipt.Query.Mode != request.Query.Mode) {
 			err = errors.New("provider sync receipt owner mismatch")
 		}
 	}
@@ -277,7 +304,7 @@ func (rm *RelayManager) prepareProviderSync(ctx context.Context, owner relaypeer
 		return batch, errors.New("provider sync requires instance authority")
 	}
 	batch = providerSyncBatch{ID: relaytask.NewID(), Owner: owner, Query: query, Expires: time.Now().Add(providerManageFormTTL), State: "preview"}
-	local, err := rm.prepareProviderSyncReceipt(rm.tasks.Node, "", 0, providerSyncWire{ID: batch.ID, Query: query})
+	local, err := rm.prepareProviderSyncReceipt(rm.tasks.Node, "", 0, providerSyncWire{ID: batch.ID, Query: query, Exclude: owner.Project})
 	if err != nil {
 		return batch, err
 	}
@@ -307,7 +334,16 @@ func (rm *RelayManager) prepareProviderSync(ctx context.Context, owner relaypeer
 			var reply providerSyncTarget
 			var capability providerSyncCapabilities
 			capabilityErr := rm.peers.Call(callCtx, target.Node, "provider_sync_capabilities", providerSyncWire{ID: batch.ID, Generation: target.Generation}, &capability)
-			if capabilityErr == nil {
+			if query.Mode != "" {
+				if capabilityErr != nil || capability.Version < 2 {
+					target.State = "version_unsupported"
+					return
+				}
+				if query.IsBundle() && !capability.Push || query.Mode == providersync.Edit && !capability.Authorized {
+					target.State = "permission_required"
+					return
+				}
+			} else if capabilityErr == nil {
 				if capability.Version < 1 {
 					target.State = "version_unsupported"
 					return
@@ -343,6 +379,10 @@ func (rm *RelayManager) loadProviderSync(id string, owner relaypeer.Owner) (prov
 }
 
 func (rm *RelayManager) commitProviderSync(ctx context.Context, id string, owner relaypeer.Owner, key string) (providerSyncBatch, error) {
+	return rm.commitProviderBatch(ctx, id, owner, key, nil)
+}
+
+func (rm *RelayManager) commitProviderBatch(ctx context.Context, id string, owner relaypeer.Owner, key string, push *providerPushCommit) (providerSyncBatch, error) {
 	rm.providerSyncMu.Lock()
 	batch, err := rm.loadProviderSync(id, owner)
 	if err != nil || batch.State != "preview" {
@@ -352,6 +392,10 @@ func (rm *RelayManager) commitProviderSync(ctx context.Context, id string, owner
 	if time.Now().After(batch.Expires) {
 		rm.providerSyncMu.Unlock()
 		return batch, errors.New("provider sync preview expired")
+	}
+	if (push == nil) != (batch.Query.Mode == "") || push != nil && !push.restrict(&batch) {
+		rm.providerSyncMu.Unlock()
+		return batch, errors.New("provider distribution selection changed")
 	}
 	batch.State = "unknown"
 	err = rm.tasks.SetMeta("provider_sync_out_"+id, batch)
@@ -370,7 +414,7 @@ func (rm *RelayManager) commitProviderSync(ctx context.Context, id string, owner
 			defer wg.Done()
 			workers <- struct{}{}
 			defer func() { <-workers }()
-			rm.applyProviderSyncTarget(ctx, &batch.Targets[i], batch, key)
+			rm.applyProviderSyncTarget(ctx, &batch.Targets[i], batch, key, push)
 		}(i)
 	}
 	wg.Wait()
@@ -378,7 +422,7 @@ func (rm *RelayManager) commitProviderSync(ctx context.Context, id string, owner
 	return batch, rm.tasks.SetMeta("provider_sync_out_"+id, batch)
 }
 
-func (rm *RelayManager) applyProviderSyncTarget(ctx context.Context, target *providerSyncTarget, batch providerSyncBatch, key string) {
+func (rm *RelayManager) applyProviderSyncTarget(ctx context.Context, target *providerSyncTarget, batch providerSyncBatch, key string, push *providerPushCommit) {
 	defer func() {
 		if target.State == "unknown" || target.State == "blocked" {
 			for i := range target.Results {
@@ -392,6 +436,12 @@ func (rm *RelayManager) applyProviderSyncTarget(ctx context.Context, target *pro
 		return
 	}
 	request := providerSyncWire{ID: batch.ID, Generation: target.Generation, Query: batch.Query, Key: key}
+	if push != nil {
+		request.Bundle = push.data
+		for _, result := range target.Results {
+			request.Projects = append(request.Projects, result.Project)
+		}
+	}
 	if !rm.instanceAuthority(batch.Owner) || ctx.Err() != nil {
 		target.State = "blocked"
 		return
@@ -439,7 +489,7 @@ func (rm *RelayManager) refreshProviderSync(ctx context.Context, id string, owne
 		} else {
 			var reply providerSyncTarget
 			callCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-			err := rm.peers.Call(callCtx, target.Node, "provider_sync_status", providerSyncWire{ID: id, Generation: target.Generation}, &reply)
+			err := rm.peers.Call(callCtx, target.Node, "provider_sync_status", providerSyncWire{ID: id, Generation: target.Generation, Query: providersync.Query{Mode: batch.Query.Mode}}, &reply)
 			cancel()
 			if err == nil {
 				target.State, target.Results = reply.State, reply.Results

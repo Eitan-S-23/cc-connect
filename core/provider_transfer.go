@@ -39,6 +39,10 @@ func (e *Engine) SetProviderTransferFuncs(export func() ([]byte, int, error), im
 
 func (e *Engine) addProviderTransferButtons(cb *CardBuilder) {
 	cb.ButtonsEqual(DefaultBtn(e.i18n.T(MsgProviderManageButton), "cmd:/provider manage"))
+	if e.providerManageCallbacksSnapshot() != nil {
+		cb.ButtonsEqual(DefaultBtn(e.i18n.T("provider_push_merge"), "cmd:/provider manage push"))
+		cb.ButtonsEqual(DangerBtn(e.i18n.T("provider_push_replace"), "cmd:/provider manage push-force"))
+	}
 	// Use command dispatch so file delivery and actor authorization follow the
 	// same path as explicitly typing these commands, including workspace menus.
 	cb.ButtonsEqual(

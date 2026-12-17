@@ -32,6 +32,29 @@ func transferBundle(t *testing.T, providers ...ProviderConfig) []byte {
 	return data
 }
 
+func TestProviderDistributionRefusesStalePreviewOrWrongType(t *testing.T) {
+	transferConfig(t, `
+[[projects]]
+name = "worker"
+[projects.agent]
+type = "codex"
+`)
+	before, err := InspectProjectProviders("worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := transferBundle(t, ProviderConfig{Name: "fresh", APIKey: "fixture", BaseURL: "https://example.invalid"})
+	if _, err = ApplyProviderBundle("worker", "other", before.Revision, 1, bundle, true); err != ErrProviderManageRevisionMismatch {
+		t.Fatal(err)
+	}
+	if _, err = ApplyProviderBundle("worker", "codex", before.Revision, 1, bundle, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = ApplyProviderBundle("worker", "codex", before.Revision, 1, bundle, true); err != ErrProviderManageRevisionMismatch {
+		t.Fatal(err)
+	}
+}
+
 func TestProviderTransferRoundTripIncludesResolvedGlobalsAndFullSettings(t *testing.T) {
 	t.Setenv("TRANSFER_TEST_KEY", "fixture-complete-key")
 	path := transferConfig(t, `

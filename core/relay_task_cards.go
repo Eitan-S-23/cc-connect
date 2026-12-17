@@ -35,7 +35,7 @@ func (e *Engine) continueRelayResult(p Platform, msg *Message, task *relaytask.T
 	followup.Form = nil
 	followup.ReplyCtx = replyCtx
 	followup.MessageID = ""
-	followup.Content = e.i18n.Tf("relay_continue_prompt", task.ID, truncateRelay(task.Text, 12000))
+	followup.Content = e.i18n.Tf("relay_continue_prompt", task.ID, truncateRelay(relayResultText(task), 12000))
 	followup.OnAccepted = func() {
 		if err := rm.tasks.Update(task.ID, func(saved *relaytask.Task) error { saved.Continuation = "accepted"; return nil }); err != nil {
 			slog.Warn("relay: continuation receipt persistence failed", "task", task.ID, "error", err)

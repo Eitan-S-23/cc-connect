@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 )
 
 func runRelay(args []string) {
@@ -25,7 +26,7 @@ func runRelay(args []string) {
 		if err := runRelayInput(args[1:]); err != nil {
 			relayFatal(err)
 		}
-	case "query", "stop", "pending", "ack", "received":
+	case "query", "stop", "pending", "ack", "received", "ask", "answer", "steer", "stop-tree", "reassign":
 		runRelayTask(args[0], args[1:])
 	case "send":
 		runRelaySend(args[1:])
@@ -89,6 +90,11 @@ func printRelayUsage() {
 Commands:
   send      Send a message to another bot via relay
   query     Read a durable result by task ID
+  ask       Ask the source agent: ask TASK_ID "question"
+  answer    Answer the current question: answer TASK_ID QUESTION_ID "answer"
+  steer     Supplement an active worker: steer TASK_ID "text"
+  stop-tree Stop the specified task and its descendants
+  reassign  Reassign a failed task: reassign TASK_ID NEW_TARGET "remaining work"
   received  Read the complete task and input manifest received in this chat
   pending   List unacknowledged tasks in the current source chat
   stop      Request cancellation of exactly one task
@@ -110,6 +116,7 @@ Send a message to another bot and wait for the response.
 Options:
   -f, --from <project>       Source project (auto-detected from CC_PROJECT env)
       --input <path>         Pre-upload an input file (repeatable)
+      --async                Return after dispatch and resume the source on completion
   -t, --to <project>         Target bot project name
   -s, --session-key <key>    Session key (auto-detected from CC_SESSION_KEY env)
   -m, --message <text>       Message to send
@@ -128,6 +135,22 @@ func runRelayTask(operation string, args []string) {
 		return
 	}
 	var id, dataDir string
+	var reference, text string
+	if operation == "ask" || operation == "answer" || operation == "steer" || operation == "reassign" {
+		n := 2
+		if operation == "answer" || operation == "reassign" {
+			n = 3
+		}
+		if len(args) < n {
+			relayFatal(fmt.Errorf("missing task or message; see relay help"))
+			return
+		}
+		if n == 3 {
+			reference = args[1]
+		}
+		text = args[n-1]
+		args = append([]string{args[0]}, args[n:]...)
+	}
 	from, session := os.Getenv("CC_PROJECT"), os.Getenv("CC_SESSION_KEY")
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -160,21 +183,47 @@ func runRelayTask(operation string, args []string) {
 		fmt.Fprintln(os.Stderr, "Error: source project, session and task ID are required (pending needs no ID)")
 		os.Exit(1)
 	}
-	payload, _ := json.Marshal(map[string]string{"operation": operation, "from": from, "session_key": session, "task_id": id})
+	deadline := time.Now().Add(10 * time.Minute)
+	for {
+		body, err := relayExchangePost(dataDir, map[string]string{"operation": operation, "from": from, "session_key": session, "task_id": id, "text": text, "reference": reference})
+		if err != nil {
+			relayFatal(err)
+			return
+		}
+		if operation == "ask" || operation == "answer-status" {
+			var result struct{ ID, Answer string }
+			if json.Unmarshal(body, &result) != nil || result.ID == "" {
+				relayFatal(fmt.Errorf("invalid question response"))
+				return
+			}
+			if result.Answer == "" {
+				if time.Now().After(deadline) {
+					relayFatal(fmt.Errorf("question timed out"))
+					return
+				}
+				operation, reference, text = "answer-status", result.ID, ""
+				time.Sleep(2 * time.Second)
+				continue
+			}
+		}
+		fmt.Println(string(body))
+		return
+	}
+}
+
+func relayExchangePost(dataDir string, fields map[string]string) ([]byte, error) {
+	payload, _ := json.Marshal(fields)
 	resp, err := apiPost(resolveSocketPath(dataDir), "/relay/task", payload)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "Error:", err)
-		os.Exit(1)
+		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "Error:", err)
-		os.Exit(1)
+		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		fmt.Fprintln(os.Stderr, "Error:", string(body))
-		os.Exit(1)
+		return nil, fmt.Errorf("relay: %s", strings.TrimSpace(string(body)))
 	}
-	fmt.Println(string(body))
+	return body, nil
 }

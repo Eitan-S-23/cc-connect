@@ -640,6 +640,7 @@ type queuedMessage struct {
 
 // interactiveState tracks a running interactive agent session and its permission state.
 type interactiveState struct {
+	relayDepth   int
 	activeSetup  *relaySetupDelivery
 	agentSession AgentSession
 	startError   error // startup failure retained for the user-facing receipt
@@ -4225,7 +4226,7 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 		agentOverride = agent
 	}
 	preserveConversation := turn != nil && (turn.request.Preset == "" || turn.request.Preset == RelayFullAccess)
-	preserveConversation = preserveConversation || msg.relaySetup != nil
+	preserveConversation = preserveConversation || msg.relaySetup != nil || msg.relayFollowup != nil
 	state := e.getOrCreateInteractiveStateWithPolicy(interactiveKey, p, msg.ReplyCtx, session, sessions, agentOverride, ccSessionKey, preserveConversation)
 	// Preserve the previous turn's recipient until its reader relinquishes ownership.
 	e.stopUnsolicitedReader(state)
@@ -4254,6 +4255,7 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 	state.attentionStopSilent = false
 	state.currentTurnUserMessageTimeMs = msg.UserMessageTimeMs
 	state.activeRelayTurn = turn
+	state.relayDepth = msg.relayDepth
 	state.activeSetup = msg.relaySetup
 	state.mu.Unlock()
 	stopRecallMonitor := e.startMessageRecallMonitor(interactiveKey)
@@ -4353,6 +4355,9 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 		return
 	}
 	if msg.relaySetup != nil && !msg.relaySetup.valid(session, sessions) {
+		return
+	}
+	if msg.relayFollowup != nil && !msg.relayFollowup() {
 		return
 	}
 	sendDone := make(chan error, 1)
@@ -11397,6 +11402,7 @@ func (e *Engine) cmdTTS(p Platform, msg *Message, args []string) {
 }
 
 func (e *Engine) cmdStop(p Platform, msg *Message) {
+	e.cancelRelayFollowups(msg.SessionKey)
 	// The inbox is the user's control surface, including tasks with an isolated
 	// execution key. Resolve the exact admitted task, never another chat's work.
 	if e.relayManager != nil {
@@ -11437,6 +11443,7 @@ func (e *Engine) cmdStop(p Platform, msg *Message) {
 // Unlike /stop which only halts execution, /cancel also resets the session
 // so the user can immediately continue with new instructions.
 func (e *Engine) cmdCancel(p Platform, msg *Message) {
+	e.cancelRelayFollowups(msg.SessionKey)
 	_, sessions, interactiveKey, err := e.commandContext(p, msg)
 	if err != nil {
 		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgWsResolutionError, err))
@@ -13762,6 +13769,7 @@ func (e *Engine) executeCardAction(cmd, args, sessionKey string) {
 		}
 
 	case "/stop":
+		e.cancelRelayFollowups(sessionKey)
 		e.stopInteractiveSession(interactiveKey, nil, nil)
 
 	case "/heartbeat":

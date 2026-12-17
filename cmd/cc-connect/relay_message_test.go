@@ -5,6 +5,13 @@ import (
 	"testing"
 )
 
+func TestRelayAsyncPreservesMessageAndTarget(t *testing.T) {
+	req, err := parseRelayMessage([]string{"--async", "--to", "worker", "--message", "do work"}, strings.NewReader(""), func(string) string { return "fixture" })
+	if err != nil || !req.Async || req.Message != "do work" || req.To != "worker" {
+		t.Fatal(err, req)
+	}
+}
+
 func TestRelayMessageRejectsPreviouslyDiscardedTrailingArguments(t *testing.T) {
 	_, err := parseRelayMessage([]string{"--to", "claude2@huawei1", "--message", "partial text", "lost remainder"}, strings.NewReader(""), func(string) string { return "fixture" })
 	if err == nil || !strings.Contains(err.Error(), "nothing was sent") {

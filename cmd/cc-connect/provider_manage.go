@@ -8,6 +8,13 @@ import (
 
 func wireProviderManage(engine *core.Engine, project string) {
 	engine.SetProviderSyncFuncs(&core.ProviderSyncCallbacks{
+		Pack: func(p core.ProviderConfig) ([]byte, error) {
+			return config.EncodeProviderBundle([]config.ProviderConfig{{Name: p.Name, BaseURL: p.BaseURL, APIKey: p.APIKey, Model: p.Model}})
+		},
+		Import: func(q providersync.Query, match providersync.Match, data []byte) (*core.ProviderImportResult, error) {
+			result, err := config.ApplyProviderBundle(project, q.AgentType, match.Revision, q.Count, data, q.Mode == providersync.Replace)
+			return providerImportResultToCore(result, err)
+		},
 		Prepare: func(req core.ProviderEditRequest, salt string) (providersync.Query, error) {
 			return config.PrepareProviderSync(project, config.ProviderEditRequest{Name: req.Name, BaseURL: req.BaseURL, APIKey: req.APIKey, ExpectedRevision: req.ExpectedRevision}, salt)
 		},

@@ -61,6 +61,9 @@ func InspectProviderSync(projectName string, q providersync.Query) (*providersyn
 
 func inspectProviderSync(cfg *Config, projectName string, q providersync.Query) (*providersync.Match, error) {
 	project := findProjectConfig(cfg, projectName)
+	if q.Mode == providersync.Edit && project != nil && !strings.EqualFold(strings.TrimSpace(project.Agent.Type), q.AgentType) {
+		return &providersync.Match{Project: projectName}, nil
+	}
 	if project == nil {
 		return nil, errors.New("provider sync project missing")
 	}

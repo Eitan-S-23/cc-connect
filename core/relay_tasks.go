@@ -15,6 +15,7 @@ import (
 // relayTurn is never reused, including across retries, cancellations and queued
 // human messages. No completion callback is read from mutable session state.
 type relayTurn struct {
+	question  chan struct{}
 	mu        sync.Mutex
 	id        string
 	request   relaytask.Request
@@ -182,6 +183,7 @@ func (t *relayTurn) requestStop() bool {
 	}
 	if err := t.rm.tasks.Update(t.id, func(task *relaytask.Task) error {
 		if !task.Terminal() {
+			task.StopRequested = true
 			task.State = "stop_requested"
 		}
 		return nil
@@ -217,7 +219,7 @@ func (rm *RelayManager) taskResponse(task *relaytask.Task) *RelayResponse {
 	if rm.taskOperationAllowed(task, "query") != nil {
 		return &RelayResponse{TaskID: task.ID, State: task.State, Response: "Result access is blocked for this project binding."}
 	}
-	return &RelayResponse{Response: task.Text, TaskID: task.ID, State: task.State,
+	return &RelayResponse{Response: relayResultText(task), TaskID: task.ID, State: task.State,
 		SourceReceived: task.SourceReceived, ChatDelivered: task.SourceChat == "delivered",
 		ModelRead: task.ModelRead, ToolReturned: task.ToolReturned}
 }
@@ -266,6 +268,7 @@ func (rm *RelayManager) StopTask(from, session, id string) (*relaytask.Task, err
 		var result relayWireResult
 		if err := rm.tasks.Update(id, func(task *relaytask.Task) error {
 			if !task.Terminal() {
+				task.StopRequested = true
 				task.State = "stop_requested"
 			}
 			return nil
@@ -408,6 +411,7 @@ func (rm *RelayManager) deliverTasks() {
 	if err != nil {
 		return
 	}
+	rm.resumeRelaySources(tasks)
 	attempted := 0
 	for n := 0; n < len(tasks); n++ {
 		task := tasks[rm.deliveryCursor%len(tasks)]

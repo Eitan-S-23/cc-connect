@@ -219,11 +219,12 @@ func (rm *RelayManager) sendLive(ctx context.Context, req RelayRequest) (*RelayR
 	}
 	route := taskRoute(link.Source)
 	route.ComposeID = req.composeID
+	rm.pinRelaySource(&route, req)
 	task, err := rm.tasks.Allocate(relaytask.Request{TargetNode: rm.tasks.Node, TargetProject: req.To, SourceProject: req.From, Generation: rm.tasks.Generation, Message: req.Message, Preset: link.Preset, BindingID: link.BindingID}, route, 0)
 	if err != nil {
 		return nil, err
 	}
-	turn := &relayTurn{id: task.ID, request: task.Request, rm: rm, done: make(chan relayOutcome, 1), engine: target}
+	turn := &relayTurn{id: task.ID, request: task.Request, rm: rm, done: make(chan relayOutcome, 1), engine: target, question: make(chan struct{}, 1)}
 	turn.authorize = func() error {
 		rm.mu.RLock()
 		defer rm.mu.RUnlock()
@@ -241,6 +242,9 @@ func (rm *RelayManager) sendLive(ctx context.Context, req RelayRequest) (*RelayR
 		_ = turn.finish("", err, false)
 		return nil, err
 	}
+	if req.Async {
+		return rm.detachRelay(task.ID)
+	}
 	waitCtx, cancel := rm.relayContext(ctx)
 	defer cancel()
 	select {
@@ -252,7 +256,12 @@ func (rm *RelayManager) sendLive(ctx context.Context, req RelayRequest) (*RelayR
 		}
 		response := rm.taskResponse(saved)
 		return response, outcome.err
+	case <-turn.question:
+		return rm.detachRelay(task.ID)
 	case <-waitCtx.Done():
+		if err := rm.armRelay(task.ID); err != nil {
+			return nil, err
+		}
 		saved, err := rm.tasks.Get(task.ID)
 		if err != nil {
 			return nil, err
@@ -374,6 +383,9 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *rel
 	turn.mu.Unlock()
 	msg.relayTurn = turn
 	msg.Content = e.i18n.Tf(MsgRelayTaskContext, turn.id) + "\n" + prompt
+	if !isolated {
+		msg.Content += "\n" + e.i18n.Tf("relay_ask_hint", turn.id)
+	}
 	pathHint := ""
 	if turn.request.SourceNode != turn.request.TargetNode && hasRelaySourcePath(turn.request.Message) {
 		pathHint = e.i18n.T("relay_source_path_hint")
