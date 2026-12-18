@@ -3140,6 +3140,39 @@ func TestCUJ_Sum1_QueryScopeAndQuota(t *testing.T) {
 	}
 }
 
+func TestCUJ_Sum2_ChangeViewsThenReturnToText(t *testing.T) {
+	e, _, agent := newRefreshTestEngine(t)
+	p := &sumChartPlatform{}
+	p.n = "charts"
+	e.platforms = []Platform{p}
+	setupSum(t, e)
+	var turn sumTurn
+	turn.begin(e, agent, nil, nil, time.Now())
+	turn.observe(Event{Type: EventResult, Done: true, TurnUsage: &TurnUsage{Input: 100, Output: 23, Read: 80, Write: 10}})
+	turn.finish()
+	for i, tc := range []struct {
+		command string
+		kind    ChartKind
+	}{
+		{"/sum", ChartDonut},
+		{"/sum by=project", ChartBar},
+		{"/sum view=stack", ChartStackedBar},
+		{"/sum chart=off", ""},
+	} {
+		e.ReceiveMessage(p, &Message{Platform: p.Name(), UserID: "owner", SessionKey: "charts:owner", MessageID: fmt.Sprint(i), ReplyCtx: "ctx", Content: tc.command})
+		p.mu.Lock()
+		cards := append([]*Card(nil), p.repliedCards...)
+		p.mu.Unlock()
+		if len(cards) != i+1 || !strings.Contains(cards[i].RenderText(), "Tokens 123") {
+			t.Fatalf("missing usage for %s", tc.command)
+		}
+		charts := sumCharts(cards[i])
+		if tc.kind == "" && len(charts) != 0 || tc.kind != "" && (len(charts) != 1 || charts[0].Kind != tc.kind) {
+			t.Fatal(tc.command, charts)
+		}
+	}
+}
+
 func TestCUJ_M1_ModelRefreshPersistsAndFailureKeepsList(t *testing.T) {
 	e, p, a := newRefreshTestEngine(t)
 	send := func(id, content string) {

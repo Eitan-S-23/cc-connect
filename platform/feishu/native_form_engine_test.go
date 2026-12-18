@@ -21,6 +21,10 @@ type nativeFormFixture struct {
 }
 
 func newNativeFormFixture(t *testing.T) *nativeFormFixture {
+	return newNativeFormWorkers(t, nil, "b")
+}
+
+func newNativeFormWorkers(t *testing.T, workers map[string]core.Agent, names ...string) *nativeFormFixture {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -32,9 +36,13 @@ func newNativeFormFixture(t *testing.T) *nativeFormFixture {
 	}))
 	t.Cleanup(server.Close)
 	rm := core.NewRelayManager(t.TempDir())
+	if len(workers) > 0 {
+		// Let the compose callback return while controlled workers are still running.
+		rm.SetTimeout(20 * time.Millisecond)
+	}
 	t.Cleanup(func() { _ = rm.Close() })
 	var fixtures []*nativeFormFixture
-	for _, name := range []string{"a", "b"} {
+	for _, name := range append([]string{"a"}, names...) {
 		platform, err := New(map[string]any{
 			"app_id": "form-fixture-" + name, "app_secret": "fixture", "domain": server.URL,
 			"enable_feishu_card": true, "allow_from": "admin-" + name,
@@ -46,7 +54,11 @@ func newNativeFormFixture(t *testing.T) *nativeFormFixture {
 		p := platform.(*interactivePlatform)
 		p.privateChats = map[string]bool{"chat-" + name: true}
 		agent := &readinessRelayAgent{session: &readinessRelaySession{id: "form-" + name, events: make(chan core.Event, 20)}}
-		e := core.NewEngine(name, agent, []core.Platform{p}, "", core.LangEnglish)
+		backend := workers[name]
+		if backend == nil {
+			backend = agent
+		}
+		e := core.NewEngine(name, backend, []core.Platform{p}, "", core.LangEnglish)
 		e.SetAdminFrom("admin-" + name)
 		e.SetRelayManager(rm)
 		e.SetStreamPreviewCfg(core.StreamPreviewCfg{})
@@ -61,9 +73,11 @@ func newNativeFormFixture(t *testing.T) *nativeFormFixture {
 		fixtures = append(fixtures, &nativeFormFixture{p: p, engine: e, agent: agent, key: "feishu:chat-" + name + ":admin-" + name})
 	}
 	rm.SetInstanceAdmins([]core.RelayInstanceAdmin{{Project: "a", Platform: "feishu", User: "admin-a"}})
-	fixtures[1].command(t, "/bind here")
 	fixtures[0].command(t, "/relay on")
-	fixtures[0].command(t, "/bind b")
+	for i, name := range names {
+		fixtures[i+1].command(t, "/bind here")
+		fixtures[0].command(t, "/bind "+name)
+	}
 	fixtures[0].agent = fixtures[1].agent
 	return fixtures[0]
 }

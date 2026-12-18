@@ -2,11 +2,8 @@ package core
 
 import (
 	"fmt"
-	"maps"
 	"math"
-	"slices"
 	"sort"
-	"time"
 
 	"github.com/chenhg5/cc-connect/internal/sumstore"
 	"github.com/rivo/uniseg"
@@ -31,31 +28,70 @@ func sumChartValue(mode string, s sumstore.Stats) (float64, bool, bool) {
 	return float64(c.Value), c.Samples > 0, c.Samples < s.Turns+s.Retries
 }
 
-func (l sumLabels) addSumCharts(b *CardBuilder, v sumView, total sumstore.Stats, groups, daily map[string]sumstore.Stats) {
-	mode := v.chart
-	if mode == "" {
-		mode = "tokens"
-		if total.Total.Samples == 0 {
-			mode = "turns"
-		}
+var sumChartViews = []string{"auto", "donut", "pie", "bar", "line", "area", "compare", "stack"}
+
+func supportsSumView(view, metric string) bool {
+	switch view {
+	case "stack":
+		return metric == "tokens"
+	case "pie", "donut":
+		return metric != "hit"
 	}
+	return true
+}
+
+func (l sumLabels) chartSelectors(b *CardBuilder, v sumView) string {
 	labels := []string{"Tokens", l.turns, l.calls, l.hit + " (%)", l.noChart}
 	var options []CardSelectOption
 	var selected, metric string
 	for i, key := range sumChartModes {
 		next := v
 		next.chart = key
+		if key != "off" && !supportsSumView(next.view, key) {
+			next.view = "auto"
+		}
 		opt := CardSelectOption{Text: l.chart + " · " + labels[i], Value: next.action()}
 		options = append(options, opt)
-		if key == mode {
+		if key == v.chart {
 			selected, metric = opt.Value, labels[i]
 		}
 	}
 	b.Select(l.chart, options, selected)
-	if mode == "off" {
+	if v.chart == "off" {
+		return ""
+	}
+	options = nil
+	for i, key := range sumChartViews {
+		if !supportsSumView(key, v.chart) {
+			continue
+		}
+		next := v
+		next.view = key
+		opt := CardSelectOption{Text: l.view + " · " + l.views[i], Value: next.action()}
+		options = append(options, opt)
+		if key == v.view {
+			selected = opt.Value
+		}
+	}
+	b.Select(l.view, options, selected)
+	return metric
+}
+
+func (l sumLabels) addSumCharts(b *CardBuilder, v sumView, total sumstore.Stats, groups, daily map[string]sumstore.Stats, rows map[sumstore.Key]sumstore.Stats) {
+	if v.chart == "" {
+		v.chart = "tokens"
+		if total.Total.Samples == 0 && v.view != "stack" {
+			v.chart = "turns"
+		}
+	}
+	if v.view == "" || !supportsSumView(v.view, v.chart) && v.chart != "off" {
+		v.view = "auto"
+	}
+	metric := l.chartSelectors(b, v)
+	if v.chart == "off" {
 		return
 	}
-	_, measured, partial := sumChartValue(mode, total)
+	value, measured, partial := sumChartValue(v.chart, total)
 	if !measured {
 		b.Note(l.noSamples)
 		return
@@ -63,36 +99,70 @@ func (l sumLabels) addSumCharts(b *CardBuilder, v sumView, total sumstore.Stats,
 	if partial {
 		metric += "*"
 	}
-	chart := CardChart{Title: metric + " · " + l.dims[v.dimension], Percent: mode == "hit"}
-	for group, s := range groups {
-		if value, ok, _ := sumChartValue(mode, s); ok {
-			chart.Points = append(chart.Points, ChartPoint{Label: group, Value: value})
+	if v.view == "line" || v.view == "area" {
+		l.addDailyChart(b, v, metric+" · "+l.perDay, daily, nil, nil)
+		return
+	}
+	chart := CardChart{Kind: ChartBar, Title: metric + " · " + l.dims[v.dimension], Percent: v.chart == "hit"}
+	if value > 0 && (v.view == "pie" || v.view == "donut" || v.view == "auto" && v.dimension == 0 && !chart.Percent) {
+		chart.Kind = ChartDonut
+		if v.view == "pie" {
+			chart.Kind = ChartPie
 		}
 	}
-	sort.Slice(chart.Points, func(i, j int) bool {
-		a, z := chart.Points[i], chart.Points[j]
+	var ranked []ChartPoint
+	for name, s := range groups {
+		if n, ok, _ := sumChartValue(v.chart, s); ok {
+			ranked = append(ranked, ChartPoint{Label: name, Value: n})
+		}
+	}
+	sort.Slice(ranked, func(i, j int) bool {
+		a, z := ranked[i], ranked[j]
 		if a.Value == z.Value {
 			return a.Label < z.Label
 		}
 		return a.Value > z.Value
 	})
-	if len(chart.Points) > 5 {
-		chart.Title += " · " + fmt.Sprintf(l.top, 5)
-		chart.Points = chart.Points[:5]
+	var rest float64
+	if len(ranked) > 5 {
+		if chart.Kind == ChartPie || chart.Kind == ChartDonut {
+			for _, pt := range ranked[5:] {
+				rest += pt.Value
+			}
+		} else {
+			chart.Title += " · " + fmt.Sprintf(l.top, 5)
+		}
+		ranked = ranked[:5]
 	}
-	for i := range chart.Points {
-		point := &chart.Points[i]
-		name := point.Label
-		// The ordinal also keeps similar truncated labels distinct on a band axis.
-		point.Label = fmt.Sprintf("%d. %s", i+1, shortChartLabel(sumLabel(name)))
-		if _, _, incomplete := sumChartValue(mode, groups[name]); incomplete {
-			point.Label += "*"
+	if v.view == "compare" {
+		l.addDailyChart(b, v, chart.Title, daily, ranked, rows)
+		return
+	}
+	for i, pt := range ranked {
+		stats := groups[pt.Label]
+		pt.Label = sumGroupLabel(i, pt.Label)
+		if _, _, incomplete := sumChartValue(v.chart, stats); incomplete {
+			pt.Label += "*"
+		}
+		if v.view == "stack" {
+			chart.Kind = ChartStackedBar
+			chart.Points = append(chart.Points, l.tokenStack(pt, stats)...)
+		} else {
+			chart.Points = append(chart.Points, pt)
 		}
 	}
-	b.Chart(chart)
-	if len(daily) > 1 {
-		b.Chart(sumDailyChart(mode, metric+" · "+l.perDay, daily))
+	if rest > 0 {
+		chart.Points = append(chart.Points, ChartPoint{Label: l.other, Value: rest})
 	}
+	b.Chart(chart)
+	if v.view == "auto" && len(daily) > 1 {
+		l.addDailyChart(b, v, metric+" · "+l.perDay, daily, nil, nil)
+	}
+}
+
+func sumGroupLabel(i int, name string) string {
+	// The ordinal keeps similar truncated labels distinct on a band axis.
+	return fmt.Sprintf("%d. %s", i+1, shortChartLabel(sumLabel(name)))
 }
 
 func shortChartLabel(s string) string {
@@ -109,38 +179,4 @@ func shortChartLabel(s string) string {
 		}
 	}
 	return s
-}
-
-func sumDailyChart(mode, title string, daily map[string]sumstore.Stats) CardChart {
-	chart := CardChart{Title: title, Percent: mode == "hit", Trend: true}
-	days := slices.Sorted(maps.Keys(daily))
-	// Bound all-time views without changing the totals or silently filling gaps.
-	if len(days) > 31 {
-		days = days[len(days)-31:]
-		chart.Title += " · " + days[0] + " ~ " + days[len(days)-1]
-	}
-	var previous time.Time
-	for _, day := range days {
-		value, ok, partial := sumChartValue(mode, daily[day])
-		date, err := time.Parse(time.DateOnly, day)
-		if !ok || err != nil {
-			continue
-		}
-		if !previous.IsZero() && date.Sub(previous) != 24*time.Hour {
-			chart.Discrete = true
-		}
-		previous = date
-		label := day
-		if len(days[0]) >= 4 && len(days[len(days)-1]) >= 4 && days[0][:4] == days[len(days)-1][:4] {
-			label = date.Format("01-02")
-		}
-		if partial {
-			label += "*"
-		}
-		chart.Points = append(chart.Points, ChartPoint{Label: label, Value: value})
-	}
-	if len(chart.Points) < 2 {
-		return CardChart{}
-	}
-	return chart
 }

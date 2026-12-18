@@ -49,8 +49,16 @@ func TestSumChartCommandToNativeCallbacks(t *testing.T) {
 	e.SetAdminFrom("owner")
 	p.handler = e.ReceiveMessage
 	e.OnPlatformReady(p)
+	now := time.Now().UTC()
 	for i := range 3 {
-		store.Record(time.Now().UTC().AddDate(0, 0, -i), sumstore.Key{Project: "sum", Agent: "helper"}, sumstore.Stats{Turns: 1, Total: sumstore.Counter{Value: 23, Samples: 1}, Calls: sumstore.Counter{Value: 4, Samples: 1}})
+		for j, agent := range []string{"helper", "worker"} {
+			n := int64((i + 1) * (j + 1))
+			counter := func(value int64) sumstore.Counter { return sumstore.Counter{Value: n * value, Samples: 1} }
+			store.Record(now.AddDate(0, 0, -i), sumstore.Key{Project: "sum", Agent: agent, Provider: "vendor-" + agent}, sumstore.Stats{
+				Turns: 1, Total: counter(23), Input: counter(20), Output: counter(3), Read: counter(8), Write: counter(2),
+				CacheBase: 20 * n, Hits: counter(8), Calls: counter(4),
+			})
+		}
 	}
 	const key = "feishu:chat:owner"
 	ch := make(chan cardFormResult, 1)
@@ -65,42 +73,91 @@ func TestSumChartCommandToNativeCallbacks(t *testing.T) {
 	if card == nil {
 		t.Fatal("missing initial card")
 	}
-	if raw := renderCard(card, key); strings.Count(raw, "chart_spec") != 2 || !strings.Contains(raw, "Tokens 69") {
-		t.Fatal(raw)
-	}
-	click := func(mode string) string {
+	current := nativeFormJSON(t, renderCardMap(card, key))
+	assertCard := func(count int, want ...string) {
 		t.Helper()
-		var value string
-		for _, el := range card.Elements {
-			if s, ok := el.(core.CardSelect); ok {
-				for _, o := range s.Options {
-					if strings.Contains(o.Value, "chart="+mode) {
-						value = o.Value
-					}
-				}
+		data, err := json.Marshal(current)
+		if err != nil || strings.Count(string(data), "chart_spec") != count || strings.Contains(string(data), `"direction":"horizontal"`) {
+			t.Fatalf("unexpected chart count or direction: %s", data)
+		}
+		for _, part := range want {
+			if !strings.Contains(string(data), part) {
+				t.Fatalf("missing %q: %s", part, data)
 			}
 		}
-		if value == "" {
-			t.Fatal(mode)
+	}
+	// Use the current rendered control and its session context, even after a callback has replaced the card.
+	click := func(text string) {
+		t.Helper()
+		action := &callback.CallBackAction{}
+		control := nativeFormFind(current, func(item map[string]any) bool {
+			switch item["tag"] {
+			case "select_static":
+				for _, o := range item["options"].([]any) {
+					option := o.(map[string]any)
+					if option["text"].(map[string]any)["content"] == text {
+						if item["width"] != "fill" {
+							t.Fatal("narrow chart dropdown")
+						}
+						action.Option = option["value"].(string)
+						return true
+					}
+				}
+			case "button":
+				return item["text"].(map[string]any)["content"] == text
+			}
+			return false
+		})
+		if control == nil {
+			t.Fatalf("missing control %q", text)
 		}
-		r, err := p.onCardAction(&callback.CardActionTriggerEvent{Event: &callback.CardActionTriggerRequest{Operator: &callback.Operator{OpenID: "owner"}, Action: &callback.CallBackAction{Tag: "select_static", Option: value, Value: map[string]any{"session_key": key}}, Context: &callback.Context{OpenChatID: "chat", OpenMessageID: "original"}}})
+		action.Tag = control["tag"].(string)
+		action.Value = control["value"].(map[string]any)
+		r, err := p.onCardAction(&callback.CardActionTriggerEvent{Event: &callback.CardActionTriggerRequest{Operator: &callback.Operator{OpenID: "owner"}, Action: action, Context: &callback.Context{OpenChatID: "chat", OpenMessageID: "original"}}})
 		if err != nil || r == nil || r.Card == nil {
-			t.Fatal(err)
+			t.Fatalf("callback %q failed: %v", text, err)
 		}
-		encoded, err := json.Marshal(r.Card.Data)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(encoded)
+		current = nativeFormJSON(t, r.Card.Data)
 	}
-	if raw := click("calls"); strings.Count(raw, "chart_spec") != 2 || !strings.Contains(raw, `"value":12`) {
-		t.Fatal(raw)
+	assertCard(2, "Tokens 414", `"innerRadius":0.55`, `"type":"line"`, "66.7% · 1. worker", "33.3% · 2. helper")
+	click("图表 · 饼图")
+	assertCard(1, `"type":"pie"`, `"value":276`)
+	if spec := nativeFormFind(current, func(m map[string]any) bool { return m["type"] == "pie" }); spec["innerRadius"] != nil {
+		t.Fatal("pie retained donut hole")
 	}
-	if raw := click("off"); strings.Contains(raw, "chart_spec") || !strings.Contains(raw, "Tokens 69") {
-		t.Fatal(raw)
-	}
+	click("图表 · 柱状图")
+	assertCard(1, `"type":"bar"`, `"xField":"name"`)
+	click("图表 · 每日面积图")
+	assertCard(1, `"type":"area"`, `"value":207`)
+	click("近 30 天")
+	click("刷新")
+	assertCard(1, `"type":"area"`, "Tokens 414", "近 30 天")
+	click("图表 · 每日折线图")
+	assertCard(1, `"type":"line"`)
+	click("图表 · 多组趋势对比")
+	assertCard(1, `"seriesField":"series"`, `"series":"1. worker"`, `"series":"2. helper"`)
+	click("今天")
+	assertCard(1, `"type":"bar"`, `"xField":["name","series"]`, `"stack":false`, "不足两天")
+	click("近 7 天")
+	assertCard(1, `"type":"line"`, `"seriesField":"series"`)
+	click("指标 · 模型调用")
+	assertCard(1, `"type":"line"`, `"value":24`)
+	click("指标 · Tokens")
+	click("图表 · Token 堆叠柱图")
+	assertCard(1, `"stack":true`, `"series":"其余输入"`, `"series":"缓存读"`, `"series":"缓存写"`, `"series":"输出"`)
+	click("供应商")
+	click("指标 · 命中率 (%)")
+	assertCard(2, `"type":"bar"`, `"max":100`, `"value":40`, "vendor-helper")
+	click("指标 · 隐藏图表")
+	assertCard(0, "Tokens 414")
+	click("指标 · Tokens")
+	click("Agent")
+	click("图表 · 环形图")
+	assertCard(1, `"innerRadius":0.55`)
 	e.SetAdminFrom("other")
-	if raw := click("tokens"); strings.Contains(raw, "chart_spec") || strings.Contains(raw, "Tokens 69") {
+	click("图表 · 每日折线图")
+	assertCard(0)
+	if encoded, _ := json.Marshal(current); strings.Contains(string(encoded), "Tokens 414") {
 		t.Fatal("old card bypassed admin check")
 	}
 }
@@ -109,19 +166,15 @@ func TestSumChartNativeAndFallback(t *testing.T) {
 	c := core.CardChart{Title: "Cache (%)", Percent: true, Points: []core.ChartPoint{{Label: "one", Value: 70.5}, {Label: "two", Value: 0}}}
 	card := core.NewCard().Markdown("summary").Chart(c).Build()
 	raw := renderCard(card, "key")
-	for _, part := range []string{`"tag":"chart"`, `"type":"bar"`, `"direction":"horizontal"`, `"max":100`, `"value":70.5`, `"preview":true`} {
+	for _, part := range []string{`"tag":"chart"`, `"type":"bar"`, `"xField":"name"`, `"max":100`, `"value":70.5`, `"preview":true`} {
 		if !strings.Contains(raw, part) {
 			t.Fatal(raw)
 		}
 	}
-	c.Trend = true
+	c.Kind = core.ChartLine
 	spec := renderChart(c)["chart_spec"].(map[string]any)
 	if spec["type"] != "line" || spec["xField"] != "name" {
 		t.Fatal(spec)
-	}
-	c.Discrete = true
-	if renderChart(c)["chart_spec"].(map[string]any)["type"] != "bar" {
-		t.Fatal("gap connected")
 	}
 	for _, failure := range []error{classifyFeishuCardAPIError("reply", 230099, "invalid chart"), context.DeadlineExceeded} {
 		calls := 0

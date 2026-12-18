@@ -1058,17 +1058,24 @@ Grant imports and replacement explicitly on each trusted receiving instance unde
 
 ## Usage charts
 
-Administrators can use `/sum` for today's project usage. Instance administrators see projects in the same process. Feishu interactive cards show the top five groups by tokens, falling back to turns if token counts are unavailable. Select another metric or hide charts using the dropdown. Text details and `/usage` remain available.
+Administrators can use `/sum` for today's project usage. Instance administrators see projects in the same process. Feishu cards have separate metric and view menus. Auto shows a donut for agents, columns for other groups or hit rates, and a daily trend for multi-day data. If token counts are unavailable, Auto uses turns. Tap a chart to enlarge it. Text details and `/usage` remain available.
 
 | Command | Metric |
 | --- | --- |
-| `/sum 7d` | Tokens by agent and daily totals |
+| `/sum 7d` | Agent share and daily totals |
+| `/sum 7d view=compare` | Daily trends by agent |
+| `/sum 30d view=area` | Daily totals as an area chart (use `view=line` for a line) |
+| `/sum by=project view=stack` | Token breakdown by project |
+| `/sum 7d by=model view=pie` | Share by model (use `view=donut` for a ring) |
+| `/sum 7d view=bar` | Agent ranking as vertical columns |
 | `/sum 30d by=project chart=calls` | Model calls by project |
 | `/sum month by=provider chart=hit` | Cache hit rate weighted by input tokens |
 | `/sum all by=model chart=turns` | Turns by model |
 | `/sum today chart=off` | Text statistics only |
 
-Trends use the last 31 recorded dates and require two dates with measurements. Gaps use separate bars. Missing samples are omitted and an asterisk marks partial coverage. Totals and rankings use the entire selected period. Charts read local counters without calling the model.
+Rankings and comparisons use the top five groups for the full period. Pie and donut charts combine remaining groups as Other. Hit rates cannot be added, so they have no pie or donut option. Only Tokens supports stacked columns. Cache reads and writes are subtracted from input before stacking. Other input can include unreported cache activity.
+
+Trends use the last 31 recorded dates. Gaps or a single date use separate columns. Missing samples are omitted and an asterisk marks partial coverage. Charts read local counters without calling the model. Use `view=auto` to restore automatic selection.
 
 ## Multi-Bot Relay
 

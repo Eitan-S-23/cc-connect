@@ -28,18 +28,30 @@ type CardElement interface {
 // CardMarkdown renders markdown-formatted text.
 type CardMarkdown struct{ Content string }
 
+type ChartKind string
+
+const (
+	ChartBar        ChartKind = "bar"
+	ChartGroupedBar ChartKind = "grouped-bar"
+	ChartStackedBar ChartKind = "stacked-bar"
+	ChartLine       ChartKind = "line"
+	ChartArea       ChartKind = "area"
+	ChartPie        ChartKind = "pie"
+	ChartDonut      ChartKind = "donut"
+)
+
 // CardChart supplements the text summary. Renderers own the chart syntax.
 type CardChart struct {
-	Title    string
-	Trend    bool
-	Discrete bool // Daily bars avoid connecting points across missing days.
-	Percent  bool
-	Points   []ChartPoint
+	Title   string
+	Kind    ChartKind
+	Percent bool
+	Points  []ChartPoint
 }
 
 type ChartPoint struct {
-	Label string
-	Value float64
+	Label  string
+	Value  float64
+	Series string
 }
 
 func (CardChart) cardElement() {}
