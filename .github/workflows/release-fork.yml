@@ -80,6 +80,15 @@ jobs:
           fi
           bash .github/release-env.sh
 
+      - name: Check release notes before building
+        if: startsWith(env.RELEASE_TAG, 'fork-v') && !startsWith(env.RELEASE_TAG, 'fork-v0.0.0-relay-ci.')
+        run: |
+          notes="docs/releases/${RELEASE_TAG#fork-}.md"
+          if [[ ! -f "$notes" || ! -s "$notes" ]]; then
+            echo "::error::Missing or empty release notes: $notes"
+            exit 1
+          fi
+
       - name: Install pinned project-local Go and Node.js
         run: bash .github/setup-release-tools.sh web
 
