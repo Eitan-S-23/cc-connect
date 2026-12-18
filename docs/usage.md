@@ -18,7 +18,9 @@ Complete guide to using cc-connect features.
 - [Image and File Send-Back](#image-and-file-send-back)
 - [Scheduled Tasks (Cron)](#scheduled-tasks-cron)
 - [Shell Configuration](#shell-configuration)
+- [Usage charts](#usage-charts)
 - [Multi-Bot Relay](#multi-bot-relay)
+- [Task center and follow-ups](#task-center-and-follow-ups)
 - [Daemon Mode](#daemon-mode)
 - [Multi-Workspace Mode](#multi-workspace-mode)
 - [Web Admin Dashboard (Beta)](#web-admin-dashboard-beta)
@@ -40,6 +42,8 @@ Each user gets an independent session with full conversation context. Manage ses
 | `/current` | Show current session info |
 | `/history [n]` | Show last n messages (default 10; each entry follows `[display].history_max_len`, default 1000) |
 | `/usage` | Show account/model quota usage (if supported) |
+| `/sum [7d]` | View usage charts as an administrator. Defaults to today. |
+| `/relay` | Manage tasks, queued instructions and bindings in the collaboration menu. |
 | `/provider [...]` | Manage API providers |
 | `/model [switch <alias>]` | List available models or switch by alias |
 | `/dir [path]` | Show or switch the agent work directory |
