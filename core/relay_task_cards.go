@@ -9,7 +9,7 @@ import (
 )
 
 func (rm *RelayManager) needsRelayProgressCard(t relaytask.Task, now time.Time) bool {
-	if t.SourceNode != rm.tasks.Node || t.SourceRoute.Session == "" || t.State != "running" || t.StopRequested || !now.Before(t.Expires) || now.Before(t.SourceCardRetry) {
+	if t.SourceNode != rm.tasks.Node || t.SourceRoute.Session == "" || (t.State != "running" && t.State != relayWaitingChildren) || t.StopRequested || !now.Before(t.Expires) || now.Before(t.SourceCardRetry) {
 		return false
 	}
 	if t.SourceCardPhase == relayCardPhase(t) || t.Question == "" && t.ReviewID == "" && t.SourceCardID == "" && now.Sub(t.Created) < 10*time.Second {
@@ -39,7 +39,7 @@ func relayCardPhase(t relaytask.Task) string {
 	if t.Question != "" {
 		return "question/" + t.QuestionID
 	}
-	return "running/" + t.QuestionID
+	return t.State + "/" + t.QuestionID
 }
 
 func (e *Engine) relayDeliveryCard(t *relaytask.Task) *Card {

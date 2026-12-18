@@ -71,6 +71,44 @@ func TestFenceAndSubmitSerialize(t *testing.T) {
 	}
 }
 
+func TestRelayWaitingParentSurvivesRestartWithoutReexecution(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := request(s, 1)
+	route := Route{Project: "b", Session: "inbox"}
+	if _, _, err = s.Admit(parent, false, func(t *Task) error { t.TargetRoute = route; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Dispatch(parent.ID); err != nil {
+		t.Fatal(err)
+	}
+	route.SupervisorID = parent.ID
+	child, err := s.Allocate(Request{TargetProject: "c", TargetNode: "remote"}, route, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Finish(parent.ID, "completed", "report", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Allocate(Request{TargetProject: "other"}, route, 0); !errors.Is(err, ErrSealed) {
+		t.Fatal("late delegation admitted", err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = openTest(t, dir)
+	saved, err := s.Get(parent.ID)
+	if err != nil || saved.State != "waiting_children" || saved.Text != "report" || len(saved.Children) != 1 || saved.Children[0] != child.ID {
+		t.Fatal("lost parent dependency", err)
+	}
+	if err = s.Dispatch(parent.ID); !errors.Is(err, ErrSealed) {
+		t.Fatal("parent dispatched again", err)
+	}
+}
+
 func TestCrashBoundariesNewGenerationAndDurableDelivery(t *testing.T) {
 	dir := t.TempDir()
 	s, err := Open(dir)

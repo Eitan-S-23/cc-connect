@@ -41,13 +41,15 @@ func (e *Engine) taskActions(b *CardBuilder, t *relaytask.Task, detail bool) {
 			b.ButtonsEqual(DefaultBtn(e.i18n.T("relay_parent"), "cmd:/relay manage task "+t.SourceRoute.ParentID))
 		}
 	}
-	if t.State == "running" && !t.StopRequested {
+	if (t.State == "running" || t.State == relayWaitingChildren) && !t.StopRequested {
 		switch t.ReviewState {
 		case "agent":
 			b.Note(e.i18n.T("relay_review_agent"))
 		case "user":
 			b.Note(e.i18n.T("relay_review_human"))
 		}
+	}
+	if t.State == "running" && !t.StopRequested {
 		if t.Question != "" && t.QuestionID != "" {
 			if detail {
 				b.Note(t.Question)

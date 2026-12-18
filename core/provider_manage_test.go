@@ -13,6 +13,24 @@ import (
 	"time"
 )
 
+func TestProviderManageRotateOnlyTheEditedKey(t *testing.T) {
+	old := ProviderConfig{Name: "beta", BaseURL: "https://example.invalid", APIKey: "old"}
+	previous := []ProviderConfig{{Name: "alpha"}, old}
+	for _, tc := range []struct{ key, endpoint, want string }{
+		{"new", old.BaseURL, "beta"},
+		{"new", "https://other.invalid", ""},
+		{"", old.BaseURL, ""},
+		{old.APIKey, old.BaseURL, ""},
+	} {
+		next := old
+		next.APIKey, next.BaseURL = tc.key, tc.endpoint
+		result := &ProviderManageResult{EditedName: old.Name, Providers: []ProviderConfig{previous[0], next}}
+		if got := rotatedProvider(previous, result); got != tc.want {
+			t.Errorf("rotation detection got %q, want %q", got, tc.want)
+		}
+	}
+}
+
 func providerManageTestMsg(user, command string, form *CardFormSubmission) *Message {
 	msg := transferMessage(user, command, nil)
 	msg.Form = form

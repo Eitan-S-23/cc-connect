@@ -258,6 +258,9 @@ func (rm *RelayManager) sendLive(ctx context.Context, req RelayRequest) (*RelayR
 	defer cancel()
 	select {
 	case outcome := <-result:
+		if saved, err := rm.tasks.Get(task.ID); err == nil && saved.State == relayWaitingChildren {
+			return rm.detachRelay(task.ID)
+		}
 		_ = rm.tasks.Update(task.ID, func(t *relaytask.Task) error { t.ToolReturned = true; t.SourceReceived = true; return nil })
 		saved, err := rm.tasks.Get(task.ID)
 		if err != nil {

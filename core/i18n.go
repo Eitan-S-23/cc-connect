@@ -940,6 +940,7 @@ const (
 	MsgRelayStateSubmitting          MsgKey = "relay_state_submitting"
 	MsgRelayStateAccepted            MsgKey = "relay_state_accepted"
 	MsgRelayStateRunning             MsgKey = "relay_state_running"
+	MsgRelayStateChildren            MsgKey = "relay_state_waiting_children"
 	MsgRelayStateCompleted           MsgKey = "relay_state_completed"
 	MsgRelayStateInterrupted         MsgKey = "relay_state_interrupted"
 	MsgRelayStateUnknown             MsgKey = "relay_state_unknown"
@@ -1078,6 +1079,7 @@ var messages = map[MsgKey]map[Language]string{
 	MsgRelayStateSubmitting:                           {LangEnglish: "Submitting", LangChinese: "正在提交", LangTraditionalChinese: "正在提交", LangJapanese: "送信中", LangSpanish: "Enviando"},
 	MsgRelayStateAccepted:                             {LangEnglish: "Accepted", LangChinese: "已接单", LangTraditionalChinese: "已接單", LangJapanese: "受理済み", LangSpanish: "Aceptado"},
 	MsgRelayStateRunning:                              {LangEnglish: "Running", LangChinese: "执行中", LangTraditionalChinese: "執行中", LangJapanese: "実行中", LangSpanish: "En ejecución"},
+	MsgRelayStateChildren:                             {LangEnglish: "Waiting for child tasks", LangChinese: "等待子任务", LangTraditionalChinese: "等待子工作", LangJapanese: "子タスクの完了待ち", LangSpanish: "Esperando subtareas"},
 	MsgRelayStateCompleted:                            {LangEnglish: "Completed", LangChinese: "执行完成", LangTraditionalChinese: "執行完成", LangJapanese: "実行完了", LangSpanish: "Completado"},
 	MsgRelayStateInterrupted:                          {LangEnglish: "Interrupted", LangChinese: "执行中断", LangTraditionalChinese: "執行中斷", LangJapanese: "中断", LangSpanish: "Interrumpido"},
 	MsgRelayStateUnknown:                              {LangEnglish: "Execution outcome unknown", LangChinese: "执行结果未知", LangTraditionalChinese: "執行結果未知", LangJapanese: "実行結果不明", LangSpanish: "Resultado desconocido"},

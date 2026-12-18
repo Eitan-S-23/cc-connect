@@ -37,6 +37,14 @@ The receipt records admission, not model acknowledgement. A running agent can
 ask up to five clarification questions per task. The CLI waits up to ten
 minutes per question. A clarification can never approve a tool.
 
+When a worker returns while its delegated children are still running, the
+parent task stays in waiting_children. The chat is released, while review
+and stop-tree requests keep using the original authority and bindings. The
+upstream result includes the parent's report and the outcome of asynchronous
+children. A child failure interrupts the parent. Child transcripts and files
+are not copied into an ancestor's report. Failed turns preserve partial
+assistant output for their direct supervisor.
+
 ## Live task supervision
 
 Live dispatch intersects the source mode, inherited task ceiling, binding,

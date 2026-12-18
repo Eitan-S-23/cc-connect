@@ -2217,6 +2217,54 @@ func TestCUJ_F1_ProviderSwitchPreservesThreadHistory(t *testing.T) {
 	}
 }
 
+func TestCUJ_F1_KeyRotationResumesPinnedThread(t *testing.T) {
+	e, _, p := providerFormEngine(t)
+	a := &cujPinnedProvider{}
+	a.providers = []ProviderConfig{{Name: "alpha", BaseURL: "https://alpha.invalid/v1", APIKey: "old"}}
+	a.active = "alpha"
+	e.agent = a
+	e.SetProviderManageFuncs(func() (*ProviderManageSnapshot, error) {
+		return &ProviderManageSnapshot{ProjectName: "target", Revision: "fixture", ActiveProvider: "alpha", Items: []ProviderManageItem{{Name: "alpha", BaseURL: a.providers[0].BaseURL, Active: true, HasAPIKey: true}}}, nil
+	}, func(req ProviderEditRequest) (*ProviderManageResult, error) {
+		next := a.providers[0]
+		next.APIKey = req.APIKey
+		return &ProviderManageResult{ActiveProvider: "alpha", Providers: []ProviderConfig{next}, EditedName: req.Name}, nil
+	}, func([]string, string) (*ProviderManageResult, error) { t.Fatal("unexpected deletion"); return nil, nil })
+	const key = "test:chat:owner"
+	s := e.sessions.GetOrCreateActive(key)
+	s.SetAgentSessionID("thread-one", a.Name())
+	s.SetActiveProvider("alpha")
+	s.AddHistory("user", "before-rotation")
+	live := newControllableSession("thread-one")
+	e.interactiveStates[key] = &interactiveState{agentSession: live}
+	send := func(cmd string, form *CardFormSubmission) {
+		e.ReceiveMessage(p, providerManageTestMsg("owner", cmd, form))
+	}
+	getForm := func() CardForm {
+		t.Helper()
+		if len(p.repliedCards) == 0 {
+			t.Fatal("missing provider card", p.getSent())
+		}
+		return providerFormFromCard(t, p.repliedCards[len(p.repliedCards)-1])
+	}
+	send("/provider manage edit", nil)
+	pick := getForm()
+	send("/provider manage edit-select", &CardFormSubmission{ID: pick.ID, Values: map[string]string{"provider": optionValueForLabel(t, pick.Fields[0], "alpha")}})
+	send("/provider manage edit-submit", &CardFormSubmission{ID: getForm().ID, Values: map[string]string{"base_url": a.providers[0].BaseURL, "api_key": "rotated-fixture"}})
+	if a.providers[0].APIKey != "rotated-fixture" || !live.closeFinished.Load() {
+		t.Fatal("worker not reconnected on rotation")
+	}
+	send("/history 10", nil)
+	if s.GetAgentSessionID() != "thread-one" || !strings.Contains(strings.Join(p.getSent(), " "), "before-rotation") {
+		t.Fatalf("key-only edit lost the original thread or history: thread=%q, entries=%d", s.GetAgentSessionID(), s.HistoryLen())
+	}
+	send("continue conversation", nil)
+	waitAttentionSessionIdle(t, e, key)
+	if !strings.Contains(strings.Join(p.getSent(), " "), "resumed thread-one via alpha") {
+		t.Fatal("next turn did not resume the original thread")
+	}
+}
+
 func TestCUJ_F1_ProviderSwitchLinkedToAgent(t *testing.T) {
 	t.Log("CUJ-F1: provider switching is per-agent; covered by agent/*_test.go provider tests")
 }

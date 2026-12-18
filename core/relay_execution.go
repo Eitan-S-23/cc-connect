@@ -165,7 +165,7 @@ func (rm *RelayManager) enforceRelayExecution() {
 		return
 	}
 	for _, task := range tasks {
-		if task.SourceNode == rm.tasks.Node && task.State == "running" && task.Ceiling != "" && !rm.delegationStillAllowed(&task) {
+		if task.SourceNode == rm.tasks.Node && (task.State == "running" || task.State == relayWaitingChildren) && task.Ceiling != "" && !rm.delegationStillAllowed(&task) {
 			if task.TargetNode == rm.tasks.Node {
 				_, _ = rm.StopTask(task.SourceRoute.Project, task.SourceRoute.Session, task.ID)
 			} else {

@@ -7222,6 +7222,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			return
 
 		case EventError:
+			turn.rememberFailure(textParts)
 			cp.Finalize(ProgressCardStateFailed)
 			sp.discard()
 			state.mu.Lock()

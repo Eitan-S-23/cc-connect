@@ -87,6 +87,10 @@ type relayWireResult struct {
 func wireResult(t *relaytask.Task) relayWireResult {
 	out := relayWireResult{Request: t.Request, State: t.State, Text: t.Text, Error: t.Error, Silent: t.Silent, DispatchStarted: t.DispatchStarted, Artifacts: t.Artifacts}
 	out.Question, out.QuestionID, out.StopRequested = t.Question, t.QuestionID, t.StopRequested
+	if t.State == relayWaitingChildren {
+		out.Text = ""
+		return out
+	}
 	b, _ := json.Marshal(t.Text)
 	if len(b) > 16<<10 {
 		out.TextBytes = int64(len(t.Text))
@@ -721,6 +725,10 @@ func (rm *RelayManager) handlePeer(ctx context.Context, c *relaypeer.Connection,
 					turn.mu.Unlock()
 					if !e.stopInteractiveSessionTask(key, false, turn) {
 						turn.requestStop()
+					}
+				} else if t.State == relayWaitingChildren {
+					if err := rm.stopWaitingParent(t.ID); err != nil {
+						return err
 					}
 				}
 				t, err = rm.tasks.Get(t.ID)

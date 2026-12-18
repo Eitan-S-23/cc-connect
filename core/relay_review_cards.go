@@ -89,14 +89,14 @@ func (rm *RelayManager) decideReview(owner relaypeer.Owner, args []string, form 
 		return errSteerStale
 	}
 	t, err := rm.QueryTask(owner.Project, owner.Session, args[0])
-	if err != nil || t.SourceRoute.Platform != owner.Platform || t.SourceRoute.User != owner.User || t.ReviewID != args[1] || t.ReviewState != "user" || t.State != "running" || t.StopRequested || t.SourceRoute.SupervisorID != "" {
+	if err != nil || t.SourceRoute.Platform != owner.Platform || t.SourceRoute.User != owner.User || t.ReviewID != args[1] || t.ReviewState != "user" || t.Terminal() || t.StopRequested || t.SourceRoute.SupervisorID != "" {
 		return errSteerStale
 	}
 	rr := &rm.reviews
 	rr.mu.Lock()
 	defer rr.mu.Unlock()
 	j := rr.jobs[args[1]]
-	if j == nil || j.request.Task != t.ID || j.verdict.Decision != "pending" || time.Now().After(j.deadline) {
+	if j == nil || !reviewable(t, j.request) || j.request.Task != t.ID || j.verdict.Decision != "pending" || time.Now().After(j.deadline) {
 		return errSteerStale
 	}
 	v := relayVerdict{Decision: args[2]}

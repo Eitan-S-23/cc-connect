@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"log/slog"
 	"sort"
 	"time"
 
@@ -53,6 +54,12 @@ func (rm *RelayManager) requestPeerTaskStops(node string) {
 	defer cancel()
 	for _, task := range tasks {
 		if task.Terminal() || task.SourceNode != node && task.TargetNode != node {
+			continue
+		}
+		if task.TargetNode == rm.tasks.Node && task.State == relayWaitingChildren {
+			if err := rm.stopWaitingParent(task.ID); err != nil {
+				slog.Warn("relay: unable to stop waiting parent", "error", err)
+			}
 			continue
 		}
 		_ = rm.tasks.Update(task.ID, func(t *relaytask.Task) error {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -23,6 +24,7 @@ type relayTurn struct {
 	boundary       string
 	reviewing      atomic.Bool
 	asyncReviewIDs map[string]bool
+	partial        string
 	rm             *RelayManager
 	done           chan relayOutcome
 	closed         bool
@@ -126,6 +128,23 @@ func (t *relayTurn) dispatch() error {
 	return t.rm.tasks.Dispatch(t.id)
 }
 
+// Keep evidence until retries settle. A successful attempt uses its own result.
+func (t *relayTurn) rememberFailure(parts []string) {
+	if t == nil {
+		return
+	}
+	text := strings.Join(parts, "")
+	if stripped, ok := stripTrailingSilent(text); ok {
+		text = stripped
+	}
+	if strings.TrimSpace(text) == "" || isSilentReply(text) {
+		return
+	}
+	t.mu.Lock()
+	t.partial = text
+	t.mu.Unlock()
+}
+
 func (t *relayTurn) finish(text string, err error, silent bool) error {
 	if t == nil {
 		return nil
@@ -139,6 +158,9 @@ func (t *relayTurn) finish(text string, err error, silent bool) error {
 	if err != nil {
 		state = "interrupted"
 		problem = err.Error()
+		if text == "" && !t.stopping && !errors.Is(err, context.Canceled) {
+			text = t.partial
+		}
 	}
 	if t.stopping || t.session != nil && !t.session.ownsTurn(t.lockGen) {
 		state = "interrupted"
@@ -307,6 +329,10 @@ func (rm *RelayManager) StopTask(from, session, id string) (*relaytask.Task, err
 		} else {
 			turn.requestStop()
 		}
+	} else if t.State == relayWaitingChildren {
+		if err := rm.stopWaitingParent(id); err != nil {
+			return nil, err
+		}
 	}
 	return rm.tasks.Get(id)
 }
@@ -416,6 +442,7 @@ func (rm *RelayManager) deliverTasks() {
 	if err != nil {
 		return
 	}
+	rm.settleChains(tasks)
 	rm.resumeRelaySources(tasks)
 	attempted := 0
 	for n := 0; n < len(tasks); n++ {

@@ -78,6 +78,7 @@ func (r Request) Digest() string {
 
 type Task struct {
 	Request
+	Children           []string        `json:"children,omitempty"`
 	Digest             string          `json:"digest"`
 	State              string          `json:"state"`
 	Text               string          `json:"text"`
@@ -347,6 +348,7 @@ func (s *Store) Get(id string) (*Task, error) {
 
 func copyTask(task *Task) *Task {
 	copy := *task
+	copy.Children = slices.Clone(task.Children)
 	copy.Inputs = slices.Clone(task.Inputs)
 	copy.ReviewLog = slices.Clone(task.ReviewLog)
 	copy.Artifacts = slices.Clone(task.Artifacts)
@@ -393,6 +395,21 @@ func (s *Store) Allocate(req Request, route Route, remoteHWM int64) (*Task, erro
 		req.SourceNode = s.Node
 		req.Sequence = seq + 1
 		req.ID = NewID()
+		// Register the dependency atomically with allocation. A concurrent
+		// parent completion must either see the child or reject its launch.
+		if route.SupervisorID != "" {
+			parent, err := get(tx, route.SupervisorID)
+			if err != nil {
+				return err
+			}
+			if parent.TargetNode != s.Node || parent.State != "running" || parent.StopRequested || parent.TargetRoute.Session != route.Session || parent.TargetRoute.Project != route.Project || time.Now().After(parent.Expires) {
+				return ErrSealed
+			}
+			parent.Children = append(parent.Children, req.ID)
+			if err := put(tx, parent); err != nil {
+				return err
+			}
+		}
 		if _, err = tx.Exec("INSERT INTO relay_seq VALUES(?,?,?,?,?) ON CONFLICT(source,node,target,generation) DO UPDATE SET seq=excluded.seq", s.Node, req.TargetNode, req.TargetProject, req.Generation, req.Sequence); err != nil {
 			return err
 		}
@@ -480,7 +497,7 @@ func (s *Store) HighWater(r Request) (int64, error) {
 
 func (s *Store) Dispatch(id string) error {
 	return s.Update(id, func(t *Task) error {
-		if t.Terminal() || t.State == "stop_requested" {
+		if t.Terminal() || t.State == "stop_requested" || t.State == "waiting_children" {
 			return ErrSealed
 		}
 		t.State = "running"
@@ -492,7 +509,7 @@ func (s *Store) Dispatch(id string) error {
 
 func (s *Store) Finish(id, state, text, problem string, silent bool) error {
 	err := s.Update(id, func(t *Task) error {
-		if t.Terminal() {
+		if t.Terminal() || t.State == "waiting_children" {
 			return nil
 		}
 		if t.State == "stop_requested" {
@@ -505,7 +522,6 @@ func (s *Store) Finish(id, state, text, problem string, silent bool) error {
 		if !t.DispatchStarted && state != "completed" {
 			state = "failed_before_exec"
 		}
-		t.State = state
 		// Bound journal growth. Large outputs should be exported explicitly; never
 		// silently present a shortened result as complete.
 		if len(text) > 16<<20 {
@@ -516,9 +532,13 @@ func (s *Store) Finish(id, state, text, problem string, silent bool) error {
 		if len(problem) > 4096 {
 			problem = problem[:4096]
 		}
+		t.State = state
 		t.Text = text
 		t.Error = problem
 		t.Silent = silent
+		if t.State == "completed" && len(t.Children) > 0 {
+			t.State = "waiting_children"
+		}
 		return nil
 	})
 	// Failure to save a real execution result disables further admissions.
@@ -582,7 +602,7 @@ func (s *Store) recover() error {
 				return err
 			}
 		}
-		if t.Terminal() {
+		if t.Terminal() || t.State == "waiting_children" {
 			continue
 		}
 		state := "failed_before_exec"

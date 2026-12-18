@@ -61,3 +61,29 @@ func TestRelayExecutionCloneNeverChangesDailyModeOrProvider(t *testing.T) {
 		}
 	}
 }
+
+func TestRelayQuestionFeatureDoesNotDowngradeSupervisor(t *testing.T) {
+	flag := []string{"--enable", "default_mode_request_user_input"}
+	a := &Agent{workDir: t.TempDir(), codexHome: t.TempDir(), backend: "app_server", mode: "yolo", cliExtraArgs: flag}
+	for mode, want := range map[string]string{"yolo": "full", "auto-edit": "workspace", "suggest": "readonly"} {
+		a.mode = mode
+		if got := a.RelayDelegationCeiling(); got != want {
+			t.Errorf("%s ceiling=%s, want %s", mode, got, want)
+		}
+	}
+	a.mode = "yolo"
+	review, err := a.NewRelayReviewer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer review.Stop()
+	if c := review.(*Agent); c.mode != "relay-readonly" || len(c.cliExtraArgs) != 0 || len(a.cliExtraArgs) != 2 {
+		t.Fatal("unexpected reviewer or daily arguments")
+	}
+	for _, args := range [][]string{{"--enable"}, {"--enable", "other"}, {"--enable", "default_mode_request_user_input", "--yolo"}, {"-c", "features.default_mode_request_user_input=true"}} {
+		a.cliExtraArgs = args
+		if a.RelayDelegationCeiling() != core.RelayReadOnly || len(a.RelayExecutionPresets()) != 0 {
+			t.Fatal("unrecognized arguments accepted", args)
+		}
+	}
+}

@@ -10,10 +10,19 @@ import (
 
 func (a *Agent) RelayExecutionCeiling() string { return a.RelayDelegationCeiling() }
 
+// Only the exact daily App Server question switch is independent of the
+// sandbox. Isolated adapters still start with no extra arguments.
+func (a *Agent) relayConfigSupportedLocked() bool {
+	if a.permissionProfile != "" || normalizeAppServerURL(a.appServerURL) != "stdio://" {
+		return false
+	}
+	return len(a.cliExtraArgs) == 0 || a.backend == "app_server" && slices.Equal(a.cliExtraArgs, []string{"--enable", "default_mode_request_user_input"})
+}
+
 func (a *Agent) RelayDelegationCeiling() string {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	if a.permissionProfile != "" || len(a.cliExtraArgs) > 0 || normalizeAppServerURL(a.appServerURL) != "stdio://" {
+	if !a.relayConfigSupportedLocked() {
 		return core.RelayReadOnly
 	}
 	switch normalizeMode(a.mode) {
@@ -41,7 +50,7 @@ func (a *Agent) RelayExecutionPresets() []string {
 	defer a.mu.RUnlock()
 	// Profiles, remote app-servers and extra CLI arguments can override the
 	// sandbox. Do not advertise a boundary we cannot verify.
-	if a.permissionProfile != "" || normalizeAppServerURL(a.appServerURL) != "stdio://" || len(a.cliExtraArgs) != 0 {
+	if !a.relayConfigSupportedLocked() {
 		return nil
 	}
 	if relayProjectConfigPresent(a.workDir) {
@@ -56,7 +65,7 @@ func (a *Agent) NewRelayExecutionAgent(preset string) (core.Agent, error) {
 	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	if a.permissionProfile != "" || normalizeAppServerURL(a.appServerURL) != "stdio://" || len(a.cliExtraArgs) != 0 || preset != core.RelayFullAccess && relayProjectConfigPresent(a.workDir) {
+	if !a.relayConfigSupportedLocked() || preset != core.RelayFullAccess && relayProjectConfigPresent(a.workDir) {
 		return nil, errors.New("codex: relay execution configuration changed")
 	}
 	mode := "relay-readonly"

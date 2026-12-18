@@ -101,6 +101,20 @@ func TestRelayClosedEventStreamRetainsPartialResult(t *testing.T) {
 	}
 }
 
+func TestRelayEventErrorRetainsPartialResult(t *testing.T) {
+	f := newLiveFixture(t)
+	f.setup()
+	done := f.send()
+	liveAwaitPrompt(t, f.as)
+	f.as.events <- Event{Type: EventText, Content: "partial evidence"}
+	f.as.events <- Event{Type: EventError, Error: errors.New("worker failed")}
+	got := liveAwaitResult(t, done)
+	task := waitTask(t, f)
+	if got.err == nil || task.State != "interrupted" || task.Text != "partial evidence" || task.Error != "worker failed" {
+		t.Fatalf("state=%q partial=%q error=%q", task.State, task.Text, task.Error)
+	}
+}
+
 func TestRelayOldStopCannotCancelLaterHumanTurn(t *testing.T) {
 	f := newLiveFixture(t)
 	f.setup()

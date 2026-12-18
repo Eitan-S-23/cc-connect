@@ -65,7 +65,12 @@ func (rm *RelayManager) supervisor(node string, r relayReviewRequest) (*relaytas
 	}
 	if route.SupervisorID != "" {
 		parent, err := rm.receivedTask(project, route.Session, route.SupervisorID)
-		if err != nil || parent.State != "running" || parent.StopRequested {
+		if err == nil && parent.State == relayWaitingChildren {
+			_, err = rm.waitingSupervisor(t)
+		} else if err == nil && (parent.State != "running" || parent.StopRequested) {
+			err = errors.New("relay: parent task inactive")
+		}
+		if err != nil {
 			return nil, nil, errors.New("relay: parent task inactive")
 		}
 	}
@@ -73,6 +78,10 @@ func (rm *RelayManager) supervisor(node string, r relayReviewRequest) (*relaytas
 		return nil, nil, errors.New("relay: action exceeds the supervisor's authority")
 	}
 	return t, a, nil
+}
+
+func reviewable(t *relaytask.Task, r relayReviewRequest) bool {
+	return t.State == "running" || t.State == relayWaitingChildren && r.Depth > 0
 }
 
 func (rm *RelayManager) pollReview(node string, r relayReviewRequest) (relayVerdict, error) {
@@ -87,7 +96,7 @@ func (rm *RelayManager) pollReview(node string, r relayReviewRequest) (relayVerd
 	if t.State == "submitting" || t.State == "accepted" {
 		return relayVerdict{Decision: "pending"}, nil
 	}
-	if t.State != "running" {
+	if !reviewable(t, r) {
 		return relayVerdict{}, errors.New("relay: worker inactive")
 	}
 	rr := &rm.reviews
@@ -98,7 +107,7 @@ func (rm *RelayManager) pollReview(node string, r relayReviewRequest) (relayVerd
 	}
 	// A previous approval may have committed while this poll waited for the lock.
 	t, err = rm.tasks.Get(r.Task)
-	if err != nil || t.StopRequested || t.State != "running" {
+	if err != nil || t.StopRequested || !reviewable(t, r) {
 		return relayVerdict{}, errors.New("relay: review no longer active")
 	}
 	if rr.jobs == nil {
@@ -134,7 +143,7 @@ func (rm *RelayManager) pollReview(node string, r relayReviewRequest) (relayVerd
 		}
 	}
 	if err := rm.tasks.Update(t.ID, func(v *relaytask.Task) error {
-		if v.State != "running" || v.StopRequested || v.ReviewID != "" {
+		if !reviewable(v, r) || v.StopRequested || v.ReviewID != "" {
 			return errors.New("relay: task changed")
 		}
 		v.ReviewID, v.ReviewState = r.ID, "agent"
@@ -164,6 +173,9 @@ func (rm *RelayManager) runReview(t *relaytask.Task, a Agent, j *relayReviewJob,
 			parent := rm.turns[id]
 			rm.tasksMu.Unlock()
 			v = relayVerdict{Decision: "deny"}
+			if saved, err := rm.waitingSupervisor(t); err == nil {
+				parent = &relayTurn{rm: rm, id: saved.ID, request: saved.Request, authorize: func() error { _, e := rm.waitingSupervisor(t); return e }}
+			}
 			if parent != nil {
 				next := r
 				next.ID = relaytask.NewID()

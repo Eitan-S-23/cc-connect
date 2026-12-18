@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -953,6 +954,8 @@ func (e *Engine) renderProviderManageDeleteConfirmForm(id string, snap *Provider
 }
 
 type providerManageScopeState struct {
+	keepThreadFor string
+	oldActive     string
 	workspaceDir  string
 	sessions      *SessionManager
 	agentAffected bool
@@ -1098,6 +1101,10 @@ func (e *Engine) publishManagedProviders(result *ProviderManageResult, affected 
 	var scopes []providerManageScopeState
 	applyAgent := func(workspaceDir string, agent Agent, sessions *SessionManager) {
 		oldActiveName := ""
+		keepThreadFor := ""
+		if pinned, ok := agent.(ThreadProviderSwitcher); ok && result.EditedName != "" && len(result.Deleted) == 0 {
+			keepThreadFor = rotatedProvider(pinned.ListProviders(), result)
+		}
 		agentAffected := false
 		agentGone := false
 		if sw, ok := agent.(ProviderSwitcher); ok {
@@ -1132,6 +1139,8 @@ func (e *Engine) publishManagedProviders(result *ProviderManageResult, affected 
 			}
 		}
 		scopes = append(scopes, providerManageScopeState{
+			keepThreadFor: keepThreadFor,
+			oldActive:     oldActiveName,
 			workspaceDir:  workspaceDir,
 			sessions:      sessions,
 			agentAffected: agentAffected,
@@ -1199,7 +1208,15 @@ func (e *Engine) publishManagedProviders(result *ProviderManageResult, affected 
 						}
 					}
 				}
-				session.SetAgentSessionID("", "")
+				// Always retire the process holding the old credential. Only a
+				// key rotation on a thread-aware adapter can reuse its ID.
+				provider := ap
+				if provider == "" {
+					provider = sc.oldActive
+				}
+				if sc.keepThreadFor == "" || sc.keepThreadFor != provider || sessionGone {
+					session.SetAgentSessionID("", "")
+				}
 				if sessionGone {
 					session.SetActiveProvider(fallback)
 				}
@@ -1253,4 +1270,23 @@ func (e *Engine) publishManagedProviders(result *ProviderManageResult, affected 
 	}
 
 	return anyAffected || len(toCleanup) > 0
+}
+
+func rotatedProvider(previous []ProviderConfig, result *ProviderManageResult) string {
+	for _, old := range previous {
+		if old.Name != result.EditedName {
+			continue
+		}
+		for _, next := range result.Providers {
+			if next.Name != old.Name || next.APIKey == "" || old.APIKey == next.APIKey {
+				continue
+			}
+			old.APIKey = next.APIKey
+			if reflect.DeepEqual(old, next) {
+				return next.Name
+			}
+			return ""
+		}
+	}
+	return ""
 }
