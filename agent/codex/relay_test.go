@@ -76,7 +76,11 @@ func TestRelayQuestionFeatureDoesNotDowngradeSupervisor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer review.Stop()
+	t.Cleanup(func() {
+		if err := review.Stop(); err != nil {
+			t.Errorf("stop relay reviewer: %v", err)
+		}
+	})
 	if c := review.(*Agent); c.mode != "relay-readonly" || len(c.cliExtraArgs) != 0 || len(a.cliExtraArgs) != 2 {
 		t.Fatal("unexpected reviewer or daily arguments")
 	}
