@@ -50,6 +50,48 @@ func TestCUJ_Relay2_FirstInviteConfiguresCloudStudioAndDeliversFile(t *testing.T
 	runPeerFirstInviteJourney(t)
 }
 
+func TestCUJ_Relay3_SteerRunningWorkerFromSourceTaskList(t *testing.T) {
+	f, worker, id := startSteerCardTask(t)
+	p := steerCardPlatform()
+	key := f.request().SessionKey
+	send := func(action string, form *CardFormSubmission) *Card {
+		t.Helper()
+		f.a.ReceiveMessage(p, &Message{SessionKey: key, Platform: p.Name(), UserID: "admin",
+			Content: strings.TrimPrefix(action, "cmd:"), Form: form, ReplyCtx: liveTestContext{key, true}})
+		return p.lastCard(t)
+	}
+	home := send("/relay", nil)
+	open, ok := findCardAction(home, "cmd:/relay manage tasks")
+	if !ok {
+		t.Fatal(home.RenderText())
+	}
+	list := send(open.Value, nil)
+	steer, ok := findCardAction(list, "cmd:/relay manage task-steer "+id)
+	if !ok || !strings.Contains(list.RenderText(), "b") {
+		t.Fatal(list.RenderText())
+	}
+	card := send(steer.Value, nil)
+	form := providerFormFromCard(t, card)
+	if !form.StackButtons || len(form.Fields) != 2 || len(form.Fields[0].Options) != 3 || !form.Fields[1].Required || !strings.Contains(card.RenderText(), id[:8]) {
+		t.Fatal("expected mode and message input with the selected task identity", card.RenderText())
+	}
+	const text = "Also verify mobile layout"
+	input := &CardFormSubmission{ID: form.ID, Values: map[string]string{"mode": "live", "message": text}}
+	preview := send(form.Submit.Value, input)
+	confirm, ok := findCardAction(preview, "cmd:/relay manage steer-confirm "+form.ID)
+	if !ok || !strings.Contains(preview.RenderText(), text) || len(worker.inputs) != 0 {
+		t.Fatal(preview.RenderText())
+	}
+	receipt := send(confirm.Value, nil)
+	if !strings.Contains(receipt.RenderText(), "sent") || !strings.Contains(receipt.RenderText(), id[:8]) || strings.Contains(receipt.RenderText(), text) {
+		t.Fatal(receipt.RenderText())
+	}
+	send(confirm.Value, nil)
+	if len(worker.inputs) != 1 || <-worker.inputs != text || len(f.as.prompts) != 0 {
+		t.Fatal("expected a single live supplement, without a new turn")
+	}
+}
+
 func TestCUJ_D1_DirListBrowseHomeAndSelect(t *testing.T) {
 	dir := dirListFixture(t, 41)
 	e, _, p := dirListTestEngine(t, dir, LangEnglish)

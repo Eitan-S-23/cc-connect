@@ -25,6 +25,14 @@ func (e *Engine) cmdRelay(p Platform, msg *Message, args []string) {
 		e.cmdRelayManagement(p, msg, args[1:])
 		return
 	}
+	switch args[0] {
+	case "tasks", "queue", "agents":
+		e.cmdRelayManagement(p, msg, args)
+		return
+	case "steer":
+		e.cmdRelayManagement(p, msg, append([]string{"task-steer"}, args[1:]...))
+		return
+	}
 	if args[0] == "setup" {
 		action := "setup-inject"
 		if len(args) > 1 && args[1] == "view" {

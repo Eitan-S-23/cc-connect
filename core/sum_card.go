@@ -19,6 +19,7 @@ type sumView struct {
 	period, dimension, page int
 	detail                  bool
 	filter                  string
+	chart                   string
 }
 
 func parseSum(args []string) (sumView, bool) {
@@ -41,6 +42,11 @@ func parseSum(args []string) (sumView, bool) {
 			v.page = n - 1
 		case key == "detail":
 			v.detail = true
+		case strings.HasPrefix(key, "chart="):
+			v.chart = strings.TrimPrefix(key, "chart=")
+			if !slices.Contains(sumChartModes, v.chart) {
+				return v, false
+			}
 		case v.filter == "" && len(arg) <= 160:
 			v.filter = arg
 		default:
@@ -53,6 +59,9 @@ func (v sumView) action() string {
 	a := fmt.Sprintf("act:/sum %s by=%s page=%d", sumPeriods[v.period], sumDimensions[v.dimension], v.page+1)
 	if v.detail {
 		a += " detail"
+	}
+	if v.chart != "" {
+		a += " chart=" + v.chart
 	}
 	if v.filter != "" {
 		a += " " + v.filter
@@ -117,6 +126,12 @@ func (e *Engine) sumCard(platform, user string, args []string, interactive bool)
 		return fail(l.unavailable)
 	}
 	groups := map[string]sumstore.Stats{}
+	charts, ok := e.platformForName(platform).(CardChartSender)
+	showCharts := interactive && ok && charts.SupportsCardCharts()
+	var daily map[string]sumstore.Stats
+	if showCharts && first != last && v.chart != "off" {
+		daily = make(map[string]sumstore.Stats)
+	}
 	var total sumstore.Stats
 	for k, s := range rows {
 		if v.filter != "" && !strings.EqualFold(v.filter, k.Project) && !strings.EqualFold(v.filter, k.Agent) {
@@ -127,6 +142,11 @@ func (e *Engine) sumCard(platform, user string, args []string, interactive bool)
 		g.Add(s)
 		groups[name] = g
 		total.Add(s)
+		if daily != nil {
+			d := daily[k.Day]
+			d.Add(s)
+			daily[k.Day] = d
+		}
 	}
 	names := make([]string, 0, len(groups))
 	for name := range groups {
@@ -158,6 +178,9 @@ func (e *Engine) sumCard(platform, user string, args []string, interactive bool)
 		b.Markdown(l.empty)
 	} else {
 		b.Markdown(l.format(total, true))
+		if showCharts {
+			l.addSumCharts(b, v, total, groups, daily)
+		}
 	}
 	size := 5
 	if v.detail {
@@ -226,7 +249,7 @@ func sumLabel(s string) string {
 	return strings.NewReplacer("<", "(", ">", ")", "[", "(", "]", ")", "*", "", "`", "", "\n", " ", "\r", " ").Replace(s)
 }
 
-const sumHelp = "/sum [today|yesterday|7d|30d|month|all] [agent/project] [by=agent|project|provider|model] [detail] [page=2]"
+const sumHelp = "/sum [today|yesterday|7d|30d|month|all] [agent/project] [by=agent|project|provider|model] [detail] [page=2] [chart=tokens|calls|hit|turns|off]"
 
 func (l sumLabels) format(s sumstore.Stats, detail bool) string {
 	number := func(c sumstore.Counter) string {

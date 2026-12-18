@@ -2,7 +2,6 @@ package codex
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	"github.com/chenhg5/cc-connect/core"
@@ -49,21 +48,9 @@ func (s *appServerSession) SteerUserInput(prompt string) (bool, error) {
 	if turnID == "" {
 		return false, nil
 	}
-	params := map[string]any{
-		"threadId":       s.CurrentSessionID(),
-		"expectedTurnId": turnID,
-		"input": []map[string]any{{
-			"type": "text", "text": prompt, "text_elements": []any{},
-		}},
-	}
-	var response struct {
-		TurnID string `json:"turnId"`
-	}
-	if err := s.request("turn/steer", params, &response); err != nil {
-		return false, fmt.Errorf("codex app-server answer async question: %w", err)
-	}
-	if response.TurnID != turnID {
-		return false, fmt.Errorf("codex app-server answer returned turn %q, want %q", response.TurnID, turnID)
+	input := []map[string]any{{"type": "text", "text": prompt, "text_elements": []any{}}}
+	if err := s.steerTurn(s.CurrentSessionID(), turnID, input); err != nil {
+		return false, err
 	}
 	return true, nil
 }

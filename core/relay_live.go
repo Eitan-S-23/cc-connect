@@ -200,6 +200,9 @@ func (rm *RelayManager) sendLive(ctx context.Context, req RelayRequest) (*RelayR
 	if source == nil {
 		return nil, fmt.Errorf("relay: source project is unavailable")
 	}
+	if req.expectedBinding != "" && (bindingValueSnapshot(link) != req.expectedBinding || !rm.LiveEnabled()) {
+		return nil, fmt.Errorf("relay: stale selection")
+	}
 	if !bound || link.Disabled || operationDenied(link.DeniedOperations, "submit") || !registered || inbox != link.Target || req.From == req.To {
 		return nil, fmt.Errorf("%s", source.i18n.Tf(MsgRelayLiveNotBound, strings.Join(rm.liveTargets(req.From, req.SessionKey), ", ")))
 	}
@@ -219,6 +222,7 @@ func (rm *RelayManager) sendLive(ctx context.Context, req RelayRequest) (*RelayR
 	}
 	route := taskRoute(link.Source)
 	route.ComposeID = req.composeID
+	route.ParentID = req.parentTask
 	rm.pinRelaySource(&route, req)
 	task, err := rm.tasks.Allocate(relaytask.Request{TargetNode: rm.tasks.Node, TargetProject: req.To, SourceProject: req.From, Generation: rm.tasks.Generation, Message: req.Message, Preset: link.Preset, BindingID: link.BindingID}, route, 0)
 	if err != nil {

@@ -329,6 +329,22 @@ func TestRelayPermissionSelectionsBecomeStructuredValues(t *testing.T) {
 	if msg := <-seen; msg.Form == nil || msg.Form.Values["operations"] != "submit,query,input" {
 		t.Fatal("multi-select values lost")
 	}
+	_, err = p.onCardAction(&callback.CardActionTriggerEvent{Event: &callback.CardActionTriggerRequest{
+		Operator: &callback.Operator{OpenID: "owner"},
+		Action:   &callback.CallBackAction{Value: map[string]any{"action": "cmd:/relay manage steer-preview", "form_id": "batch"}, FormValue: map[string]any{"targets": []any{"left", "right"}, "mode": "auto", "message": "check mobile"}},
+		Context:  &callback.Context{OpenChatID: "chat", OpenMessageID: "form-card"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case msg := <-seen:
+		if msg.Form == nil || msg.Form.ID != "batch" || msg.Form.Values["targets"] != "left,right" || msg.Form.Values["mode"] != "auto" || msg.Form.Values["message"] != "check mobile" || strings.Contains(msg.Content, "check mobile") {
+			t.Fatal("batch form values leaked or lost")
+		}
+	default:
+		t.Fatal("no batch form received")
+	}
 }
 
 func TestRelayFormStackedButtonsAndEmptyProjectSelector(t *testing.T) {

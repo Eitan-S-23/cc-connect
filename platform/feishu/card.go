@@ -30,14 +30,15 @@ func (p *interactivePlatform) ReplyCard(ctx context.Context, rctx any, card *cor
 		return nil
 	}
 
-	cardJSON := renderCard(card, rc.sessionKey)
-	if !p.shouldUseThreadOrReplyAPI(rc) {
+	return sendChartCompatible(card, rc.sessionKey, func(cardJSON string) error {
+		if p.shouldUseThreadOrReplyAPI(rc) {
+			return p.replyMessage(ctx, rc, larkim.MsgTypeInteractive, cardJSON)
+		}
 		if rc.chatID == "" {
 			return fmt.Errorf("%s: chatID is empty, cannot send card", p.tag())
 		}
 		return p.createMessage(ctx, rc.chatID, larkim.MsgTypeInteractive, cardJSON, "send card")
-	}
-	return p.replyMessage(ctx, rc, larkim.MsgTypeInteractive, cardJSON)
+	})
 }
 
 // SendCard sends a structured card as a new message to the chat.
@@ -54,8 +55,9 @@ func (p *interactivePlatform) SendCard(ctx context.Context, rctx any, card *core
 		return p.ReplyCard(ctx, rctx, card)
 	}
 
-	cardJSON := renderCard(card, rc.sessionKey)
-	return p.createMessage(ctx, rc.chatID, larkim.MsgTypeInteractive, cardJSON, "send card")
+	return sendChartCompatible(card, rc.sessionKey, func(cardJSON string) error {
+		return p.createMessage(ctx, rc.chatID, larkim.MsgTypeInteractive, cardJSON, "send card")
+	})
 }
 
 // The caller supplies a previously authorized route from its durable journal,
@@ -163,6 +165,10 @@ func renderCardMap(card *core.Card, sessionKey string) map[string]any {
 	var elements []map[string]any
 	for _, elem := range card.Elements {
 		switch e := elem.(type) {
+		case core.CardChart:
+			if len(e.Points) != 0 {
+				elements = append(elements, renderChart(e))
+			}
 		case core.CardForm:
 			elements = append(elements, renderInputForm(e, sessionKey, card.Language))
 		case core.CardMarkdown:

@@ -64,6 +64,36 @@ func (s *asyncInputSession) Close() error {
 	return nil
 }
 
+func TestCmdPs_SteerNeverStartsAnotherTurn(t *testing.T) {
+	p := &stubPlatformEngine{n: "test"}
+	e := NewEngine("test", &stubAgent{}, []Platform{p}, "", LangEnglish)
+	defer e.cancel()
+	key := "test:owner"
+	s := e.sessions.GetOrCreateActive(key)
+	gen, ok := s.TryLock()
+	if !ok {
+		t.Fatal("lock")
+	}
+	defer s.Unlock(gen)
+	as := &asyncInputSession{}
+	e.interactiveStates[key] = &interactiveState{agentSession: as, platform: p}
+	for _, want := range []MsgKey{MsgPsNoSession, MsgPsSendFailed, MsgPsSent} {
+		as.active = want != MsgPsNoSession
+		as.err = nil
+		if want == MsgPsSendFailed {
+			as.err = errors.New("busy")
+		}
+		p.clearSent()
+		e.cmdPs(p, &Message{SessionKey: key, ReplyCtx: "ctx"}, []string{"test"})
+		if got := p.getSent(); len(got) != 1 || got[0] != e.i18n.T(want) {
+			t.Fatal(got)
+		}
+	}
+	if len(as.sent) > 0 || len(as.steered) != 1 {
+		t.Fatal(as.sent, as.steered)
+	}
+}
+
 func waitAsyncInput(t *testing.T, check func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)

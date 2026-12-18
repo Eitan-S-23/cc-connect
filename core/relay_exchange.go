@@ -48,31 +48,7 @@ func (rm *RelayManager) exchange(ctx context.Context, op, from, key, id, ref, te
 		return nil, errors.New("relay: binding no longer permits collaboration")
 	}
 	if op == "reassign" {
-		if ref == "" || t.StopRequested || (t.State != "failed_before_exec" && t.State != "rejected" && t.State != "interrupted") {
-			return nil, errors.New("relay: only confirmed failed attempts can be reassigned")
-		}
-		if ref == t.TargetProject && t.TargetNode == rm.tasks.Node {
-			return nil, errors.New("relay: select a different worker")
-		}
-		if err := rm.tasks.Update(id, func(v *relaytask.Task) error {
-			if v.Reassigned || v.StopRequested || v.State != t.State {
-				return errors.New("relay: attempt already reassigned or changed")
-			}
-			v.Reassigned = true
-			v.ResumePending = false
-			return nil
-		}); err != nil {
-			return nil, err
-		}
-		result, err := rm.Send(ctx, RelayRequest{From: from, SessionKey: key, To: ref, Async: true, Message: fmt.Sprintf("Follow-up to %s. Verify existing changes before acting.\n%s", id, text)})
-		if err != nil && result == nil && rm.HasEngine(ref) {
-			// Local admission rejection is conclusive. A remote failure may
-			// follow delivery, so never clear its guard on a transport error.
-			if saveErr := rm.tasks.Update(id, func(v *relaytask.Task) error { v.Reassigned = false; return nil }); saveErr != nil {
-				return nil, saveErr
-			}
-		}
-		return result, err
+		return rm.reassignTask(ctx, t, RelayRequest{From: from, SessionKey: key, To: ref, Async: true, Message: text})
 	}
 	if op != "answer" && op != "steer" || t.Terminal() || t.StopRequested {
 		return nil, errors.New("relay: inactive task")
@@ -84,6 +60,40 @@ func (rm *RelayManager) exchange(ctx context.Context, op, from, key, id, ref, te
 	defer cancel()
 	var result string
 	err = rm.peers.Call(call, t.TargetNode, op, relayWireRequest{ID: id, Source: t.SourceProject, Target: t.TargetProject, Query: ref, Data: []byte(text)}, &result)
+	return result, err
+}
+
+func canReassign(t *relaytask.Task) bool {
+	return !t.Reassigned && !t.StopRequested && (t.State == "failed_before_exec" || t.State == "rejected" || t.State == "interrupted")
+}
+
+func (rm *RelayManager) reassignTask(ctx context.Context, t *relaytask.Task, req RelayRequest) (*RelayResponse, error) {
+	ref, id := req.To, t.ID
+	if ref == "" || !canReassign(t) {
+		return nil, errors.New("relay: only confirmed failed attempts can be reassigned")
+	}
+	if ref == t.TargetProject && t.TargetNode == rm.tasks.Node {
+		return nil, errors.New("relay: select a different worker")
+	}
+	if err := rm.tasks.Update(id, func(v *relaytask.Task) error {
+		if v.Reassigned || v.StopRequested || v.State != t.State {
+			return errors.New("relay: attempt already reassigned or changed")
+		}
+		v.Reassigned = true
+		v.ResumePending = false
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	req.Message = fmt.Sprintf("Follow-up to %s. Verify existing changes before acting.\n%s", id, req.Message)
+	result, err := rm.Send(ctx, req)
+	if err != nil && result == nil && rm.HasEngine(ref) {
+		// Local admission rejection is conclusive. A remote failure may
+		// follow delivery, so never clear its guard on a transport error.
+		if saveErr := rm.tasks.Update(id, func(v *relaytask.Task) error { v.Reassigned = false; return nil }); saveErr != nil {
+			return nil, saveErr
+		}
+	}
 	return result, err
 }
 
@@ -157,6 +167,21 @@ func (rm *RelayManager) sendToWorker(op, id, ref, text string) (string, error) {
 	steer, ok := st.agentSession.(UserInputSteerer)
 	ready := st.activeRelayTurn == turn && !st.stopped && !st.compacting && st.pending == nil && st.pendingUserInput == nil
 	st.mu.Unlock()
+	if ref == "card-v1" && op == "steer" {
+		task, err := rm.tasks.Get(id)
+		if err != nil || task.State != "running" || task.StopRequested {
+			return "", errors.New("relay: inactive task")
+		}
+		if task.Question != "" {
+			return "waiting", nil
+		}
+		if !ready {
+			return "waiting", nil
+		}
+		if !ok {
+			return "unsupported", nil
+		}
+	}
 	if !ok || !ready {
 		return "", errors.New("relay: worker does not support live input or is waiting for the user")
 	}

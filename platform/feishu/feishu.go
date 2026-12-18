@@ -922,7 +922,7 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 	}
 	relayCard := actionVal == "cmd:/relay" || strings.HasPrefix(actionVal, "cmd:/relay ") || actionVal == "cmd:/bind" || strings.HasPrefix(actionVal, "cmd:/bind ")
 	providerTransfer := relayCard || isProviderTransferCardCommand(actionVal) || isProviderNewCardCommand(actionVal) || strings.HasPrefix(actionVal, "cmd:/provider manage") || strings.HasPrefix(actionVal, "cmd:/upgrade auth") || actionVal == "cmd:/project" || strings.HasPrefix(actionVal, "cmd:/project ")
-	requiresActor := providerTransfer || strings.HasPrefix(actionVal, "act:/notify") || strings.HasPrefix(actionVal, "nav:/notify") ||
+	requiresActor := providerTransfer || strings.HasPrefix(actionVal, "act:/sum ") || strings.HasPrefix(actionVal, "act:/notify") || strings.HasPrefix(actionVal, "nav:/notify") ||
 		strings.HasPrefix(actionVal, "act:/reasoning") || strings.HasPrefix(actionVal, "nav:/reasoning") ||
 		strings.HasPrefix(actionVal, "act:/speed") || strings.HasPrefix(actionVal, "nav:/speed") ||
 		strings.HasPrefix(actionVal, "act:/display") || strings.HasPrefix(actionVal, "nav:/display") ||
@@ -3994,6 +3994,9 @@ func (p *Platform) replyMessage(ctx context.Context, rc replyContext, msgType, c
 				return fmt.Errorf("%s: reply api call: %w", p.tag(), err)
 			}
 			if !resp.Success() {
+				if msgType == larkim.MsgTypeInteractive && resp.Code == 230099 {
+					return classifyFeishuCardAPIError("reply", resp.Code, resp.Msg)
+				}
 				return fmt.Errorf("%s: reply failed code=%d msg=%s", p.tag(), resp.Code, resp.Msg)
 			}
 			return nil
@@ -4017,6 +4020,9 @@ func (p *Platform) createMessage(ctx context.Context, chatID, msgType, content, 
 				return fmt.Errorf("%s: %s api call: %w", p.tag(), op, err)
 			}
 			if !resp.Success() {
+				if msgType == larkim.MsgTypeInteractive && resp.Code == 230099 {
+					return classifyFeishuCardAPIError(op, resp.Code, resp.Msg)
+				}
 				return fmt.Errorf("%s: %s failed code=%d msg=%s", p.tag(), op, resp.Code, resp.Msg)
 			}
 			return nil

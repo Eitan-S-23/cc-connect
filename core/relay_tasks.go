@@ -368,7 +368,7 @@ func (rm *RelayManager) taskDeliveryLoop() {
 	var workers sync.WaitGroup
 	// Remote recovery, file delivery and pairing have independent budgets; a slow
 	// remote or file transfer cannot suppress an already durable chat notice.
-	for _, fn := range []func(){rm.pollPairRequests, rm.pollRemote, rm.deliverTaskFiles, rm.enforceRelayExecution, rm.pollBindingEdges, rm.deliverBindingNotices, rm.deliverAccessNotices, rm.pollRelaySetups, rm.deliverSharingNotices} {
+	for _, fn := range []func(){rm.pollPairRequests, rm.pollRemote, rm.deliverTaskFiles, rm.enforceRelayExecution, rm.pollBindingEdges, rm.deliverBindingNotices, rm.deliverAccessNotices, rm.pollRelaySetups, rm.deliverSharingNotices, rm.pollFollowups} {
 		workers.Add(1)
 		go func(fn func()) {
 			defer workers.Done()
@@ -422,6 +422,17 @@ func (rm *RelayManager) deliverTasks() {
 		default:
 		}
 		if !task.Terminal() {
+			if rm.needsRelayProgressCard(task, time.Now()) {
+				if err := rm.deliverTaskChat(task, true, false); err != nil {
+					if saveErr := rm.tasks.Update(task.ID, func(t *relaytask.Task) error { t.SourceCardRetry = time.Now().Add(time.Minute); return nil }); saveErr != nil {
+						slog.Warn("relay: cannot defer progress card", "error", saveErr)
+					}
+				}
+				attempted++
+				if attempted >= 32 {
+					return
+				}
+			}
 			continue
 		}
 		if time.Now().After(task.Expires) {
@@ -529,6 +540,24 @@ func (rm *RelayManager) deliverTaskChat(t relaytask.Task, source, files bool) er
 	}
 	if files {
 		return rm.deliverArtifactAttachments(ctx, t, p, rctx)
+	}
+	if source {
+		cards, ok := p.(DurableCardSender)
+		if ok && !e.relayCommandDisabled("relay", route.User) {
+			phase := relayCardPhase(t)
+			card := e.renderCardForPlatform(p, e.relayDeliveryCard(&t))
+			id, err := cards.SendOrUpdateCard(ctx, rctx, t.SourceCardID, "relay-task/"+t.ID+"/"+phase, card)
+			if err != nil {
+				return err
+			}
+			if id == "" {
+				return errors.New("relay: missing delivery receipt")
+			}
+			return rm.tasks.Update(t.ID, func(saved *relaytask.Task) error { saved.SourceCardID = id; saved.SourceCardPhase = phase; return nil })
+		}
+		if !t.Terminal() {
+			return nil
+		}
 	}
 	for _, chunk := range SplitMessageCodeFenceAware(text, maxPlatformMessageLen) {
 		if err = p.Send(ctx, rctx, chunk); err != nil {

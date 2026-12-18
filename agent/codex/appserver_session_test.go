@@ -529,6 +529,24 @@ func TestAppServerSession_SendRejectsMismatchedSteeringTurn(t *testing.T) {
 	}
 }
 
+func TestAppServerSession_SteerTransientFailureKeepsActiveTurn(t *testing.T) {
+	s, _ := newSendTestSession(t, "turn-running", "buffered")
+	s.stdin = transportTestWriter(func(data []byte) (int, error) {
+		var req clientRequestProbe
+		if err := json.Unmarshal(data, &req); err != nil {
+			return 0, err
+		}
+		s.handleResponse(rpcResponseEnvelope{ID: req.ID, Error: &rpcError{Code: -32000, Message: "server busy"}})
+		return len(data), nil
+	})
+	if err := s.Send("test", "", nil, nil); err == nil {
+		t.Fatal("expected busy response")
+	}
+	if turn, pending := sendTestState(s); turn != "turn-running" || len(pending) != 1 || pending[0] != "buffered" {
+		t.Fatal(turn, pending)
+	}
+}
+
 func TestAppServerSession_SteerFailureReleasesStaleTurnForNextSend(t *testing.T) {
 	s, _ := newSendTestSession(t, "turn-stale", "buffered answer")
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

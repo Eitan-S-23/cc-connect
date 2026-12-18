@@ -13,19 +13,12 @@ import (
 )
 
 func (e *Engine) relayHomeCard(owner relaypeer.Owner) *Card {
-	cb := NewCard().Title(e.i18n.T("relay_home"), "blue").ButtonsEqual(PrimaryBtn(e.i18n.T("relay_collaborate"), "cmd:/relay manage compose")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_tasks"), "cmd:/relay manage tasks")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_instances"), "cmd:/relay manage instances"))
-	cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_bindings"), "cmd:/relay manage bindings"))
-	cb.ButtonsEqual(DefaultBtn(e.i18n.T("sharing_title"), "cmd:/relay manage share-home"))
-	if setup, err := e.relayManager.prepareRelaySetup(owner); err == nil {
-		cb.Note(e.i18n.T("relay_setup_help")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_setup_inject"), "cmd:/relay manage setup-inject "+setup.ID)).ButtonsEqual(DefaultBtn(e.i18n.T("relay_setup_view"), "cmd:/relay manage setup-view "+setup.ID))
-	} else {
-		cb.Note(e.i18n.T("relay_setup_no_session"))
-	}
-	e.relayManager.mu.RLock()
-	_, hasInbox := e.relayManager.live.Inboxes[owner.Project]
-	e.relayManager.mu.RUnlock()
-	if !hasInbox {
-		cb.Note(e.i18n.T("relay_inbox_missing_here")).ButtonsEqual(PrimaryBtn(e.i18n.T("relay_inbox_confirm_button"), "cmd:/relay manage inbox-check"))
+	cb := NewCard().Title(e.i18n.T("relay_home"), "blue").ButtonsEqual(PrimaryBtn(e.i18n.T("relay_collaborate"), "cmd:/relay manage compose"))
+	for _, item := range []struct {
+		label  MsgKey
+		action string
+	}{{"relay_tasks", "tasks"}, {"relay_queue", "queue"}, {"relay_agents", "agents"}, {"sharing_title", "share-home"}, {"relay_settings", "settings"}} {
+		cb.ButtonsEqual(DefaultBtn(e.i18n.T(item.label), "cmd:/relay manage "+item.action))
 	}
 	state, err := e.relayManager.managementSnapshot()
 	if err != nil {
@@ -40,12 +33,33 @@ func (e *Engine) relayHomeCard(owner relaypeer.Owner) *Card {
 	if entries, err := e.relayDraftEntries(owner); err == nil {
 		drafts = len(entries)
 	}
-	cb.ButtonsEqual(DefaultBtn(fmt.Sprintf("%s (%d)", e.i18n.T("relay_approvals"), pending), "cmd:/relay manage approvals"))
-	cb.ButtonsEqual(DefaultBtn(fmt.Sprintf("%s (%d)", e.i18n.T("relay_drafts"), drafts), "cmd:/relay manage drafts"))
+	if pending > 0 {
+		cb.ButtonsEqual(DefaultBtn(fmt.Sprintf("%s (%d)", e.i18n.T("relay_approvals"), pending), "cmd:/relay manage approvals"))
+	}
+	if drafts > 0 {
+		cb.ButtonsEqual(DefaultBtn(fmt.Sprintf("%s (%d)", e.i18n.T("relay_drafts"), drafts), "cmd:/relay manage drafts"))
+	}
 	if !e.relayManager.LiveEnabled() {
 		cb.Note(e.i18n.T("relay_enable_hint")).ButtonsEqual(PrimaryBtn(e.i18n.T("relay_enable"), "cmd:/relay on"))
 	}
 	return cb.Build()
+}
+
+func (e *Engine) relaySettingsCard(owner relaypeer.Owner) *Card {
+	cb := NewCard().Title(e.i18n.T("relay_settings"), "blue").ButtonsEqual(DefaultBtn(e.i18n.T("relay_instances"), "cmd:/relay manage instances")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_bindings"), "cmd:/relay manage bindings"))
+	cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_approvals"), "cmd:/relay manage approvals")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_drafts"), "cmd:/relay manage drafts"))
+	if setup, err := e.relayManager.prepareRelaySetup(owner); err == nil {
+		cb.Note(e.i18n.T("relay_setup_help")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_setup_inject"), "cmd:/relay manage setup-inject "+setup.ID)).ButtonsEqual(DefaultBtn(e.i18n.T("relay_setup_view"), "cmd:/relay manage setup-view "+setup.ID))
+	} else {
+		cb.Note(e.i18n.T("relay_setup_no_session"))
+	}
+	e.relayManager.mu.RLock()
+	_, hasInbox := e.relayManager.live.Inboxes[owner.Project]
+	e.relayManager.mu.RUnlock()
+	if !hasInbox {
+		cb.Note(e.i18n.T("relay_inbox_missing_here")).ButtonsEqual(PrimaryBtn(e.i18n.T("relay_inbox_confirm_button"), "cmd:/relay manage inbox-check"))
+	}
+	return cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build()
 }
 
 func (e *Engine) canApproveEdge(owner relaypeer.Owner, edge relayManagedEdge) bool {
@@ -271,6 +285,40 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 		}
 	case "home":
 		card = e.relayHomeCard(owner)
+	case "settings":
+		card = e.relaySettingsCard(owner)
+	case "agents":
+		card, err = e.relayAgentsCard(owner, relayCardPage(args))
+	case "queue":
+		card, err = e.relayQueueCard(owner, relayCardPage(args))
+	case "queue-edit":
+		if len(args) != 3 {
+			err = errSteerStale
+			break
+		}
+		err = rm.manageFollowup(owner, args[2], args[1])
+		if err == nil {
+			card, err = e.relayQueueCard(owner, 0)
+		}
+	case "task-steer", "task-answer", "task-reassign":
+		card, err = e.steerForm(owner, args)
+	case "steer-preview":
+		card, err = e.previewSteer(owner, msg.Form)
+	case "steer-confirm", "steer-cancel":
+		if len(args) != 2 {
+			err = errSteerStale
+			break
+		}
+		card, err = e.confirmSteer(ctx, owner, action, args[1])
+	case "task-stop-tree":
+		if len(args) != 2 {
+			err = errSteerStale
+			break
+		}
+		_, err = rm.exchange(ctx, "stop-tree", owner.Project, owner.Session, args[1], "", "")
+		if err == nil {
+			card, err = e.taskListCard(owner, 0)
+		}
 	case "instances":
 		card = e.relayInstancesCard()
 	case "local":
@@ -527,6 +575,10 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 		err = errors.New("relay: unknown management action")
 	}
 	if err != nil {
+		if errors.Is(err, errSteerStale) {
+			e.replyWithCard(p, msg.ReplyCtx, NewCard().Title(e.i18n.T("relay_tasks"), "orange").Note(e.i18n.T("relay_stale")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_tasks"), "cmd:/relay manage tasks")).Build())
+			return
+		}
 		e.reply(p, msg.ReplyCtx, e.relayPairError(err))
 		return
 	}
@@ -537,6 +589,9 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 
 func (e *Engine) relayTaskCard(p Platform, msg *Message, args []string) (*Card, error) {
 	rm := e.relayManager
+	if args[0] == "tasks" {
+		return e.taskListCard(e.peerOwner(msg), relayCardPage(args))
+	}
 	if len(args) > 1 && args[0] == "task-stop" {
 		task, err := rm.StopTask(e.name, msg.SessionKey, args[1])
 		if err != nil {
@@ -569,7 +624,25 @@ func (e *Engine) relayTaskCard(p Platform, msg *Message, args []string) (*Card, 
 		pages := max(1, (len(body)+3999)/4000)
 		page = min(max(0, page), pages-1)
 		start := min(len(body), page*4000)
-		cb := NewCard().Title(e.i18n.T("relay_tasks"), "blue").Markdown(relayStateText(e.i18n, task.State)).Markdown(string(body[start:min(len(body), start+4000)]))
+		cb := NewCard().Title(e.i18n.T("relay_tasks"), "blue").Note(e.taskIdentity(task)).Markdown(relayStateText(e.i18n, task.State)).Markdown(string(body[start:min(len(body), start+4000)]))
+		e.taskActions(cb, task, true)
+		if tasks, err := rm.tasks.List(); err == nil {
+			n := 0
+			for i := len(tasks) - 1; i >= 0 && n < 5; i-- {
+				child := &tasks[i]
+				if child.SourceRoute.ParentID != task.ID || child.SourceRoute.User != msg.UserID {
+					continue
+				}
+				if _, err := rm.QueryTask(e.name, msg.SessionKey, child.ID); err != nil {
+					continue
+				}
+				if n == 0 {
+					cb.Note(e.i18n.T("relay_related"))
+				}
+				cb.ButtonsEqual(DefaultBtn(e.taskIdentity(child), "cmd:/relay manage task "+child.ID))
+				n++
+			}
+		}
 		if task.Continuation != "" {
 			cb.Note(e.i18n.T(MsgKey("relay_continue_" + task.Continuation)))
 		}
@@ -585,27 +658,7 @@ func (e *Engine) relayTaskCard(p Platform, msg *Message, args []string) (*Card, 
 		if task.Terminal() && task.Continuation == "" {
 			cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_continue_result"), "cmd:/relay manage task-continue "+task.ID))
 		}
-		return cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_refresh"), "cmd:/relay manage task "+task.ID+" "+strconv.Itoa(page))).ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build(), nil
+		return cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_refresh"), "cmd:/relay manage task "+task.ID+" "+strconv.Itoa(page))).ButtonsEqual(DefaultBtn(e.i18n.T("relay_tasks"), "cmd:/relay manage tasks")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build(), nil
 	}
-	tasks, err := rm.tasks.List()
-	if err != nil {
-		return nil, err
-	}
-	cb := NewCard().Title(e.i18n.T("relay_tasks"), "blue")
-	count := 0
-	for n := len(tasks) - 1; n >= 0 && count < 20; n-- {
-		task := tasks[n]
-		if _, err := rm.ownedTask(e.name, msg.SessionKey, task.ID); err != nil {
-			continue
-		}
-		count++
-		cb.Markdown(task.TargetProject + " · " + relayStateText(e.i18n, task.State)).ButtonsEqual(DefaultBtn(e.i18n.T("relay_view_result"), "cmd:/relay manage task "+task.ID))
-		if !task.Terminal() {
-			cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_stop_task"), "cmd:/relay manage task-stop "+task.ID))
-		}
-	}
-	if count == 0 {
-		cb.Note(e.i18n.T("relay_empty"))
-	}
-	return cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_refresh"), "cmd:/relay manage tasks")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build(), nil
+	return e.taskListCard(e.peerOwner(msg), 0)
 }

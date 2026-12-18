@@ -3,9 +3,69 @@ package core
 import (
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/chenhg5/cc-connect/internal/relaytask"
 )
+
+func (rm *RelayManager) needsRelayProgressCard(t relaytask.Task, now time.Time) bool {
+	if t.SourceNode != rm.tasks.Node || t.SourceRoute.Session == "" || t.State != "running" || t.StopRequested || !now.Before(t.Expires) || now.Before(t.SourceCardRetry) {
+		return false
+	}
+	if t.SourceCardPhase == relayCardPhase(t) || t.Question == "" && t.SourceCardID == "" && now.Sub(t.Created) < 10*time.Second {
+		return false
+	}
+	project := t.SourceRoute.Project
+	if project == "" {
+		project = t.SourceProject
+	}
+	rm.mu.RLock()
+	e := rm.engines[project]
+	rm.mu.RUnlock()
+	if e == nil || e.relayCommandDisabled("relay", t.SourceRoute.User) {
+		return false
+	}
+	_, ok := e.platformForName(t.SourceRoute.Platform).(DurableCardSender)
+	return ok
+}
+
+func relayCardPhase(t relaytask.Task) string {
+	if t.Terminal() {
+		return t.State
+	}
+	if t.Question != "" {
+		return "question/" + t.QuestionID
+	}
+	return "running/" + t.QuestionID
+}
+
+func (e *Engine) relayDeliveryCard(t *relaytask.Task) *Card {
+	color := "blue"
+	if t.Terminal() {
+		color = "orange"
+		if t.State == "completed" {
+			color = "green"
+		}
+	}
+	b := NewCard().Title(e.i18n.T("relay_tasks")+" · "+relayStateText(e.i18n, t.State), color).Note(e.taskIdentity(t))
+	if t.Terminal() {
+		if text := relayResultText(t); text != "" {
+			b.Markdown(truncateRelay(text, 1600))
+		}
+		if canReassign(t) {
+			b.ButtonsEqual(DefaultBtn(e.i18n.T("relay_mode_reassign"), "cmd:/relay manage task-reassign "+t.ID))
+		}
+		if t.Continuation != "" {
+			b.Note(e.i18n.T(MsgKey("relay_continue_" + t.Continuation)))
+		}
+	} else {
+		if t.Question != "" {
+			b.Note(truncateRelay(t.Question, 600))
+		}
+		e.taskActions(b, t, false)
+	}
+	return b.ButtonsEqual(DefaultBtn(e.i18n.T("relay_view_result"), "cmd:/relay manage task "+t.ID)).ButtonsEqual(DefaultBtn(e.i18n.T("relay_tasks"), "cmd:/relay manage tasks")).Build()
+}
 
 func (e *Engine) continueRelayResult(p Platform, msg *Message, task *relaytask.Task) error {
 	rm := e.relayManager

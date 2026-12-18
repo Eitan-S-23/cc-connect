@@ -356,6 +356,12 @@ type DurableCardSender interface {
 	SendOrUpdateCard(ctx context.Context, replyCtx any, messageID, deliveryID string, card *Card) (string, error)
 }
 
+// CardChartSender renders native charts alongside ordinary card elements.
+type CardChartSender interface {
+	CardSender
+	SupportsCardCharts() bool
+}
+
 // CardFormSender advertises support for native inputs and structured submissions.
 type CardFormSender interface {
 	CardSender

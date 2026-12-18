@@ -28,6 +28,22 @@ type CardElement interface {
 // CardMarkdown renders markdown-formatted text.
 type CardMarkdown struct{ Content string }
 
+// CardChart supplements the text summary. Renderers own the chart syntax.
+type CardChart struct {
+	Title    string
+	Trend    bool
+	Discrete bool // Daily bars avoid connecting points across missing days.
+	Percent  bool
+	Points   []ChartPoint
+}
+
+type ChartPoint struct {
+	Label string
+	Value float64
+}
+
+func (CardChart) cardElement() {}
+
 // CardDivider renders a horizontal rule.
 type CardDivider struct{}
 
@@ -169,6 +185,13 @@ func (b *CardBuilder) Markdown(content string) *CardBuilder {
 // Markdownf appends a formatted markdown text element.
 func (b *CardBuilder) Markdownf(format string, args ...any) *CardBuilder {
 	return b.Markdown(fmt.Sprintf(format, args...))
+}
+
+func (b *CardBuilder) Chart(chart CardChart) *CardBuilder {
+	if len(chart.Points) > 0 {
+		b.card.Elements = append(b.card.Elements, chart)
+	}
+	return b
 }
 
 // Divider appends a horizontal divider.

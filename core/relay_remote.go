@@ -298,6 +298,9 @@ func (rm *RelayManager) sendRemote(ctx context.Context, req RelayRequest) (*Rela
 		return nil, err
 	}
 	_, binding, ok := rm.findRemoteBinding(req.From, req.SessionKey, req.To)
+	if req.expectedBinding != "" && bindingValueSnapshot(binding) != req.expectedBinding {
+		return nil, errors.New("relay: stale selection")
+	}
 	if binding.Disabled || operationDenied(binding.DeniedOperations, "submit") {
 		return nil, errors.New("relay: outgoing collaboration is blocked for this binding")
 	}
@@ -358,6 +361,7 @@ func (rm *RelayManager) sendRemote(ctx context.Context, req RelayRequest) (*Rela
 	route := taskRoute(binding.Source)
 	route.Project = req.From
 	route.ComposeID = req.composeID
+	route.ParentID = req.parentTask
 	rm.pinRelaySource(&route, req)
 	task, err := rm.tasks.Allocate(relaytask.Request{SourceProject: binding.SourceProject, TargetProject: binding.Project, TargetNode: binding.Node, Generation: desc.Generation, InboxGeneration: binding.Inbox, Message: req.Message, Inputs: inputs, Preset: binding.Preset, BindingID: binding.BindingID}, route, desc.HighWater)
 	if err != nil {

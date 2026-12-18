@@ -7594,7 +7594,19 @@ func (e *Engine) cmdPs(p Platform, msg *Message, args []string) {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgPsNoSession))
 		return
 	}
-	if err := as.Send(text, "", nil, nil); err != nil {
+	var err error
+	if live, ok := as.(UserInputSteerer); ok {
+		// The agent may have finished before the engine releases its busy lock.
+		var steered bool
+		steered, err = live.SteerUserInput(text)
+		if !steered && err == nil {
+			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgPsNoSession))
+			return
+		}
+	} else {
+		err = as.Send(text, "", nil, nil)
+	}
+	if err != nil {
 		slog.Error("ps: send failed", "error", err)
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgPsSendFailed))
 		return

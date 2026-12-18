@@ -94,6 +94,9 @@ type Task struct {
 	TargetAttempts     int             `json:"target_attempts"`
 	DeliveryError      string          `json:"delivery_error,omitempty"`
 	SourceChat         string          `json:"source_chat"`
+	SourceCardID       string          `json:"source_card_id,omitempty"`
+	SourceCardPhase    string          `json:"source_card_phase,omitempty"`
+	SourceCardRetry    time.Time       `json:"source_card_retry,omitempty"`
 	TargetChat         string          `json:"target_chat"`
 	AttachmentChat     string          `json:"attachment_chat,omitempty"`
 	AttachmentError    string          `json:"attachment_error,omitempty"`

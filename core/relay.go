@@ -33,6 +33,7 @@ type RelayBinding struct {
 
 // RelayManager coordinates bot-to-bot message relay across engines.
 type RelayManager struct {
+	followups             relayFollowups
 	instanceAdmins        []RelayInstanceAdmin
 	managedInstanceAdmins []RelayInstanceAdmin
 	access                relayAccessState
@@ -266,13 +267,15 @@ func (rm *RelayManager) ListBoundBots(chatID, selfProject string) map[string]str
 
 // RelayRequest is the payload for a relay send.
 type RelayRequest struct {
-	Async      bool `json:"async,omitempty"`
-	composeID  string
-	From       string   `json:"from"`        // source project name
-	To         string   `json:"to"`          // target project name
-	SessionKey string   `json:"session_key"` // source session key (contains platform + chatID)
-	Message    string   `json:"message"`
-	InputPaths []string `json:"input_paths,omitempty"`
+	Async           bool `json:"async,omitempty"`
+	composeID       string
+	expectedBinding string
+	parentTask      string
+	From            string   `json:"from"`        // source project name
+	To              string   `json:"to"`          // target project name
+	SessionKey      string   `json:"session_key"` // source session key (contains platform + chatID)
+	Message         string   `json:"message"`
+	InputPaths      []string `json:"input_paths,omitempty"`
 }
 
 // RelayResponse is the result of a relay send.
@@ -307,7 +310,7 @@ func (rm *RelayManager) Send(ctx context.Context, req RelayRequest) (*RelayRespo
 		rm.mu.RUnlock()
 		return nil, fmt.Errorf("%s", i18n.T(MsgRelayLocalInput))
 	}
-	if rm.LiveEnabled() {
+	if req.expectedBinding != "" || rm.LiveEnabled() {
 		return rm.sendLive(ctx, req)
 	}
 	platform, chatID, err := parseSessionKeyParts(req.SessionKey)

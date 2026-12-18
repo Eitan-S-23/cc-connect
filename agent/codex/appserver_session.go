@@ -718,7 +718,9 @@ func (s *appServerSession) steerTurn(threadID, expectedTurnID string, input []ma
 	var resp turnSteerResponse
 	if err := s.request("turn/steer", params, &resp); err != nil {
 		s.stateMu.Lock()
-		if s.currentTurn == expectedTurnID {
+		message := strings.ToLower(err.Error())
+		stale := strings.Contains(message, "no active turn") || strings.Contains(message, "expectedturnid does not match") || strings.Contains(message, "expected turn id does not match")
+		if stale && s.currentTurn == expectedTurnID {
 			// A turn can finish before its delayed turn/start response is
 			// installed. Do not strand every later message on a stale ID;
 			// the next user message gets a normal turn/start instead.

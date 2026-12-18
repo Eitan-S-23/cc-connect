@@ -1052,13 +1052,27 @@ Instance administrators can open /provider in a private chat. Merge skips duplic
 
 Grant imports and replacement explicitly on each trusted receiving instance under /relay. Pairing and URL/key edit grants alone do not suffice. Each project commits independently. Refresh uncertain receipts before trying again.
 
+## Usage charts
+
+Administrators can use `/sum` for today's project usage. Instance administrators see projects in the same process. Feishu interactive cards show the top five groups by tokens, falling back to turns if token counts are unavailable. Select another metric or hide charts using the dropdown. Text details and `/usage` remain available.
+
+| Command | Metric |
+| --- | --- |
+| `/sum 7d` | Tokens by agent and daily totals |
+| `/sum 30d by=project chart=calls` | Model calls by project |
+| `/sum month by=provider chart=hit` | Cache hit rate weighted by input tokens |
+| `/sum all by=model chart=turns` | Turns by model |
+| `/sum today chart=off` | Text statistics only |
+
+Trends use the last 31 recorded dates and require two dates with measurements. Gaps use separate bars. Missing samples are omitted and an asterisk marks partial coverage. Totals and rankings use the entire selected period. Charts read local counters without calling the model.
+
 ## Multi-Bot Relay
 
 Cross-platform bot communication in group chats.
 
 ### Live Delegation in Private Chats
 
-Live delegation is disabled by default. `/relay` displays a switch card;
+Live delegation is disabled by default. `/relay` opens the collaboration menu. Project
 administrators use `/relay on` or `/relay off`. This switch covers every project
 in one cc-connect process, survives restart, and overrides the initial
 `[relay] live = false` setting. Independent instances have independent switches.
@@ -1088,6 +1102,18 @@ Switching modes or removing bindings affects future dispatches only.
 Inbox registration and binding require administrators of the respective bots.
 Feishu/Lark supports private inbox registration; other adapters must implement
 private-chat verification before opting in. Unknown chat types are rejected.
+
+### Task center and follow-ups
+
+In the source bot's private chat, open `/relay tasks` for running tasks followed by history. Select one task or open `/relay steer` to select several. Check the project, instance and task ID, enter instructions, preview and confirm. Each task gets a separate receipt.
+
+- Send now requests live input in the active turn.
+- Queue after success starts a new task on the same worker after the original succeeds. A stop, interruption or change of authorization or conversation prevents execution.
+- Automatic queues only after explicit confirmation that live input is unsupported. Pending questions, ambiguous errors from older receivers and timeouts do not trigger a resend.
+
+Use `/relay queue` to pause, resume, prioritize, remove or inspect follow-ups. The local journal keeps confirmed items across restarts. Verify uncertain receipts before removing them. Stop submitted tasks from the task center. Reopen unconfirmed previews after 15 minutes or a restart.
+
+Use `/relay agents` for bindings and active tasks. The source delivery card updates for long-running tasks, questions and results. Task details let you answer a worker, stop descendants or reassign a confirmed failure to another bound project. Enter fresh instructions for a reassignment. Files are not automatically transferred. Connections, bindings and setup instructions are under collaboration settings.
 
 ### Group Chat Binding
 
