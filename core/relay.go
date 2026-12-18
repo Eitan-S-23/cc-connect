@@ -33,6 +33,7 @@ type RelayBinding struct {
 
 // RelayManager coordinates bot-to-bot message relay across engines.
 type RelayManager struct {
+	reviews               relayReviews
 	followups             relayFollowups
 	instanceAdmins        []RelayInstanceAdmin
 	managedInstanceAdmins []RelayInstanceAdmin
@@ -267,7 +268,8 @@ func (rm *RelayManager) ListBoundBots(chatID, selfProject string) map[string]str
 
 // RelayRequest is the payload for a relay send.
 type RelayRequest struct {
-	Async           bool `json:"async,omitempty"`
+	Limit           string `json:"limit,omitempty"`
+	Async           bool   `json:"async,omitempty"`
 	composeID       string
 	expectedBinding string
 	parentTask      string
@@ -312,6 +314,9 @@ func (rm *RelayManager) Send(ctx context.Context, req RelayRequest) (*RelayRespo
 	}
 	if req.expectedBinding != "" || rm.LiveEnabled() {
 		return rm.sendLive(ctx, req)
+	}
+	if req.Limit != "" {
+		return nil, fmt.Errorf("relay: task limits require live relay")
 	}
 	platform, chatID, err := parseSessionKeyParts(req.SessionKey)
 	if err != nil {

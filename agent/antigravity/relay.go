@@ -8,6 +8,13 @@ import (
 	"github.com/chenhg5/cc-connect/core"
 )
 
+func (a *Agent) RelayExecutionCeiling() string {
+	if a.GetMode() == "plan" {
+		return core.RelayReadOnly
+	}
+	return core.RelayFullAccess
+}
+
 func (a *Agent) RelayExecutionPresets() []string {
 	a.mu.RLock()
 	defer a.mu.RUnlock()

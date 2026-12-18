@@ -89,6 +89,7 @@ func printRelayUsage() {
 
 Commands:
   send      Send a message to another bot via relay
+            --limit readonly|workspace|full narrows a live task's permissions
   query     Read a durable result by task ID
   ask       Ask the source agent: ask TASK_ID "question"
   answer    Answer the current question: answer TASK_ID QUESTION_ID "answer"
@@ -117,6 +118,7 @@ Options:
   -f, --from <project>       Source project (auto-detected from CC_PROJECT env)
       --input <path>         Pre-upload an input file (repeatable)
       --async                Return after dispatch and resume the source on completion
+      --limit <preset>       Narrow live execution to readonly, workspace or full
   -t, --to <project>         Target bot project name
   -s, --session-key <key>    Session key (auto-detected from CC_SESSION_KEY env)
   -m, --message <text>       Message to send

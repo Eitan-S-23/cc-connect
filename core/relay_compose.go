@@ -61,6 +61,9 @@ func (e *Engine) relayComposeCard(owner relaypeer.Owner) (*Card, error) {
 		options = append(options, CardSelectOption{Text: target, Value: target})
 	}
 	form := CardForm{ID: draft.ID, Fields: []CardFormField{{Name: "target", Label: e.i18n.T("relay_projects"), Options: options, Required: true}, {Name: "message", Label: e.i18n.T("relay_task_message"), Required: true, MaxLength: 1000}}, Submit: PrimaryBtn(e.i18n.T("relay_dispatch"), "cmd:/relay manage compose-submit"), Cancel: DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")}
+	limit := CardFormField{Name: "limit", Label: e.i18n.T("relay_limit"), DefaultValue: RelayFullAccess}
+	limit.Options = []CardSelectOption{{Text: e.i18n.T("relay_inherit"), Value: RelayFullAccess}, {Text: e.i18n.T("relay_readonly"), Value: RelayReadOnly}, {Text: e.i18n.T("relay_workspace"), Value: RelayWorkspace}}
+	form.Fields = append(form.Fields, limit)
 	form.StackButtons = true
 	return NewCard().Title(e.i18n.T("relay_collaborate"), "blue").Note(e.i18n.T("relay_resume_policy")).Form(form).ButtonsEqual(DefaultBtn(e.i18n.T("relay_projects"), "cmd:/relay manage select")).Build(), nil
 }
@@ -76,6 +79,9 @@ func (rm *RelayManager) submitComposedTask(ctx context.Context, owner relaypeer.
 		return "", errors.New("relay: live collaboration is disabled")
 	}
 	message := strings.TrimSpace(form.Values["message"])
+	if _, err := narrowRelay(form.Values["limit"]); err != nil {
+		return "", err
+	}
 	target := form.Values["target"]
 	if message == "" || len([]rune(message)) > 1000 {
 		return "", errors.New("relay: task message must contain 1-1000 characters")
@@ -125,7 +131,7 @@ func (rm *RelayManager) submitComposedTask(ctx context.Context, owner relaypeer.
 		return "", err
 	}
 	if claimed {
-		response, sendErr := rm.Send(ctx, RelayRequest{From: owner.Project, To: destination, SessionKey: owner.Session, Message: message, composeID: form.ID})
+		response, sendErr := rm.Send(ctx, RelayRequest{From: owner.Project, To: destination, SessionKey: owner.Session, Message: message, composeID: form.ID, Limit: form.Values["limit"]})
 		if response != nil && response.TaskID != "" {
 			_ = rm.updateManagement(func(s *relayManagementState) error {
 				d := s.Compose[form.ID]

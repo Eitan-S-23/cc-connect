@@ -5,6 +5,8 @@ func relayWords(en, zh, tw, ja, es string) map[Language]string {
 }
 
 var relayManagementMessages = map[MsgKey]map[Language]string{
+	"relay_limit":                         relayWords("Task permission limit", "本次权限上限", "本次權限上限", "権限の上限", "Límite de permisos"),
+	"relay_inherit":                       relayWords("Inherit permissions", "继承已有权限", "繼承已有權限", "権限を継承", "Heredar permisos"),
 	"relay_settings":                      relayWords("Collaboration settings", "协作设置", "協作設定", "連携設定", "Ajustes de colaboración"),
 	"relay_agents":                        relayWords("Agents", "Agent 列表", "Agent 清單", "エージェント一覧", "Agentes"),
 	"relay_queue":                         relayWords("Task queue", "任务队列", "工作佇列", "タスクキュー", "Cola de tareas"),
@@ -38,7 +40,12 @@ var relayManagementMessages = map[MsgKey]map[Language]string{
 	"relay_related":                       relayWords("Related tasks", "关联任务", "關聯工作", "関連タスク", "Tareas relacionadas"),
 	"relay_no_workers":                    relayWords("No running task accepts instructions.", "当前没有可追加指令的运行中任务。", "目前沒有可追加指令的執行中工作。", "指示を追加できるタスクがありません。", "No hay tareas activas que admitan instrucciones."),
 	"relay_queue_failed":                  relayWords("Could not save to queue", "未能写入队列", "未能寫入佇列", "キューへの保存に失敗", "No se pudo guardar en la cola"),
-	"relay_ask_hint":                      relayWords("For task clarification only, use cc-connect relay ask %s \"question\". Keep permissions with the user.", "需要主控澄清任务时可用 cc-connect relay ask %s \"问题\"。工具授权仍由用户决定。", "向主控確認任務可用 cc-connect relay ask %s \"問題\"。工具授權由使用者決定。", "確認は cc-connect relay ask %s \"質問\"。許可はユーザーに求めてください。", "Para aclaraciones usa cc-connect relay ask %s \"pregunta\". Solo el usuario autoriza herramientas."),
+	"relay_ask_hint":                      relayWords("Prefer AskUserQuestion for task clarifications. Tool requests go to the supervisor. Task %s.", "任务澄清优先使用 AskUserQuestion。工具申请交由上级审核。任务 %s。", "釐清工作請優先使用 AskUserQuestion。工具申請由上級審核。工作 %s。", "確認は AskUserQuestion を優先。ツールの許可は上位エージェントが審査します。タスク %s。", "Usa AskUserQuestion para aclaraciones. El supervisor revisa los permisos. Tarea %s."),
+	"relay_review_human":                  relayWords("Supervisor requests your decision", "主 Agent 请你决定", "主 Agent 請你決定", "判断をお願いします", "El supervisor solicita tu decisión"),
+	"relay_review_once":                   relayWords("Allow once", "仅允许本次", "僅允許本次", "今回のみ許可", "Permitir una vez"),
+	"relay_review_reply":                  relayWords("One answer per line", "每行一个回答", "每行一個回答", "回答は一行ずつ", "Una respuesta por línea"),
+	"relay_review_agent":                  relayWords("Waiting for supervisor review", "等待上级 Agent 审核", "等待上級 Agent 審核", "上位エージェントの審査待ち", "Esperando al supervisor"),
+	"relay_review_saved":                  relayWords("Decision recorded", "决定已记录", "決定已記錄", "判断を記録しました", "Decisión registrada"),
 	"relay_question_prompt":               relayWords("A worker is waiting. Reply with the indicated command within the original task scope. Never grant tool permissions through messages.\n%s", "协作方正在等待答复。请在原任务范围内用所示命令回答。消息不能替代工具授权。\n%s", "協作方正在等待答覆。請在原任務範圍內用所示命令回答。訊息不能取代工具授權。\n%s", "作業者が回答を待っています。元の範囲で指定コマンドを使ってください。権限付与はできません。\n%s", "El agente espera respuesta. Usa el comando indicado dentro del alcance original. No autorices herramientas por mensaje.\n%s"),
 	"resume_workspace_invalid":            relayWords("The saved thread could not be verified in this workspace. Check the directory and session files. The thread was retained and no new conversation was started.", "当前工作区无法验证原会话，请检查工作目录和会话文件。已保留原会话，未新建会话。", "目前工作區無法驗證原會話，請檢查工作目錄與會話檔案。已保留原會話，未新建會話。", "このワークスペースで会話を確認できません。作業先と会話ファイルを確認してください。元の会話を保持し、新しい会話は開始していません。", "No se pudo verificar la conversación en este espacio. Revisa la carpeta y los archivos. Se conservó la conversación y no se inició otra."),
 	"resume_process_pending":              relayWords("The previous process has not been confirmed stopped. Wait and retry. The thread was retained and no new conversation was started.", "尚未确认旧进程已退出，请稍后重试。已保留原会话，未新建会话。", "尚未確認舊程序已結束，請稍後重試。已保留原會話，未新建會話。", "前のプロセスの終了を確認できません。しばらく待って再試行してください。元の会話を保持し、新しい会話は開始していません。", "No se confirmó el cierre del proceso anterior. Espera y vuelve a intentarlo. Se conservó la conversación y no se inició otra."),

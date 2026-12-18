@@ -221,10 +221,15 @@ func (rm *RelayManager) sendLive(ctx context.Context, req RelayRequest) (*RelayR
 		return nil, err
 	}
 	route := taskRoute(link.Source)
+	route.Project = req.From
 	route.ComposeID = req.composeID
 	route.ParentID = req.parentTask
 	rm.pinRelaySource(&route, req)
-	task, err := rm.tasks.Allocate(relaytask.Request{TargetNode: rm.tasks.Node, TargetProject: req.To, SourceProject: req.From, Generation: rm.tasks.Generation, Message: req.Message, Preset: link.Preset, BindingID: link.BindingID}, route, 0)
+	ceiling, err := rm.delegationLimit(req, &route, link.Preset)
+	if err != nil {
+		return nil, err
+	}
+	task, err := rm.tasks.Allocate(relaytask.Request{TargetNode: rm.tasks.Node, TargetProject: req.To, SourceProject: req.From, Generation: rm.tasks.Generation, Message: req.Message, Preset: link.Preset, BindingID: link.BindingID, Ceiling: ceiling}, route, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -342,9 +347,16 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *rel
 			}
 		}
 	}()
-	isolated := turn.request.Preset != "" && turn.request.Preset != RelayFullAccess
+	boundary, err := relayBoundary(agent, turn.request)
+	if err != nil {
+		return nil, err
+	}
+	turn.mu.Lock()
+	turn.boundary = boundary
+	turn.mu.Unlock()
+	isolated := boundary != RelayFullAccess
 	if isolated {
-		agent, err = relayExecutionAgent(agent, turn.request.Preset)
+		agent, err = relayExecutionAgent(agent, boundary)
 		if err != nil {
 			return nil, err
 		}

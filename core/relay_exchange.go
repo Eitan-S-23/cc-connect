@@ -85,6 +85,7 @@ func (rm *RelayManager) reassignTask(ctx context.Context, t *relaytask.Task, req
 	}); err != nil {
 		return nil, err
 	}
+	req.parentTask = id
 	req.Message = fmt.Sprintf("Follow-up to %s. Verify existing changes before acting.\n%s", id, req.Message)
 	result, err := rm.Send(ctx, req)
 	if err != nil && result == nil && rm.HasEngine(ref) {
@@ -165,14 +166,14 @@ func (rm *RelayManager) sendToWorker(op, id, ref, text string) (string, error) {
 	}
 	st.mu.Lock()
 	steer, ok := st.agentSession.(UserInputSteerer)
-	ready := st.activeRelayTurn == turn && !st.stopped && !st.compacting && st.pending == nil && st.pendingUserInput == nil
+	ready := st.activeRelayTurn == turn && !turn.reviewing.Load() && !st.stopped && !st.compacting && st.pending == nil && st.pendingUserInput == nil
 	st.mu.Unlock()
 	if ref == "card-v1" && op == "steer" {
 		task, err := rm.tasks.Get(id)
 		if err != nil || task.State != "running" || task.StopRequested {
 			return "", errors.New("relay: inactive task")
 		}
-		if task.Question != "" {
+		if task.Question != "" || task.ReviewID != "" {
 			return "waiting", nil
 		}
 		if !ready {

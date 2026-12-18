@@ -50,6 +50,10 @@ func TestCUJ_Relay2_FirstInviteConfiguresCloudStudioAndDeliversFile(t *testing.T
 	runPeerFirstInviteJourney(t)
 }
 
+func TestCUJ_Relay4_SupervisorApprovesWithoutWorkerChat(t *testing.T) {
+	runSupervisorJourney(t)
+}
+
 func TestCUJ_Relay3_SteerRunningWorkerFromSourceTaskList(t *testing.T) {
 	f, worker, id := startSteerCardTask(t)
 	p := steerCardPlatform()

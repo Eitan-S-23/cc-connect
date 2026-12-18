@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/chenhg5/cc-connect/internal/relaytask"
 )
@@ -12,6 +13,102 @@ const (
 	RelayWorkspace  = "workspace"
 	RelayFullAccess = "full"
 )
+
+func narrowRelay(limits ...string) (string, error) {
+	bound := RelayFullAccess
+	for _, limit := range limits {
+		switch limit {
+		case "", RelayFullAccess:
+		case RelayWorkspace:
+			if bound == RelayFullAccess {
+				bound = limit
+			}
+		case RelayReadOnly:
+			bound = limit
+		default:
+			return "", errors.New("relay: unknown execution boundary")
+		}
+	}
+	return bound, nil
+}
+
+// Interactive modes cannot delegate unreviewed shell access.
+func delegationMode(a Agent) string {
+	if adapter, ok := a.(interface{ RelayDelegationCeiling() string }); ok {
+		if cap := adapter.RelayDelegationCeiling(); cap != "" {
+			return cap
+		}
+		return RelayReadOnly
+	}
+	if mode, ok := a.(interface{ GetMode() string }); ok {
+		switch strings.ToLower(mode.GetMode()) {
+		case "yolo", "bypasspermissions":
+			return RelayFullAccess
+		case "relay-workspace", "workspace-write":
+			return RelayWorkspace
+		}
+	}
+	return RelayReadOnly
+}
+
+// Preset is the binding identity. Ceiling is the independent, immutable
+// per-dispatch cap. Never rewrite the binding to accommodate a narrower task.
+func (rm *RelayManager) delegationLimit(req RelayRequest, route *relaytask.Route, preset string) (string, error) {
+	rm.mu.RLock()
+	e := rm.engines[req.From]
+	rm.mu.RUnlock()
+	if e == nil {
+		return "", errors.New("relay: missing supervisor")
+	}
+	a, _ := e.sessionContextForKey(route.Session)
+	limits := []string{delegationMode(a), preset, req.Limit}
+	if req.parentTask != "" {
+		prev, err := rm.ownedTask(req.From, route.Session, req.parentTask)
+		if err != nil {
+			return "", err
+		}
+		limits = append(limits, prev.Ceiling, prev.Preset)
+		if route.SupervisorID == "" {
+			route.SupervisorID = prev.SourceRoute.SupervisorID
+		}
+	}
+	if route.SupervisorID != "" {
+		parent, err := rm.receivedTask(req.From, route.Session, route.SupervisorID)
+		if err != nil || parent.State != "running" || parent.StopRequested {
+			return "", errors.New("relay: supervising task is inactive")
+		}
+		limits = append(limits, parent.Ceiling, parent.Preset)
+	}
+	return narrowRelay(limits...)
+}
+
+func relayBoundary(a Agent, r relaytask.Request) (string, error) {
+	bound, err := narrowRelay(r.Ceiling, r.Preset)
+	if adapter, ok := a.(interface{ RelayExecutionCeiling() string }); ok && err == nil {
+		return narrowRelay(bound, adapter.RelayExecutionCeiling())
+	}
+	if err != nil || bound == RelayFullAccess {
+		// The normal session retains its own permission policy.
+		return bound, err
+	}
+	return narrowRelay(bound, delegationMode(a))
+}
+
+func (rm *RelayManager) delegationStillAllowed(t *relaytask.Task) bool {
+	project := t.SourceRoute.Project
+	if project == "" {
+		project = t.SourceProject
+	}
+	rm.mu.RLock()
+	e := rm.engines[project]
+	rm.mu.RUnlock()
+	if e == nil {
+		return false
+	}
+	a, _ := e.sessionContextForKey(t.SourceRoute.Session)
+	cap, err := narrowRelay(t.Ceiling, delegationMode(a))
+	return err == nil && cap == t.Ceiling
+}
 
 // RelayExecutionAgent creates a new adapter with an enforced task boundary.
 // Neither the normal chat's mode nor its existing session may be reused.
@@ -68,6 +165,20 @@ func (rm *RelayManager) enforceRelayExecution() {
 		return
 	}
 	for _, task := range tasks {
+		if task.SourceNode == rm.tasks.Node && task.State == "running" && task.Ceiling != "" && !rm.delegationStillAllowed(&task) {
+			if task.TargetNode == rm.tasks.Node {
+				_, _ = rm.StopTask(task.SourceRoute.Project, task.SourceRoute.Session, task.ID)
+			} else {
+				_ = rm.tasks.Update(task.ID, func(v *relaytask.Task) error {
+					if !v.Terminal() {
+						v.StopRequested = true
+						v.State = "stop_requested"
+					}
+					return nil
+				})
+			}
+			continue
+		}
 		if task.SourceNode != rm.tasks.Node || task.TargetNode == rm.tasks.Node || task.SourceRoute.Session == "" || task.Terminal() || task.State == "stop_requested" {
 			continue
 		}

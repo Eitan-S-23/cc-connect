@@ -36,6 +36,7 @@ type Route struct {
 	Activation   int64  `json:"activation,omitempty"`
 	WorkDir      string `json:"work_dir,omitempty"`
 	ParentID     string `json:"parent_id,omitempty"`
+	SupervisorID string `json:"supervisor_id,omitempty"`
 	Depth        int    `json:"depth,omitempty"`
 	ComposeID    string `json:"compose_id,omitempty"`
 	Project      string `json:"project,omitempty"` // Actual local project; never transmitted.
@@ -66,6 +67,7 @@ type Request struct {
 	Inputs          []File `json:"inputs,omitempty"`
 	Preset          string `json:"execution_preset,omitempty"`
 	BindingID       string `json:"binding_id,omitempty"`
+	Ceiling         string `json:"delegation_ceiling,omitempty"`
 }
 
 func (r Request) Digest() string {
@@ -111,6 +113,9 @@ type Task struct {
 	Question           string          `json:"question,omitempty"`
 	QuestionID         string          `json:"question_id,omitempty"`
 	QuestionNotified   string          `json:"question_notified,omitempty"`
+	ReviewID           string          `json:"review_id,omitempty"`
+	ReviewState        string          `json:"review_state,omitempty"`
+	ReviewLog          []string        `json:"review_log,omitempty"`
 	Answer             string          `json:"answer,omitempty"`
 	Questions          int             `json:"questions,omitempty"`
 	Reassigned         bool            `json:"reassigned,omitempty"`
@@ -343,6 +348,7 @@ func (s *Store) Get(id string) (*Task, error) {
 func copyTask(task *Task) *Task {
 	copy := *task
 	copy.Inputs = slices.Clone(task.Inputs)
+	copy.ReviewLog = slices.Clone(task.ReviewLog)
 	copy.Artifacts = slices.Clone(task.Artifacts)
 	copy.DeliveredArtifacts = maps.Clone(task.DeliveredArtifacts)
 	return &copy

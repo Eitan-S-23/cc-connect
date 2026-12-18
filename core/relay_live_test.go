@@ -58,6 +58,8 @@ type liveTestAgent struct {
 	env      []string
 }
 
+func (*liveTestAgent) RelayDelegationCeiling() string { return RelayFullAccess }
+
 func (a *liveTestAgent) SetSessionEnv(env []string) { a.env = append([]string(nil), env...) }
 
 func (a *liveTestAgent) StartSession(_ context.Context, id string) (AgentSession, error) {
@@ -105,7 +107,7 @@ func newLiveFixture(t *testing.T) *liveFixture {
 	f.pb = &liveTestPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}}
 	f.as = &liveTestSession{events: make(chan Event, 20), prompts: make(chan string, 10), permissions: make(chan PermissionResult, 4)}
 	f.agent = &liveTestAgent{session: f.as}
-	f.a = NewEngine("a", &stubAgent{}, []Platform{f.pa}, "", LangEnglish)
+	f.a = NewEngine("a", &liveTestAgent{session: &liveTestSession{events: make(chan Event, 10), prompts: make(chan string, 10)}}, []Platform{f.pa}, "", LangEnglish)
 	f.b = NewEngine("b", f.agent, []Platform{f.pb}, "", LangEnglish)
 	for _, e := range []*Engine{f.a, f.b} {
 		e.SetAdminFrom("admin")
@@ -429,8 +431,11 @@ func TestRelayLivePermissionsStayInteractiveAndBusy(t *testing.T) {
 	f.setup()
 	done := f.send()
 	liveAwaitPrompt(t, f.as)
-	f.as.events <- Event{Type: EventPermissionRequest, RequestID: "permission-1", ToolName: "Bash", ToolInput: "touch output"}
-	liveWait(t, func() bool { return strings.Contains(strings.Join(f.pb.getSent(), "\n"), "Bash") })
+	f.as.events <- reviewTool("touch output")
+	liveWait(t, func() bool { return strings.Contains(strings.Join(f.pa.getSent(), "\n"), "Bash") })
+	if strings.Contains(strings.Join(f.pb.getSent(), "\n"), "touch output") {
+		t.Fatal("prompt went to the worker chat")
+	}
 	select {
 	case <-f.as.permissions:
 		t.Fatal("delegation auto-approved permission")
@@ -439,14 +444,18 @@ func TestRelayLivePermissionsStayInteractiveAndBusy(t *testing.T) {
 	if _, err := f.rm.Send(context.Background(), f.request()); err == nil {
 		t.Fatal("accepted while permission pending")
 	}
-	f.command(f.b, f.pb, "b-chat", "allow")
+	task := waitTask(t, f)
+	if task.ReviewID == "" {
+		t.Fatal("no matching review")
+	}
+	f.command(f.a, f.pa, "a-chat", "/relay manage review "+task.ID+" "+task.ReviewID+" allow")
 	select {
 	case result := <-f.as.permissions:
 		if result.Behavior != "allow" {
 			t.Fatal(result)
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("B permission reply did not reach task")
+		t.Fatal("supervisor reply did not reach task")
 	}
 	f.as.events <- Event{Type: EventResult, Content: "approved completion", Done: true}
 	if r := liveAwaitResult(t, done); r.err != nil {

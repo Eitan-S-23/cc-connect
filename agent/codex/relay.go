@@ -8,6 +8,34 @@ import (
 	"github.com/chenhg5/cc-connect/core"
 )
 
+func (a *Agent) RelayExecutionCeiling() string { return a.RelayDelegationCeiling() }
+
+func (a *Agent) RelayDelegationCeiling() string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.permissionProfile != "" || len(a.cliExtraArgs) > 0 || normalizeAppServerURL(a.appServerURL) != "stdio://" {
+		return core.RelayReadOnly
+	}
+	switch normalizeMode(a.mode) {
+	case "yolo":
+		return core.RelayFullAccess
+	case "auto-edit", "full-auto", "relay-workspace":
+		return core.RelayWorkspace
+	default:
+		return core.RelayReadOnly
+	}
+}
+
+func (a *Agent) NewRelayReviewer() (core.Agent, error) {
+	cloned, err := a.NewRelayExecutionAgent(core.RelayReadOnly)
+	if err != nil {
+		return nil, err
+	}
+	c := cloned.(*Agent)
+	c.sessionEnv, c.systemPrompt, c.appendPrompt = nil, "", ""
+	return c, nil
+}
+
 func (a *Agent) RelayExecutionPresets() []string {
 	a.mu.RLock()
 	defer a.mu.RUnlock()

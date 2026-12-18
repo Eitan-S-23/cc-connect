@@ -8,6 +8,28 @@ import (
 	"github.com/chenhg5/cc-connect/core"
 )
 
+func (a *Agent) RelayExecutionCeiling() string {
+	switch a.GetMode() {
+	case "plan", "dontAsk":
+		return core.RelayReadOnly
+	default:
+		return core.RelayFullAccess
+	}
+}
+
+func (a *Agent) NewRelayReviewer() (core.Agent, error) {
+	cloned, err := a.NewRelayExecutionAgent(core.RelayFullAccess)
+	if err != nil {
+		return nil, err
+	}
+	c := cloned.(*Agent)
+	c.mode = "dontAsk"
+	c.allowedTools, c.pluginDirs, c.sessionEnv = nil, nil, nil
+	c.systemPrompt, c.appendSystemPrompt, c.platformPrompt = "", "", ""
+	c.cliExtraArgs = []string{"--tools", "", "--strict-mcp-config", "--no-session-persistence"}
+	return c, nil
+}
+
 func (a *Agent) RelayExecutionPresets() []string {
 	a.mu.RLock()
 	defer a.mu.RUnlock()

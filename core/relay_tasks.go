@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/chenhg5/cc-connect/internal/relaytask"
@@ -15,20 +16,23 @@ import (
 // relayTurn is never reused, including across retries, cancellations and queued
 // human messages. No completion callback is read from mutable session state.
 type relayTurn struct {
-	question  chan struct{}
-	mu        sync.Mutex
-	id        string
-	request   relaytask.Request
-	rm        *RelayManager
-	done      chan relayOutcome
-	closed    bool
-	stopping  bool
-	engine    *Engine
-	key       string
-	workspace string
-	session   *Session
-	lockGen   uint64
-	authorize func() error
+	question       chan struct{}
+	mu             sync.Mutex
+	id             string
+	request        relaytask.Request
+	boundary       string
+	reviewing      atomic.Bool
+	asyncReviewIDs map[string]bool
+	rm             *RelayManager
+	done           chan relayOutcome
+	closed         bool
+	stopping       bool
+	engine         *Engine
+	key            string
+	workspace      string
+	session        *Session
+	lockGen        uint64
+	authorize      func() error
 }
 
 func (rm *RelayManager) ensureTasks() error {
@@ -80,6 +84,7 @@ func (rm *RelayManager) Close() error {
 	stopped := rm.taskStopped
 	rm.tasksMu.Unlock()
 	<-stopped
+	rm.reviews.close()
 	rm.peersMu.Lock()
 	peers := rm.peers
 	rm.peersMu.Unlock()

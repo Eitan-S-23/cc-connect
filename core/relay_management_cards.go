@@ -269,6 +269,11 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 	var card *Card
 	var err error
 	switch action {
+	case "review":
+		err = rm.decideReview(owner, args[1:], msg.Form)
+		if err == nil {
+			card = e.simpleCard(e.i18n.T("relay_tasks"), "green", e.i18n.T("relay_review_saved"))
+		}
 	case "share-home", "share-new", "share-preview", "share-all", "share-confirm", "share-status", "share-request", "share-approve", "share-reject", "share-review-all", "share-review-clear", "share-directory", "share-dir-preview":
 		card, err = e.sharingAction(ctx, owner, action, args[1:], msg.Form)
 	case "setup-inject", "setup-view", "setup-status", "setup-cancel", "setup-new":

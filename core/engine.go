@@ -4226,7 +4226,7 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 	if agent != e.agent {
 		agentOverride = agent
 	}
-	preserveConversation := turn != nil && (turn.request.Preset == "" || turn.request.Preset == RelayFullAccess)
+	preserveConversation := turn != nil && turn.boundary == RelayFullAccess
 	preserveConversation = preserveConversation || msg.relaySetup != nil || msg.relayFollowup != nil
 	state := e.getOrCreateInteractiveStateWithPolicy(interactiveKey, p, msg.ReplyCtx, session, sessions, agentOverride, ccSessionKey, preserveConversation)
 	// Preserve the previous turn's recipient until its reader relinquishes ownership.
@@ -6414,13 +6414,13 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			}
 
 		case EventUserInputRequest:
-			e.showAsyncUserInput(state, p, replyCtx, event, attention)
+			if turn != nil {
+				turn.reviewAsyncQuestion(e.ctx, state.agentSession, event)
+			} else {
+				e.showAsyncUserInput(state, p, replyCtx, event, attention)
+			}
 
 		case EventPermissionRequest:
-			if turn != nil && turn.request.Preset != "" && turn.request.Preset != RelayFullAccess {
-				_ = state.agentSession.RespondPermission(event.RequestID, PermissionResult{Behavior: "deny"})
-				continue
-			}
 			// Structured questions identify the interaction across all adapters.
 			// Permission confirmations have no Questions and retain Allow/Deny.
 			isAskQuestion := len(event.Questions) > 0
@@ -6429,7 +6429,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			autoApprove := state.approveAll
 			state.mu.Unlock()
 
-			if autoApprove && !isAskQuestion {
+			if turn == nil && autoApprove && !isAskQuestion {
 				slog.Debug("auto-approving (approve-all)", "request_id", event.RequestID, "tool", event.ToolName)
 				_ = state.agentSession.RespondPermission(event.RequestID, PermissionResult{
 					Behavior:     "allow",
@@ -6470,32 +6470,43 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				Questions:    event.Questions,
 				Resolved:     make(chan struct{}),
 			}
-			state.mu.Lock()
-			state.pending = pending
-			state.mu.Unlock()
-
-			if isAskQuestion {
-				e.sendAskQuestionPrompt(p, replyCtx, event.Questions, 0)
+			var review chan PermissionResult
+			var cancelReview context.CancelFunc
+			if turn != nil {
+				// Keep the receiver's ordinary Allow/Deny callbacks disconnected.
+				var reviewCtx context.Context
+				reviewCtx, cancelReview = context.WithCancel(e.ctx)
+				review = make(chan PermissionResult, 1)
+				turn.reviewing.Store(true)
+				go func(t *relayTurn, request Event) { review <- t.reviewPermission(reviewCtx, request) }(turn, event)
 			} else {
-				permLimit := e.display.ToolMaxLen
-				if permLimit > 0 {
-					permLimit = permLimit * 8 / 5
+				state.mu.Lock()
+				state.pending = pending
+				state.mu.Unlock()
+
+				if isAskQuestion {
+					e.sendAskQuestionPrompt(p, replyCtx, event.Questions, 0)
+				} else {
+					permLimit := e.display.ToolMaxLen
+					if permLimit > 0 {
+						permLimit = permLimit * 8 / 5
+					}
+					toolInput := truncateIf(event.ToolInput, permLimit)
+					prompt := fmt.Sprintf(e.i18n.T(MsgPermissionPrompt), event.ToolName, toolInput)
+					e.sendPermissionPrompt(p, replyCtx, prompt, event.ToolName, toolInput)
 				}
-				toolInput := truncateIf(event.ToolInput, permLimit)
-				prompt := fmt.Sprintf(e.i18n.T(MsgPermissionPrompt), event.ToolName, toolInput)
-				e.sendPermissionPrompt(p, replyCtx, prompt, event.ToolName, toolInput)
-			}
 
-			// Optional extra alert so the user's device rings while the agent
-			// is blocked on their decision. The prompt above is a card (or a
-			// card update on Feishu), which does not reach the device as a
-			// notification on its own. No-op unless the project enabled
-			// attention_notify. Sent after the prompt so the actionable card is
-			// already on screen if the alert fails.
-			if isAskQuestion {
-				attention.notifyBlocked(event.RequestID, e.i18n.T(MsgAttentionBlockedQuestion))
-			} else {
-				attention.notifyBlocked(event.RequestID, e.attentionBlockedPermissionText(event.ToolName))
+				// Optional extra alert so the user's device rings while the agent
+				// is blocked on their decision. The prompt above is a card (or a
+				// card update on Feishu), which does not reach the device as a
+				// notification on its own. No-op unless the project enabled
+				// attention_notify. Sent after the prompt so the actionable card is
+				// already on screen if the alert fails.
+				if isAskQuestion {
+					attention.notifyBlocked(event.RequestID, e.i18n.T(MsgAttentionBlockedQuestion))
+				} else {
+					attention.notifyBlocked(event.RequestID, e.attentionBlockedPermissionText(event.ToolName))
+				}
 			}
 
 			// Stop idle timer while waiting for user permission response;
@@ -6506,6 +6517,10 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			}
 
 			clearPending := func() {
+				if cancelReview != nil {
+					cancelReview()
+					turn.reviewing.Store(false)
+				}
 				state.mu.Lock()
 				if state.pending == pending {
 					state.pending = nil
@@ -6519,6 +6534,15 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 		permissionWait:
 			for {
 				select {
+				case decision := <-review:
+					clearPending()
+					if !turn.active() {
+						return
+					}
+					if err := state.agentSession.RespondPermission(event.RequestID, decision); err != nil {
+						bufferedEvents = append([]Event{{Type: EventError, Error: err}}, bufferedEvents...)
+					}
+					break permissionWait
 				case <-pending.Resolved:
 					clearPending()
 					break permissionWait
@@ -6532,7 +6556,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 							e.cleanupInteractiveState(sessionKey, state)
 							return
 						}
-						if next.Type == EventError || (next.Type == EventResult && next.Done && next.Error != nil) {
+						if next.Type == EventError || (next.Type == EventResult && next.Done && (next.Error != nil || review != nil)) {
 							// Failure takes priority over stale permissions or a
 							// buffered result from the interrupted request.
 							bufferedEvents = append([]Event{next}, bufferedEvents...)

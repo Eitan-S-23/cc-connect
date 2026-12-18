@@ -5,6 +5,15 @@ import (
 	"testing"
 )
 
+func TestRelayMessageLimitCannotBeOverridden(t *testing.T) {
+	for _, args := range [][]string{{"--limit", "other"}, {"--limit", "readonly", "--limit", "full"}, {"--limit", "readonly"}} {
+		req, err := parseRelayMessage(append(args, "worker", "review"), nil, func(string) string { return "source" })
+		if (err == nil) != (len(args) == 2 && args[1] == "readonly") || err == nil && req.Limit != "readonly" {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+}
+
 func TestRelayAsyncPreservesMessageAndTarget(t *testing.T) {
 	req, err := parseRelayMessage([]string{"--async", "--to", "worker", "--message", "do work"}, strings.NewReader(""), func(string) string { return "fixture" })
 	if err != nil || !req.Async || req.Message != "do work" || req.To != "worker" {

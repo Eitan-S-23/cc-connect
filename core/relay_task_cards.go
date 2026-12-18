@@ -12,7 +12,7 @@ func (rm *RelayManager) needsRelayProgressCard(t relaytask.Task, now time.Time) 
 	if t.SourceNode != rm.tasks.Node || t.SourceRoute.Session == "" || t.State != "running" || t.StopRequested || !now.Before(t.Expires) || now.Before(t.SourceCardRetry) {
 		return false
 	}
-	if t.SourceCardPhase == relayCardPhase(t) || t.Question == "" && t.SourceCardID == "" && now.Sub(t.Created) < 10*time.Second {
+	if t.SourceCardPhase == relayCardPhase(t) || t.Question == "" && t.ReviewID == "" && t.SourceCardID == "" && now.Sub(t.Created) < 10*time.Second {
 		return false
 	}
 	project := t.SourceRoute.Project
@@ -32,6 +32,9 @@ func (rm *RelayManager) needsRelayProgressCard(t relaytask.Task, now time.Time) 
 func relayCardPhase(t relaytask.Task) string {
 	if t.Terminal() {
 		return t.State
+	}
+	if t.ReviewID != "" {
+		return "review/" + t.ReviewState + "/" + t.ReviewID
 	}
 	if t.Question != "" {
 		return "question/" + t.QuestionID

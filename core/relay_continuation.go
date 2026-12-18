@@ -20,12 +20,9 @@ func relayResultText(t *relaytask.Task) string {
 	return t.Text
 }
 
-// Only worker CLI dispatches from a known source conversation can initiate a
-// continuation. The local anchor is never part of the public wire request.
+// Card tasks also need an anchor for review and questions. Their terminal
+// results still require explicit continuation in the source conversation.
 func (rm *RelayManager) pinRelaySource(r *relaytask.Route, req RelayRequest) {
-	if req.composeID != "" {
-		return
-	}
 	rm.mu.RLock()
 	e := rm.engines[req.From]
 	rm.mu.RUnlock()
@@ -34,7 +31,7 @@ func (rm *RelayManager) pinRelaySource(r *relaytask.Route, req RelayRequest) {
 	}
 	a, sm := e.sessionContextForKey(r.Session)
 	s := sm.FindByID(sm.ActiveSessionID(r.Session))
-	if s == nil || !s.Busy() && !req.Async {
+	if s == nil || !s.Busy() && !req.Async && req.composeID == "" {
 		return
 	}
 	r.Project = req.From
@@ -52,8 +49,9 @@ func (rm *RelayManager) pinRelaySource(r *relaytask.Route, req RelayRequest) {
 		st.mu.Lock()
 		if st.busySession == s && s.Busy() {
 			r.Depth = st.relayDepth
-			if st.activeRelayTurn != nil {
+			if st.activeRelayTurn != nil && req.composeID == "" {
 				r.ParentID = st.activeRelayTurn.id
+				r.SupervisorID = r.ParentID
 			}
 		}
 		st.mu.Unlock()
@@ -122,7 +120,7 @@ func needsRelayWake(t *relaytask.Task) bool {
 	if !t.Terminal() {
 		return t.Question != "" && t.QuestionID != "" && t.QuestionNotified != t.QuestionID
 	}
-	return t.State != "cancelled" && t.State != "unknown" && t.State != "fenced" && (!t.Silent || t.Error != "")
+	return t.SourceRoute.ComposeID == "" && t.State != "cancelled" && t.State != "unknown" && t.State != "fenced" && (!t.Silent || t.Error != "")
 }
 
 func (rm *RelayManager) sourceStillBound(t *relaytask.Task) bool {

@@ -36,7 +36,7 @@ func TestRelayRecoveryDoesNotFenceAnActiveSubmit(t *testing.T) {
 	left.rm.peersMu.Lock()
 	left.rm.submitLocks[right.rm.peers.Node()+"\nb"] = lock
 	left.rm.peersMu.Unlock()
-	task, err := left.rm.tasks.Allocate(relaytask.Request{SourceProject: "b", TargetProject: "b", TargetNode: right.rm.peers.Node(), Generation: desc.Generation, InboxGeneration: desc.Inbox, Message: "active submit"}, relaytask.Route{}, desc.HighWater)
+	task, err := left.rm.tasks.Allocate(relaytask.Request{Ceiling: RelayFullAccess, SourceProject: "b", TargetProject: "b", TargetNode: right.rm.peers.Node(), Generation: desc.Generation, InboxGeneration: desc.Inbox, Message: "active submit"}, relaytask.Route{}, desc.HighWater)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +356,7 @@ func TestRelayRemoteUploadDoesNotReserveAndMissingInputsReject(t *testing.T) {
 	if err := left.rm.peers.Call(context.Background(), right.rm.peers.Node(), "describe", req, &desc); err != nil {
 		t.Fatal(err)
 	}
-	task, err := left.rm.tasks.Allocate(relaytask.Request{SourceProject: "b", TargetProject: "b", TargetNode: right.rm.peers.Node(), Generation: desc.Generation, InboxGeneration: desc.Inbox, Message: "must not execute", Inputs: []relaytask.File{{ID: fileID, Name: "input", Size: int64(len(data)), SHA256: req.File.SHA256}}}, relaytask.Route{}, desc.HighWater)
+	task, err := left.rm.tasks.Allocate(relaytask.Request{Ceiling: RelayFullAccess, SourceProject: "b", TargetProject: "b", TargetNode: right.rm.peers.Node(), Generation: desc.Generation, InboxGeneration: desc.Inbox, Message: "must not execute", Inputs: []relaytask.File{{ID: fileID, Name: "input", Size: int64(len(data)), SHA256: req.File.SHA256}}}, relaytask.Route{}, desc.HighWater)
 	if err != nil {
 		t.Fatal(err)
 	}

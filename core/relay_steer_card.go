@@ -281,7 +281,9 @@ func (rm *RelayManager) deliverSteer(ctx context.Context, d steerDraft, target s
 		case "sent":
 			return "sent"
 		case "waiting":
-			return "waiting"
+			if d.mode != "auto" || t.ReviewID == "" {
+				return "waiting"
+			}
 		case "unsupported":
 			if d.mode != "auto" {
 				return "unsupported"

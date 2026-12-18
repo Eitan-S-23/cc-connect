@@ -20,6 +20,8 @@ type readinessRelayAgent struct {
 	session *readinessRelaySession
 }
 
+func (*readinessRelayAgent) RelayDelegationCeiling() string { return core.RelayFullAccess }
+
 func (a *readinessRelayAgent) Name() string { return "readiness-fixture" }
 func (a *readinessRelayAgent) StartSession(context.Context, string) (core.AgentSession, error) {
 	return a.session, nil

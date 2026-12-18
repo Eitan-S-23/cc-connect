@@ -42,6 +42,10 @@ func IsNativeFormCommand(command string) bool {
 		"/relay manage select-next", "/relay manage select-filter":
 		return true
 	default:
+		args := strings.Fields(command)
+		if len(args) == 6 && args[0] == "/relay" && args[1] == "manage" && args[2] == "review" && args[5] == "answer" {
+			return validProviderSyncID(args[3]) && validProviderSyncID(args[4])
+		}
 		return isSharingReviewFormCommand(command)
 	}
 }

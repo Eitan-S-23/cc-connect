@@ -16,6 +16,8 @@ type batchExecutionAgent struct {
 	started chan *liveTestSession
 }
 
+func (*batchExecutionAgent) RelayDelegationCeiling() string { return RelayFullAccess }
+
 func (*batchExecutionAgent) RelayExecutionPresets() []string {
 	return []string{RelayReadOnly, RelayWorkspace, RelayFullAccess}
 }

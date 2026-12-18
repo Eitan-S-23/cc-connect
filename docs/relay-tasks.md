@@ -35,7 +35,29 @@ synchronous tool return, an unknown outcome, a stop request, or a changed
 conversation. Use the task card to inspect an interrupted continuation.
 The receipt records admission, not model acknowledgement. A running agent can
 ask up to five clarification questions per task. The CLI waits up to ten
-minutes per question. Tool approvals stay with the user.
+minutes per question. A clarification can never approve a tool.
+
+## Live task supervision
+
+Live dispatch intersects the source mode, inherited task ceiling, binding,
+requested limit and receiver policy. The task form defaults to inheritance.
+Use `--limit readonly` or `--limit workspace` to narrow an assignment.
+Unknown source modes default to read-only. A receiver unable to enforce the
+requested isolation rejects the task. Both peers need the supervision protocol.
+An adapter's own automatic actions remain subject to its native policy.
+
+When a worker requests permission or asks a structured question, the source
+uses a separate restricted review session with its configured agent and the
+task instructions. Codex and Claude Code implement this capability. Review
+uses model tokens. Include constraints in the assignment. The supervisor
+can approve once, approve identical calls for up to four minutes in this
+task, deny with a reason, or escalate through active parents. Only the
+original administrator in the root chat can resolve a human review. Invalid
+decisions, timeouts and revoked bindings cannot grant access. Review IDs,
+decisions and timestamps are recorded separately from ordinary answers.
+Reviews expire after four minutes. In-flight reviews do not resume after a
+restart. The receiving agent sends the specific request to the supervisor,
+so use trusted bindings and keep secrets out of requests.
 
 ```sh
 cc-connect relay send --async --to b "Review the tests"

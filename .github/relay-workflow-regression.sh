@@ -8,7 +8,7 @@ python3 -B - <<'PY'
 from pathlib import Path
 p = Path('core/relay_live.go')
 source = p.read_text()
-fixed = 'isolated := turn.request.Preset != "" && turn.request.Preset != RelayFullAccess'
+fixed = 'isolated := boundary != RelayFullAccess'
 assert source.count(fixed) == 1
 p.write_text(source.replace(fixed, 'isolated := turn.request.Preset != ""'))
 PY

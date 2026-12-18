@@ -42,6 +42,11 @@ func (e *Engine) taskActions(b *CardBuilder, t *relaytask.Task, detail bool) {
 		}
 	}
 	if t.State == "running" && !t.StopRequested {
+		if t.ReviewState == "agent" {
+			b.Note(e.i18n.T("relay_review_agent"))
+		} else if t.ReviewState == "user" {
+			b.Note(e.i18n.T("relay_review_human"))
+		}
 		if t.Question != "" && t.QuestionID != "" {
 			if detail {
 				b.Note(t.Question)

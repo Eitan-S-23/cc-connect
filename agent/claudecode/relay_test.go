@@ -6,6 +6,18 @@ import (
 	"github.com/chenhg5/cc-connect/core"
 )
 
+func TestRelayReviewerDoesNotInheritToolGrants(t *testing.T) {
+	a := &Agent{mode: "bypassPermissions", allowedTools: []string{"Bash"}, sessionEnv: []string{"CC_PROJECT=old"}}
+	review, err := a.NewRelayReviewer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := review.(*Agent)
+	if b.mode != "dontAsk" || len(b.allowedTools) != 0 || len(b.sessionEnv) != 0 || len(b.cliExtraArgs) < 2 || b.cliExtraArgs[0] != "--tools" || b.cliExtraArgs[1] != "" || a.mode != "bypassPermissions" {
+		t.Fatal("unsafe reviewer")
+	}
+}
+
 func TestRelayClaudeFullAccessUsesIndependentAdapter(t *testing.T) {
 	a := &Agent{mode: "plan", activeIdx: 0, providers: []core.ProviderConfig{{Name: "fixture", Env: map[string]string{"X": "original"}}}}
 	for _, preset := range []string{core.RelayReadOnly, core.RelayWorkspace} {

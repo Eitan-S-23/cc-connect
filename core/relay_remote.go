@@ -48,6 +48,7 @@ type remoteState struct {
 type remoteDescription struct {
 	Node, Project, Generation, Inbox string
 	HighWater                        int64
+	Supervision                      bool
 }
 type relayWireRequest struct {
 	SourceGeneration string            `json:"source_generation,omitempty"`
@@ -354,16 +355,23 @@ func (rm *RelayManager) sendRemote(ctx context.Context, req RelayRequest) (*Rela
 			return nil, errors.New("relay: receiver does not support the selected execution preset")
 		}
 	}
-	inputs, err := rm.uploadInputs(ctx, binding, req)
-	if err != nil {
-		return nil, err
+	if !desc.Supervision {
+		return nil, errors.New("relay: receiver must be upgraded for supervised delegation")
 	}
 	route := taskRoute(binding.Source)
 	route.Project = req.From
 	route.ComposeID = req.composeID
 	route.ParentID = req.parentTask
 	rm.pinRelaySource(&route, req)
-	task, err := rm.tasks.Allocate(relaytask.Request{SourceProject: binding.SourceProject, TargetProject: binding.Project, TargetNode: binding.Node, Generation: desc.Generation, InboxGeneration: binding.Inbox, Message: req.Message, Inputs: inputs, Preset: binding.Preset, BindingID: binding.BindingID}, route, desc.HighWater)
+	ceiling, err := rm.delegationLimit(req, &route, binding.Preset)
+	if err != nil {
+		return nil, err
+	}
+	inputs, err := rm.uploadInputs(ctx, binding, req)
+	if err != nil {
+		return nil, err
+	}
+	task, err := rm.tasks.Allocate(relaytask.Request{SourceProject: binding.SourceProject, TargetProject: binding.Project, TargetNode: binding.Node, Generation: desc.Generation, InboxGeneration: binding.Inbox, Message: req.Message, Inputs: inputs, Preset: binding.Preset, BindingID: binding.BindingID, Ceiling: ceiling}, route, desc.HighWater)
 	if err != nil {
 		return nil, err
 	}
@@ -475,6 +483,13 @@ func (rm *RelayManager) reconcileRemote(ctx context.Context, node, target string
 }
 
 func (rm *RelayManager) handlePeer(ctx context.Context, c *relaypeer.Connection, op string, data json.RawMessage) (any, error) {
+	if op == "task_review" {
+		var request relayReviewRequest
+		if json.Unmarshal(data, &request) != nil || !rm.peers.Current(c) {
+			return nil, errors.New("relay: invalid review request")
+		}
+		return rm.pollReview(c.Node, request)
+	}
 	if op == "binding_inspect" {
 		return rm.inspectPeerBindings(c, data)
 	}
@@ -600,11 +615,14 @@ func (rm *RelayManager) handlePeer(ctx context.Context, c *relaypeer.Connection,
 			if err != nil {
 				return err
 			}
-			result = remoteDescription{rm.tasks.Node, req.Target, rm.tasks.Generation, gen, h}
+			result = remoteDescription{rm.tasks.Node, req.Target, rm.tasks.Generation, gen, h, true}
 			return nil
 		case "submit":
 			if err := validateRemoteRequest(req); err != nil {
 				return err
+			}
+			if req.Task.Ceiling == "" {
+				return errors.New("relay: source must be upgraded for supervised delegation")
 			}
 			if !rm.LiveEnabled() {
 				return errors.New("relay: target live relay is off")
