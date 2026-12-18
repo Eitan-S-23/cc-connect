@@ -184,6 +184,9 @@ func TestRelayFixedTurnRejectsLateCompletion(t *testing.T) {
 	if got.State == "completed" {
 		t.Fatal("cancelled turn became successful")
 	}
+	if !got.StopRequested || got.TargetChat != "suppressed" {
+		t.Fatalf("unexpected stopped worker receipt: stop=%t target=%q", got.StopRequested, got.TargetChat)
+	}
 	if err := turn.dispatch(); err != context.Canceled {
 		t.Fatal(err)
 	}

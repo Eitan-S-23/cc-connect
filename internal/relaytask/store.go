@@ -507,6 +507,14 @@ func (s *Store) Dispatch(id string) error {
 	})
 }
 
+// A stopped turn has no normal worker reply. Do not turn that silence into
+// a retry on restart, or overwrite a platform receipt or a real send failure.
+func (t *Task) suppressStoppedReply() {
+	if t.StopRequested && t.TargetChat == "pending" && (t.State == "interrupted" || t.State == "failed_before_exec" || t.State == "cancelled") {
+		t.TargetChat = "suppressed"
+	}
+}
+
 func (s *Store) Finish(id, state, text, problem string, silent bool) error {
 	err := s.Update(id, func(t *Task) error {
 		if t.Terminal() || t.State == "waiting_children" {
@@ -536,6 +544,7 @@ func (s *Store) Finish(id, state, text, problem string, silent bool) error {
 		t.Text = text
 		t.Error = problem
 		t.Silent = silent
+		t.suppressStoppedReply()
 		if t.State == "completed" && len(t.Children) > 0 {
 			t.State = "waiting_children"
 		}
@@ -598,7 +607,13 @@ func (s *Store) recover() error {
 			continue
 		}
 		if t.TargetChat == "pending" && t.Terminal() {
-			if err := s.Update(t.ID, func(t *Task) error { t.TargetChat = "failed"; return nil }); err != nil {
+			if err := s.Update(t.ID, func(t *Task) error {
+				t.suppressStoppedReply() // Older journals left stopped replies pending.
+				if t.TargetChat == "pending" {
+					t.TargetChat = "failed"
+				}
+				return nil
+			}); err != nil {
 				return err
 			}
 		}

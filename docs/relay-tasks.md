@@ -91,6 +91,9 @@ adapter event streams cannot reliably attribute late, untagged events to a
 cancelled turn. The next conversation resumes using the normal session policy
 after teardown. Old task IDs cannot stop later human conversations. A stop
 request is not a rollback, and an unconfirmed stop is recorded as interrupted.
+When an explicit stop cancels the worker's normal reply, the receiving journal
+records `target_chat` as `suppressed`. Restarting does not resend that reply.
+The source still receives the task status. Actual failed sends remain retryable.
 
 SQLite uses WAL and synchronous FULL in a restricted data directory. A failure
 to persist an execution result stops new admissions and never re-executes the
