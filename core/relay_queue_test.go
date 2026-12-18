@@ -125,6 +125,23 @@ func TestRelayQueuePersistsAndGuardsChanges(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	card, err := f.a.relayQueueCard(owner, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id, allowed, hidden string
+	}{
+		{items[1].ID, "resume", "pause"},
+		{items[2].ID, "pause", "resume"},
+	} {
+		for _, op := range []string{tc.allowed, tc.hidden, "first", "remove"} {
+			action := "cmd:/relay manage queue-edit " + op + " " + tc.id
+			if _, found := findCardAction(card, action); found != (op != tc.hidden) {
+				t.Fatalf("unexpected visibility for %q: %v", action, found)
+			}
+		}
+	}
 	if err := f.rm.manageFollowup(owner, items[2].ID, "pause"); err != nil {
 		t.Fatal(err)
 	}

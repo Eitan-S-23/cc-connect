@@ -99,10 +99,11 @@ func (e *Engine) relayQueueCard(owner relaypeer.Owner, page int) (*Card, error) 
 		if item.Message != "" {
 			b.Note(item.Message)
 		}
-		if item.State == "queued" {
+		switch item.State {
+		case "queued":
 			edit("pause")
 			edit("first")
-		} else if item.State == "paused" {
+		case "paused":
 			edit("resume")
 			edit("first")
 		}
