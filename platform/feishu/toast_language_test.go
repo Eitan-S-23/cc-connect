@@ -89,7 +89,11 @@ func TestCardToastSlowCallbacksUseCurrentProjectLanguage(t *testing.T) {
 		p := &Platform{platformName: "feishu", client: lark.NewClient("toast-test", "fixture", lark.WithHttpClient(client)), privateChats: map[string]bool{"chat-a": true}}
 		e := core.NewEngine("a", &readinessRelayAgent{session: &readinessRelaySession{}}, []core.Platform{p}, "", core.LangChinese)
 		e.OnPlatformReady(p)
-		defer e.Stop()
+		defer func() {
+			if err := e.Stop(); err != nil {
+				t.Errorf("stop test engine: %v", err)
+			}
+		}()
 		p.authenticatedCardNavHandler = func(action, key, user string) *core.Card {
 			time.Sleep(cardNavTimeout + time.Second)
 			return nil
