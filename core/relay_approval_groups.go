@@ -28,6 +28,13 @@ func approvalGroupKey(edge relayManagedEdge) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func (e *Engine) approvalRole(owner relaypeer.Owner, source relayProjectRef) string {
+	if source.Node == e.relayManager.tasks.Node && e.relayManager.localProject(source.Project) == owner.Project {
+		return e.i18n.T("relay_confirm_outgoing")
+	}
+	return e.i18n.T("relay_confirm_incoming")
+}
+
 func (e *Engine) approvalItems(owner relaypeer.Owner, state relayManagementState, batch string) []relayBulkItem {
 	groups := map[string][]relayManagedEdge{}
 	for _, edge := range state.Edges {
@@ -40,7 +47,7 @@ func (e *Engine) approvalItems(owner relaypeer.Owner, state relayManagementState
 	for _, edges := range groups {
 		slices.SortFunc(edges, func(a, b relayManagedEdge) int { return strings.Compare(a.Intent.ID, b.Intent.ID) })
 		first := edges[0]
-		label := e.projectRefLabel(first.Intent.Source) + " -> " + e.projectRefLabel(first.Intent.Target) + " · " + e.i18n.T(MsgKey("relay_"+first.Intent.Preset))
+		label := e.approvalRole(owner, first.Intent.Source) + ": " + e.projectRefLabel(first.Intent.Source) + " -> " + e.projectRefLabel(first.Intent.Target) + " · " + e.i18n.T(MsgKey("relay_"+first.Intent.Preset))
 		if len(edges) > 1 {
 			label += " · " + e.i18n.Tf("relay_linked_requests", len(edges))
 		}

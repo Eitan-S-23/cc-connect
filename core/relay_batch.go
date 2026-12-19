@@ -763,7 +763,10 @@ func (rm *RelayManager) advanceBindingEdge(ctx context.Context, e relayManagedEd
 			return rm.updateManagedEdge(i.ID, func(e *relayManagedEdge) { rm.cancelBindingEdge(e, false) })
 		}
 	}
-	if i.Source.Node == rm.tasks.Node && !e.ReuseChecked {
+	// Older versions marked reuse checked even when the source workspace had
+	// no active conversation. Revisit those pending offers after an upgrade.
+	retryOffer := i.ReceiverOffered && i.Target.Node == rm.tasks.Node && e.SourceOwner == nil && e.Problem == "waiting_for_authority_or_connection"
+	if i.Source.Node == rm.tasks.Node && (!e.ReuseChecked || retryOffer) {
 		reused, reuseErr := rm.tryReuseBinding(ctx, e)
 		if reuseErr != nil {
 			return reuseErr

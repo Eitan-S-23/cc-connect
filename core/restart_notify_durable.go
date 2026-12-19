@@ -18,6 +18,20 @@ import (
 var restartDeliveryMu sync.Mutex
 var restartDeliveries = map[string]bool{}
 
+// The platform reply and graceful shutdown may both block or be interrupted
+// after installation. Keep the same delivery ID across both receipt writes.
+func (e *Engine) saveInstalledUpgrade(req *RestartRequest) {
+	if e.dataDir == "" || req.TargetVersion == "" || req.SessionKey == "" || req.Platform == "" {
+		return
+	}
+	req.DeliveryID = relaytask.NewID()
+	restartDeliveryMu.Lock()
+	defer restartDeliveryMu.Unlock()
+	if err := SaveRestartNotify(e.dataDir, *req); err != nil {
+		slog.Warn("upgrade: cannot persist activation receipt before shutdown", "project", e.name, "error", err)
+	}
+}
+
 func (e *Engine) restartRequest(p Platform, msg *Message, tag string) RestartRequest {
 	req := RestartRequest{Project: e.name, Platform: p.Name(), SessionKey: msg.SessionKey, TargetVersion: tag}
 	if e.isAdmin(msg.UserID) {

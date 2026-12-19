@@ -59,7 +59,7 @@ func (rm *RelayManager) followupConversation(owner relaypeer.Owner) string {
 
 func (rm *RelayManager) followupTarget(owner relaypeer.Owner, t *relaytask.Task) (steerTarget, bool) {
 	r := t.SourceRoute
-	if r.Platform != owner.Platform || r.User != owner.User || r.Session != owner.Session || t.StopRequested || t.Reassigned || time.Now().After(t.Expires) || !rm.sourceStillBound(t) || rm.taskOperationAllowed(t, "submit") != nil {
+	if r.Platform != owner.Platform || r.User != owner.User || r.Session != owner.Session || t.StopRequested || t.FollowupsStopped || t.Reassigned || time.Now().After(t.Expires) || !rm.sourceStillBound(t) || rm.taskOperationAllowed(t, "submit") != nil {
 		return steerTarget{}, false
 	}
 	dest := steerTarget{Task: t.ID, Ref: relayProjectRef{Project: t.TargetProject, Node: t.TargetNode}}
@@ -302,7 +302,7 @@ func (rm *RelayManager) startFollowup(item relayQueueItem) {
 	if err == nil && !t.Terminal() && !t.StopRequested && time.Now().Before(t.Expires) {
 		return
 	}
-	if err != nil || t.State != "completed" || t.StopRequested || rm.authorizeManagementRoute(item.Owner) != nil {
+	if err != nil || t.State != "completed" || t.StopRequested || t.FollowupsStopped || rm.authorizeManagementRoute(item.Owner) != nil {
 		rm.recordFollowup(item, "blocked", "")
 		return
 	}

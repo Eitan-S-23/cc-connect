@@ -32,6 +32,16 @@ func cardTextTag(color, text string) string {
 	return fmt.Sprintf("<text_tag color='%s'>%s</text_tag>", color, text)
 }
 
+func (e *Engine) pendingBindingStatus(edge relayManagedEdge) string {
+	if edge.State != "preview" && edge.Intent.ReceiverOffered && edge.SourceOwner == nil && edge.Intent.Source.Node == e.relayManager.tasks.Node {
+		if !edge.ReuseChecked || edge.Problem != "" {
+			return e.i18n.T("relay_check_outgoing")
+		}
+		return e.i18n.T("relay_pending_outgoing")
+	}
+	return e.i18n.T("relay_pending_both")
+}
+
 func (e *Engine) bindingEdgeDisplayStatus(edge relayManagedEdge, disabled bool) string {
 	if edge.CancelPending {
 		return e.i18n.T("relay_cancel_unconfirmed")
@@ -49,7 +59,7 @@ func (e *Engine) bindingEdgeDisplayStatus(edge relayManagedEdge, disabled bool) 
 		if managedEdgeTerminal(edge.State) {
 			return relayStateText(e.i18n, edge.State)
 		}
-		return e.i18n.T("relay_pending_both")
+		return e.pendingBindingStatus(edge)
 	}
 	if edge.Intent.Source.Node != e.relayManager.tasks.Node {
 		if !e.relayPeerAvailable(edge.Intent.Source.Node, edge.TargetPeerGeneration) {

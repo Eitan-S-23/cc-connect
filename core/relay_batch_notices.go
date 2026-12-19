@@ -122,7 +122,7 @@ func bindingNoticeCard(engine *Engine, phase string, group bindingNoticeGroup) *
 			if request.preset != "" {
 				permission = engine.i18n.T(MsgKey("relay_" + request.preset))
 			}
-			card.Markdown(fmt.Sprintf("**%s → %s**\n%s: %s", engine.projectRefLabel(request.source), engine.projectRefLabel(request.target), engine.i18n.T("relay_field_preset"), permission))
+			card.Markdown(fmt.Sprintf("**%s → %s**\n%s\n%s: %s", engine.projectRefLabel(request.source), engine.projectRefLabel(request.target), engine.approvalRole(group.owner, request.source), engine.i18n.T("relay_field_preset"), permission))
 			card.Divider()
 		}
 		if len(keys) > visibleRequests {

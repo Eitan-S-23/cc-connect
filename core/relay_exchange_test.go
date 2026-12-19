@@ -14,20 +14,24 @@ func TestRelayReassignOnceAndStopTree(t *testing.T) {
 	r := f.request()
 	// A failure before dispatch has no target inbox recorded.
 	route := relaytask.Route{Project: "a", Session: r.SessionKey, Platform: "test", User: "admin"}
-	allocate := func(parent string) *relaytask.Task {
+	allocate := func(parent, state string) *relaytask.Task {
 		route.ParentID = parent
 		v, err := f.rm.tasks.Allocate(relaytask.Request{SourceProject: "a", TargetProject: "b", TargetNode: f.rm.tasks.Node, Generation: f.rm.tasks.Generation, Message: "sample"}, route, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err = f.rm.tasks.Finish(v.ID, "failed_before_exec", "", "offline", false); err != nil {
+		if err = f.rm.tasks.Finish(v.ID, state, "", "", false); err != nil {
 			t.Fatal(err)
 		}
 		return v
 	}
-	root := allocate("")
-	child := allocate(root.ID)
-	other := allocate("")
+	root := allocate("", "failed_before_exec")
+	child := allocate(root.ID, "failed_before_exec")
+	completed := allocate(root.ID, "completed")
+	if err := f.rm.enqueueFollowup(followupOwner(f), "pending", steerTarget{Task: completed.ID, Ref: relayProjectRef{Node: f.rm.tasks.Node, Project: "b"}}, "must not run"); err != nil {
+		t.Fatal(err)
+	}
+	other := allocate("", "failed_before_exec")
 	if _, err := f.rm.exchange(ctx, "stop-tree", "a", r.SessionKey, root.ID, "", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -35,6 +39,14 @@ func TestRelayReassignOnceAndStopTree(t *testing.T) {
 	untouched, _ := f.rm.tasks.Get(other.ID)
 	if !saved.StopRequested || untouched.StopRequested {
 		t.Fatal("wrong stop scope")
+	}
+	finished, err := f.rm.tasks.Get(completed.ID)
+	if err != nil || finished.State != "completed" || finished.StopRequested || !finished.FollowupsStopped || finished.ResumePending {
+		t.Fatal("stopping siblings invalidated a successful receipt")
+	}
+	f.rm.pollFollowups()
+	if q := queueForTest(t, f.rm); len(q) != 1 || q[0].State != "blocked" {
+		t.Fatal("cascade left a queued child eligible for dispatch")
 	}
 	e := NewEngine("c", &liveTestAgent{session: src}, []Platform{f.pa}, "", LangEnglish)
 	e.SetAdminFrom("admin")

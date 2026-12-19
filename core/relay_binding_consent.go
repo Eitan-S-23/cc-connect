@@ -64,6 +64,12 @@ func (rm *RelayManager) acceptOfferedBindingSource(edge *relayManagedEdge) error
 		if current.State == "preview" || managedEdgeTerminal(current.State) || current.SourceOwner != nil {
 			return nil
 		}
+		// A recovered sender may still need to confirm a different grant.
+		// Clear the obsolete route error without recording its consent.
+		if current.Problem == "waiting_for_authority_or_connection" {
+			current.Problem = ""
+			state.Edges[i.ID] = current
+		}
 		current.SourceOwner = &owner
 		current.SourceSnapshot = rm.bindingSourceSnapshot(current)
 		if current.SourceSnapshot != bindingValueSnapshot(nil) {

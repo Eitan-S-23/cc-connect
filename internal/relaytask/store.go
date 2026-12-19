@@ -111,6 +111,7 @@ type Task struct {
 	Continuation       string          `json:"continuation,omitempty"`
 	ResumePending      bool            `json:"resume_pending,omitempty"`
 	StopRequested      bool            `json:"stop_requested,omitempty"`
+	FollowupsStopped   bool            `json:"followups_stopped,omitempty"`
 	Question           string          `json:"question,omitempty"`
 	QuestionID         string          `json:"question_id,omitempty"`
 	QuestionNotified   string          `json:"question_notified,omitempty"`

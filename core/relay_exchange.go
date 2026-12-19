@@ -201,7 +201,17 @@ func (rm *RelayManager) stopTree(t *relaytask.Task) (*relaytask.Task, error) {
 	if from == "" {
 		from = t.SourceProject
 	}
-	if err := rm.tasks.Update(t.ID, func(s *relaytask.Task) error { s.StopRequested = true; s.ResumePending = false; return nil }); err != nil {
+	if err := rm.tasks.Update(t.ID, func(s *relaytask.Task) error {
+		// A parallel sibling may already have delivered a successful result.
+		// Cancel its queued work without invalidating that receipt.
+		if s.State == "completed" {
+			s.FollowupsStopped = true
+		} else {
+			s.StopRequested = true
+		}
+		s.ResumePending = false
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	if t.TargetNode != rm.tasks.Node {

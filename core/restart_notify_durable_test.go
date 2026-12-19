@@ -1,12 +1,49 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 )
+
+type upgradeReceiptObserver struct {
+	*restartNotifyStub
+	dir          string
+	savedProject string
+}
+
+func (p *upgradeReceiptObserver) Reply(ctx context.Context, rc any, text string) error {
+	p.savedProject = PeekRestartNotifyProject(p.dir)
+	return p.restartNotifyStub.Reply(ctx, rc, text)
+}
+
+func TestRestartNotifyUpgradeSurvivesInterruptedShutdown(t *testing.T) {
+	dir := t.TempDir()
+	p := &upgradeReceiptObserver{restartNotifyStub: &restartNotifyStub{name: "fixture"}, dir: dir}
+	e := NewEngine("sender", &stubAgent{}, []Platform{p}, "", LangEnglish)
+	t.Cleanup(func() { _ = e.Stop() })
+	e.SetDataDir(dir)
+	if err := SaveRestartNotify(dir, RestartRequest{Project: "prior", NotifyDelivered: true}); err != nil {
+		t.Fatal(err)
+	}
+	e.finishUpgrade(p, &Message{SessionKey: "fixture:chat:owner", ReplyCtx: "ctx"}, "fork-v1.2.3")
+	select {
+	case req := <-RestartCh:
+		if p.savedProject != "sender" {
+			t.Fatal("installed-on-disk reply preceded durable notification")
+		}
+		// Do not run the normal shutdown save: the container stops here.
+		saved := ConsumeRestartNotify(dir)
+		if saved == nil || saved.Project != req.Project || saved.Platform != req.Platform || saved.SessionKey != req.SessionKey || saved.TargetVersion != "fork-v1.2.3" || saved.NotifyDelivered || saved.DeliveryID == "" || saved.DeliveryID != req.DeliveryID {
+			t.Fatal("interrupted upgrade lost its exact activation receipt")
+		}
+	default:
+		t.Fatal("restart not scheduled")
+	}
+}
 
 func TestRestartNotifyDurableOnlyInitiatingProject(t *testing.T) {
 	dir := t.TempDir()

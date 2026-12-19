@@ -16800,12 +16800,15 @@ func (e *Engine) cmdUpgradeConfirm(p Platform, msg *Message) {
 }
 
 func (e *Engine) finishUpgrade(p Platform, msg *Message, tag string) {
+	req := e.restartRequest(p, msg, tag)
+	e.saveInstalledUpgrade(&req)
 	e.reply(p, msg.ReplyCtx, fmt.Sprintf(e.i18n.T(MsgUpgradeSuccess), tag))
 
 	// Auto-restart to apply the update
 	select {
-	case RestartCh <- e.restartRequest(p, msg, tag):
+	case RestartCh <- req:
 	default:
+		slog.Warn("upgrade: restart already queued", "project", e.name)
 	}
 }
 

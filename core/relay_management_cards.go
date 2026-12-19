@@ -127,7 +127,7 @@ func (e *Engine) bindingBatchCard(id string, owner relaypeer.Owner, selectedPage
 	}
 	for _, id := range b.Edges[min(len(b.Edges), page*15):min(len(b.Edges), (page+1)*15)] {
 		edge := state.Edges[id]
-		status := e.i18n.T("relay_pending_both")
+		status := e.pendingBindingStatus(edge)
 		if edge.CancelPending {
 			status = e.i18n.T("relay_cancel_unconfirmed")
 		} else if edge.CommitPending || edge.GrantCleanupPending || edge.SourceCleanupPending {

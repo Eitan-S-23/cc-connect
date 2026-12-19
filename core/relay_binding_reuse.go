@@ -3,10 +3,42 @@ package core
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/chenhg5/cc-connect/internal/relaypeer"
 )
+
+// A receiver offering an already approved local link does not need a new
+// conversation in the sender's current workspace. This only recognizes the
+// original, unchanged grant; creating or replacing one still needs a live route.
+func (rm *RelayManager) matchesLocalOffer(edge, old relayManagedEdge, link relayLiveLink) bool {
+	i := edge.Intent
+	if !i.ReceiverOffered || i.Source.Node != rm.tasks.Node || i.Target.Node != rm.tasks.Node || i.Coordinator != rm.tasks.Node || edge.Origin != rm.tasks.Node ||
+		edge.SourceOwner != nil || old.SourceOwner == nil || old.TargetOwner == nil || edge.TargetOwner == nil || *edge.TargetOwner != *old.TargetOwner ||
+		link.BindingID != old.Intent.ID || link.Disabled || operationDenied(link.DeniedOperations, "submit") || link.Preset != i.Preset || link.Target != edge.TargetInbox || link.Target != old.TargetInbox {
+		return false
+	}
+	source, ok := rm.bindingNoticeOwner(i.Source, nil)
+	if !ok || source != *old.SourceOwner || !strings.HasPrefix(source.Session, source.Platform+":") || link.Source != (relayInbox{Platform: source.Platform, SessionKey: source.Session, UserID: source.User}) ||
+		rm.authorizeLocalProject(source.Platform, source.User, source.Project) != nil || rm.localProject(i.Target.Project) != edge.TargetOwner.Project {
+		return false
+	}
+	rm.mu.RLock()
+	sender, receiver := rm.engines[source.Project], rm.engines[edge.TargetOwner.Project]
+	target := rm.live.Inboxes[edge.TargetOwner.Project]
+	rm.mu.RUnlock()
+	if sender == nil || receiver == nil || target != link.Target || !receiver.isAdmin(target.UserID) || !slices.Contains(relayExecutionPresets(receiver.agent), i.Preset) {
+		return false
+	}
+	rc, ok := sender.platformForName(source.Platform).(ReplyContextReconstructor)
+	if !ok {
+		return false
+	}
+	_, err := rc.ReconstructReplyCtx(source.Session)
+	return err == nil
+}
 
 // Only the actual source can validate and reuse its relationship. A coordinator
 // never infers consent or third-party routes from a selected project name.
@@ -21,7 +53,8 @@ func (rm *RelayManager) tryReuseBinding(ctx context.Context, edge relayManagedEd
 			old.Intent.Coordinator != edge.Intent.Coordinator || edge.SourceOwner != nil && *edge.SourceOwner != *old.SourceOwner {
 			continue
 		}
-		if rm.authorizeManagementRoute(*old.SourceOwner) != nil {
+		localOffer := edge.Intent.ReceiverOffered && edge.Intent.Target.Node == rm.tasks.Node && edge.SourceOwner == nil
+		if !localOffer && rm.authorizeManagementRoute(*old.SourceOwner) != nil {
 			continue
 		}
 		for _, binding := range rm.selectionBindings(*old.SourceOwner) {
@@ -30,6 +63,9 @@ func (rm *RelayManager) tryReuseBinding(ctx context.Context, edge relayManagedEd
 			}
 			if binding.Local != nil {
 				b := binding.Local
+				if localOffer && !rm.matchesLocalOffer(edge, old, *b) {
+					continue
+				}
 				if b.Disabled || b.BindingID != old.Intent.ID || b.Preset != edge.Intent.Preset || old.TargetOwner == nil {
 					continue
 				}
@@ -71,7 +107,7 @@ func (rm *RelayManager) tryReuseBinding(ctx context.Context, edge relayManagedEd
 				for _, now := range rm.selectionBindings(*old.SourceOwner) {
 					valid = valid || bindingValueSnapshot(now) == snapshot
 				}
-				if !valid {
+				if !valid || localOffer && (binding.Local == nil || !rm.matchesLocalOffer(current, s.Edges[old.Intent.ID], *binding.Local)) {
 					return errors.New("relay: existing binding changed during reuse")
 				}
 				current.State, current.Reused, current.ReuseChecked = "ready", true, true
@@ -89,6 +125,9 @@ func (rm *RelayManager) tryReuseBinding(ctx context.Context, edge relayManagedEd
 			})
 			return err == nil, err
 		}
+	}
+	if edge.ReuseChecked {
+		return false, nil
 	}
 	err = rm.updateManagedEdge(edge.Intent.ID, func(e *relayManagedEdge) { e.ReuseChecked = true })
 	return false, err

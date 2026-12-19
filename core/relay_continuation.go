@@ -60,7 +60,7 @@ func (rm *RelayManager) pinRelaySource(r *relaytask.Route, req RelayRequest) {
 
 func (rm *RelayManager) armRelay(id string) error {
 	err := rm.tasks.Update(id, func(t *relaytask.Task) error {
-		if t.SourceRoute.Conversation != "" && !t.StopRequested && !t.ToolReturned {
+		if t.SourceRoute.Conversation != "" && !t.StopRequested && !t.FollowupsStopped && !t.ToolReturned {
 			t.ResumePending = true
 		}
 		return nil
@@ -114,7 +114,7 @@ func (e *Engine) cancelRelayFollowups(key string) {
 }
 
 func needsRelayWake(t *relaytask.Task) bool {
-	if !t.ResumePending || t.SourceRoute.Conversation == "" || t.SourceRoute.Depth >= 6 || t.StopRequested || t.ToolReturned || t.ModelRead || t.Reassigned || t.Continuation != "" || time.Now().After(t.Expires) {
+	if !t.ResumePending || t.SourceRoute.Conversation == "" || t.SourceRoute.Depth >= 6 || t.StopRequested || t.FollowupsStopped || t.ToolReturned || t.ModelRead || t.Reassigned || t.Continuation != "" || time.Now().After(t.Expires) {
 		return false
 	}
 	if !t.Terminal() {
