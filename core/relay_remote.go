@@ -292,7 +292,17 @@ func (rm *RelayManager) findRemoteBinding(project, session, target string) (stri
 	return "", remoteBinding{}, false
 }
 
-func (rm *RelayManager) sendRemote(ctx context.Context, req RelayRequest) (*RelayResponse, error) {
+var errRemoteSubmitBusy = errors.New("relay: confirming a previous submission; try again shortly")
+
+// Only safe to retry before allocating a new task. A disconnect during submit
+// must be reconciled against that task's durable ID instead.
+func remotePreflightPending(err error) bool {
+	return errors.Is(err, errRemoteSubmitBusy) || errors.Is(err, relaypeer.ErrOffline) ||
+		errors.Is(err, relaypeer.ErrDisconnected) || errors.Is(err, relaypeer.ErrCallLimit) ||
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+}
+
+func (rm *RelayManager) sendRemote(ctx context.Context, req RelayRequest, beforeAllocate func() error) (*RelayResponse, error) {
 	if b, _ := json.Marshal(req.Message); len(b) > 32<<10 {
 		return nil, errors.New("relay: message exceeds 32 KiB")
 	}
@@ -330,7 +340,7 @@ func (rm *RelayManager) sendRemote(ctx context.Context, req RelayRequest) (*Rela
 		return nil, errors.New("relay: peer paused or unpaired")
 	}
 	if !lock.TryLock() {
-		return nil, errors.New("relay: confirming a previous submission; try again shortly")
+		return nil, errRemoteSubmitBusy
 	}
 	locked := true
 	defer func() {
@@ -353,6 +363,9 @@ func (rm *RelayManager) sendRemote(ctx context.Context, req RelayRequest) (*Rela
 	if binding.Preset != "" {
 		var presets []string
 		if err := rm.peers.Call(ctx, binding.Node, "execution_presets", wire, &presets); err != nil {
+			if remotePreflightPending(err) {
+				return nil, err
+			}
 			return nil, errors.New("relay: receiver must support execution presets; upgrade before using this binding")
 		}
 		if !slices.Contains(presets, binding.Preset) {
@@ -374,6 +387,11 @@ func (rm *RelayManager) sendRemote(ctx context.Context, req RelayRequest) (*Rela
 	inputs, err := rm.uploadInputs(ctx, binding, req)
 	if err != nil {
 		return nil, err
+	}
+	if beforeAllocate != nil {
+		if err := beforeAllocate(); err != nil {
+			return nil, err
+		}
 	}
 	task, err := rm.tasks.Allocate(relaytask.Request{SourceProject: binding.SourceProject, TargetProject: binding.Project, TargetNode: binding.Node, Generation: desc.Generation, InboxGeneration: binding.Inbox, Message: req.Message, Inputs: inputs, Preset: binding.Preset, BindingID: binding.BindingID, Ceiling: ceiling}, route, desc.HighWater)
 	if err != nil {
@@ -471,11 +489,14 @@ func (rm *RelayManager) reconcileRemote(ctx context.Context, node, target string
 			continue
 		}
 		if processed >= 16 {
-			return errors.New("relay: unresolved submission recovery in progress")
+			return errRemoteSubmitBusy
 		}
 		var result relayWireResult
 		err = rm.peers.Call(ctx, node, "fence_query", relayWireRequest{Source: t.SourceProject, Target: target, Task: t.Request}, &result)
 		if err != nil {
+			if remotePreflightPending(err) {
+				return errRemoteSubmitBusy
+			}
 			return errors.New("relay: earlier submission remains unknown; reconnect before new submissions")
 		}
 		if err = rm.receiveRemoteComplete(ctx, result); err != nil {

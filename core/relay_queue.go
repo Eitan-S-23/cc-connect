@@ -205,7 +205,7 @@ func (rm *RelayManager) advanceFollowup(item relayQueueItem, state, child string
 	})
 }
 
-// Claim before I/O. A crash between a claim and the receipt is reconciled
+// Claim before submission. A crash between a claim and the receipt is reconciled
 // using the durable compose ID, never by submitting a second task.
 func (rm *RelayManager) pollFollowups() {
 	if !rm.followups.poll.TryLock() {
@@ -284,6 +284,38 @@ func (rm *RelayManager) recordFollowup(item relayQueueItem, state, child string)
 	}
 }
 
+func (rm *RelayManager) claimFollowup(item *relayQueueItem) error {
+	if err := rm.advanceFollowup(*item, "sending", ""); err != nil {
+		if !errors.Is(err, errSteerStale) {
+			slog.Warn("relay: cannot persist queue claim", "error", err)
+		}
+		return err
+	}
+	item.State = "sending"
+	return nil
+}
+
+func (rm *RelayManager) sendRemoteFollowup(ctx context.Context, req RelayRequest, item *relayQueueItem) *RelayResponse {
+	ready := false
+	response, err := rm.sendRemote(ctx, req, func() error {
+		ready = true
+		// A pause, stop or revocation can race the remote readiness checks.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if _, err := rm.checkFollowup(item.Owner, item.Conversation, item.Target); err != nil {
+			return err
+		}
+		return rm.claimFollowup(item)
+	})
+	// Only a definitive rejection before the claim blocks the queue item.
+	// A failed claim leaves the persisted state (including any edits) intact.
+	if !ready && !remotePreflightPending(err) {
+		rm.recordFollowup(*item, "blocked", "")
+	}
+	return response
+}
+
 func (rm *RelayManager) startFollowup(item relayQueueItem) {
 	rm.mu.RLock()
 	source := rm.engines[item.Owner.Project]
@@ -321,20 +353,24 @@ func (rm *RelayManager) startFollowup(item relayQueueItem) {
 		if busy {
 			return
 		}
-	}
-	if err := rm.advanceFollowup(item, "sending", ""); err != nil {
+	} else if !rm.peers.Online(t.TargetNode) {
 		return
 	}
-	item.State = "sending"
 	ctx, cancel := context.WithTimeout(rm.taskCtx, 15*time.Second)
 	defer cancel()
 	req := RelayRequest{From: item.Owner.Project, SessionKey: item.Owner.Session, To: t.TargetProject, Message: item.Message, Async: true, composeID: item.ID, parentTask: t.ID, expectedBinding: item.Target.Binding}
 	var response *RelayResponse
 	if local {
+		if err := rm.claimFollowup(&item); err != nil {
+			return
+		}
 		response, err = rm.sendLive(ctx, req)
 	} else {
 		req.To += "@" + t.TargetNode
-		response, err = rm.sendRemote(ctx, req)
+		response = rm.sendRemoteFollowup(ctx, req, &item)
+		if item.State != "sending" {
+			return
+		}
 	}
 	if response != nil {
 		item.Child = response.TaskID

@@ -12,6 +12,12 @@ import (
 	"time"
 )
 
+var (
+	ErrOffline      = errors.New("relay: peer offline")
+	ErrDisconnected = errors.New("relay: disconnected")
+	ErrCallLimit    = errors.New("relay: request limit reached")
+)
+
 type Error struct {
 	Kind       string
 	Stage      string

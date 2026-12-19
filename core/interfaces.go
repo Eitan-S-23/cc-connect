@@ -368,6 +368,12 @@ type CardFormSender interface {
 	SupportsCardForms() bool
 }
 
+// CardLocalizer lets a platform translate callback feedback at delivery time,
+// even for cards created before the project changed its language.
+type CardLocalizer interface {
+	SetCardTranslator(translate func(MsgKey) string)
+}
+
 // CardNavigationHandler is called by platforms to render a card for in-place
 // card updates (e.g. Feishu card.action.trigger callback). The action string
 // uses prefixes like "nav:/model" or "act:/model 3".

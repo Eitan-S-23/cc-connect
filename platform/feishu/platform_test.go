@@ -1724,6 +1724,9 @@ func TestAllowChat_FiltersGroupMessages(t *testing.T) {
 
 			messageID := "om_test_" + tt.name
 			openID := "ou_test"
+			// Name lookups must not put the allow_chat assertion behind network I/O.
+			ip.userNameCache.Store(openID, "Fixture user")
+			ip.chatNameCache.Store(tt.chatID, "Fixture chat")
 			msgType := "text"
 			senderType := "user"
 			content := `{"text":"hello"}`

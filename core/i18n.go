@@ -505,6 +505,8 @@ const (
 	MsgCardNext                  MsgKey = "card_next"
 	MsgCardTitleStatus           MsgKey = "card_title_status"
 	MsgCardTitleLanguage         MsgKey = "card_title_language"
+	MsgCardSelectionRecorded     MsgKey = "card_selection_recorded"
+	MsgCardLoading               MsgKey = "card_loading"
 	MsgCardTitleModel            MsgKey = "card_title_model"
 	MsgCardTitleReasoning        MsgKey = "card_title_reasoning"
 	MsgCardTitleMode             MsgKey = "card_title_mode"
@@ -952,6 +954,14 @@ const (
 	MsgRelayPeerPort                 MsgKey = "relay_peer_port"
 	MsgRelayPeerMode                 MsgKey = "relay_peer_mode"
 	MsgRelayPeerUnknown              MsgKey = "relay_peer_unknown"
+	MsgRelayInstanceUnavailable      MsgKey = "relay_instance_unavailable"
+	MsgRelayActionChanged            MsgKey = "relay_action_changed"
+	MsgRelayCheckStatus              MsgKey = "relay_check_status"
+	MsgRelayAlreadyPaired            MsgKey = "relay_error_already_paired"
+	MsgRelaySelectProjects           MsgKey = "relay_select_projects"
+	MsgRelaySharingCount             MsgKey = "relay_sharing_count"
+	MsgRelayNoBindingChanges         MsgKey = "relay_no_binding_changes"
+	MsgRelayRequestBusy              MsgKey = "relay_request_busy"
 	MsgRelayLocalInput               MsgKey = "relay_local_input"
 	MsgRelayStateApproved            MsgKey = "relay_state_approved"
 	MsgRelayStateRejected            MsgKey = "relay_state_rejected"
@@ -4049,6 +4059,76 @@ var messages = map[MsgKey]map[Language]string{
 	MsgCardTitleStatus: {
 		LangEnglish: "cc-connect Status", LangChinese: "cc-connect 状态", LangTraditionalChinese: "cc-connect 狀態",
 		LangJapanese: "cc-connect ステータス", LangSpanish: "Estado de cc-connect",
+	},
+	MsgCardSelectionRecorded: {
+		LangEnglish:            "Selection recorded",
+		LangChinese:            "已记录选择",
+		LangTraditionalChinese: "已記錄選擇",
+		LangJapanese:           "選択を記録しました",
+		LangSpanish:            "Selección registrada",
+	},
+	MsgCardLoading: {
+		LangEnglish:            "Loading...",
+		LangChinese:            "加载中...",
+		LangTraditionalChinese: "載入中...",
+		LangJapanese:           "読み込み中...",
+		LangSpanish:            "Cargando...",
+	},
+	MsgRelayAlreadyPaired: {
+		LangEnglish:            "These instances are already paired. Manage permissions in /relay.",
+		LangChinese:            "这两个实例已配对，请在 /relay 中管理权限。",
+		LangTraditionalChinese: "這兩個實例已配對，請在 /relay 中管理權限。",
+		LangJapanese:           "このインスタンスはペアリング済みです。/relay で権限を管理してください。",
+		LangSpanish:            "Estas instancias ya están vinculadas. Gestiona los permisos en /relay.",
+	},
+	MsgRelaySelectProjects: {
+		LangEnglish:            "Select 1 to 11 other projects.",
+		LangChinese:            "请选择 1 至 11 个其他项目。",
+		LangTraditionalChinese: "請選取 1 至 11 個其他專案。",
+		LangJapanese:           "他のプロジェクトを 1～11 件選択してください。",
+		LangSpanish:            "Selecciona entre 1 y 11 proyectos adicionales.",
+	},
+	MsgRelaySharingCount: {
+		LangEnglish:            "Select 1 to 32 projects for sharing.",
+		LangChinese:            "请选择 1 至 32 个共享项目。",
+		LangTraditionalChinese: "請選取 1 至 32 個共用專案。",
+		LangJapanese:           "共有するプロジェクトを 1～32 件選択してください。",
+		LangSpanish:            "Selecciona entre 1 y 32 proyectos para compartir.",
+	},
+	MsgRelayNoBindingChanges: {
+		LangEnglish:            "Select at least one project or binding to change.",
+		LangChinese:            "请至少选择一个要调整的项目或绑定。",
+		LangTraditionalChinese: "請至少選取一個要調整的專案或綁定。",
+		LangJapanese:           "変更するプロジェクトまたは連携を少なくとも 1 件選択してください。",
+		LangSpanish:            "Selecciona al menos un proyecto o vínculo para modificar.",
+	},
+	MsgRelayRequestBusy: {
+		LangEnglish:            "Other requests are still in progress. Please wait a moment.",
+		LangChinese:            "其他请求仍在处理中，请稍候。",
+		LangTraditionalChinese: "其他請求仍在處理中，請稍候。",
+		LangJapanese:           "他のリクエストを処理中です。しばらくお待ちください。",
+		LangSpanish:            "Hay otras solicitudes en curso. Espera un momento.",
+	},
+	MsgRelayInstanceUnavailable: {
+		LangEnglish:            "This instance is no longer available. Refresh the instance list.",
+		LangChinese:            "该实例已不可用，请刷新实例列表。",
+		LangTraditionalChinese: "此實例已無法使用，請重新整理實例清單。",
+		LangJapanese:           "このインスタンスは利用できません。一覧を更新してください。",
+		LangSpanish:            "Esta instancia ya no está disponible. Actualiza la lista de instancias.",
+	},
+	MsgRelayActionChanged: {
+		LangEnglish:            "This action is out of date. Reopen /relay to check the current status.",
+		LangChinese:            "该操作已失效，请重新打开 /relay 查看当前状态。",
+		LangTraditionalChinese: "此操作已失效，請重新開啟 /relay 查看目前狀態。",
+		LangJapanese:           "この操作は無効になりました。/relay を開き直して現在の状態を確認してください。",
+		LangSpanish:            "Esta acción ya no es válida. Vuelve a abrir /relay para consultar el estado actual.",
+	},
+	MsgRelayCheckStatus: {
+		LangEnglish:            "The connection was interrupted. Check the status in /relay before submitting again.",
+		LangChinese:            "连接中断，请先在 /relay 查看处理状态，避免重复提交。",
+		LangTraditionalChinese: "連線中斷，請先在 /relay 查看處理狀態，避免重複提交。",
+		LangJapanese:           "接続が切れました。再送する前に /relay で処理状況を確認してください。",
+		LangSpanish:            "Se interrumpió la conexión. Consulta el estado en /relay antes de volver a enviar.",
 	},
 	MsgCardTitleLanguage: {
 		LangEnglish: "Language", LangChinese: "语言", LangTraditionalChinese: "語言",

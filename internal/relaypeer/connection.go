@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"sync"
 	"time"
@@ -43,7 +44,7 @@ func (c *Connection) enqueue(ctx context.Context, f frame) error {
 	case q <- f:
 		return nil
 	case <-c.done:
-		return errors.New("relay: disconnected")
+		return ErrDisconnected
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -63,7 +64,7 @@ func (c *Connection) Call(ctx context.Context, op string, input, out any) error 
 	c.mu.Lock()
 	if len(c.pending) >= 32 {
 		c.mu.Unlock()
-		return errors.New("relay: request limit reached")
+		return ErrCallLimit
 	}
 	c.pending[id] = ch
 	c.mu.Unlock()
@@ -81,7 +82,7 @@ func (c *Connection) Call(ctx context.Context, op string, input, out any) error 
 		}
 		return nil
 	case <-c.done:
-		return errors.New("relay: disconnected; query the original task ID")
+		return fmt.Errorf("%w; query the original task ID", ErrDisconnected)
 	case <-ctx.Done():
 		return ctx.Err()
 	}

@@ -301,7 +301,7 @@ func (rm *RelayManager) Send(ctx context.Context, req RelayRequest) (*RelayRespo
 	}
 	// Existing exact local names keep their meaning, including names with @.
 	if strings.Contains(req.To, "@") && !rm.HasEngine(req.To) {
-		return rm.sendRemote(ctx, req)
+		return rm.sendRemote(ctx, req, nil)
 	}
 	if len(req.InputPaths) != 0 {
 		i18n := NewI18n(LangEnglish)

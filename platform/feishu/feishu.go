@@ -160,6 +160,7 @@ type Platform struct {
 	replayClient                *lark.Client
 	replayClientMu              sync.Mutex
 	handler                     core.MessageHandler
+	translateCard               func(core.MsgKey) string
 	cardNavHandler              core.CardNavigationHandler
 	authenticatedCardNavHandler core.AuthenticatedCardNavigationHandler
 	cancel                      context.CancelFunc
@@ -335,6 +336,24 @@ type richCardImageUpload struct {
 }
 
 type feishuRequestFunc func(client *lark.Client, options ...larkcore.RequestOptionFunc) error
+
+func (p *Platform) SetCardTranslator(translate func(core.MsgKey) string) {
+	p.mu.Lock()
+	p.translateCard = translate
+	p.mu.Unlock()
+}
+
+func (p *Platform) cardTranslator(values map[string]any) func(core.MsgKey) string {
+	p.mu.RLock()
+	translate := p.translateCard
+	p.mu.RUnlock()
+	if translate != nil {
+		return translate
+	}
+	// Standalone adapters may only have the original form's language hint.
+	language, _ := values["language"].(string)
+	return core.NewI18n(core.Language(language)).T
+}
 
 func (p *Platform) SetCardNavigationHandler(h core.CardNavigationHandler) {
 	p.cardNavHandler = h
@@ -962,6 +981,7 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 
 	// nav: / act: — synchronous card update
 	if strings.HasPrefix(actionVal, "nav:") || strings.HasPrefix(actionVal, "act:") {
+		translate := p.cardTranslator(event.Event.Action.Value)
 		if messageID != "" {
 			p.cardActionMsgMu.Lock()
 			if p.cardActionMsgIDs == nil {
@@ -976,7 +996,7 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 			return &callback.CardActionTriggerResponse{
 				Toast: &callback.Toast{
 					Type:    "info",
-					Content: "已记录选择（Selection recorded）",
+					Content: translate(core.MsgCardSelectionRecorded),
 				},
 			}, nil
 		}
@@ -1015,7 +1035,7 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 				return &callback.CardActionTriggerResponse{
 					Toast: &callback.Toast{
 						Type:    "info",
-						Content: "⏳ Loading... / 加载中...",
+						Content: translate(core.MsgCardLoading),
 					},
 				}, nil
 			}

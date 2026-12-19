@@ -115,10 +115,9 @@ func renderInputForm(form core.CardForm, sessionKey string, languages ...core.La
 // A successful submit/cancel replaces the form with the updated Provider menu.
 func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, action, sessionKey, userID, chatID, messageID string) (*callback.CardActionTriggerResponse, error) {
 	id, _ := event.Event.Action.Value["form_id"].(string)
-	language, _ := event.Event.Action.Value["language"].(string)
-	i18n := core.NewI18n(core.Language(language))
+	translate := p.cardTranslator(event.Event.Action.Value)
 	invalid := func() (*callback.CardActionTriggerResponse, error) {
-		return cardFormResponse(cardFormResult{message: i18n.T(core.MsgNativeFormInvalid)}, sessionKey), nil
+		return cardFormResponse(cardFormResult{message: translate(core.MsgNativeFormInvalid)}, sessionKey), nil
 	}
 	values := make(map[string]string)
 	if action == "cmd:/upgrade auth submit" {
@@ -194,7 +193,7 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 	go func() {
 		if verifyChat {
 			if !hasChatContext {
-				done <- cardFormResult{message: i18n.T(core.MsgNativeFormChatUnverified)}
+				done <- cardFormResult{message: translate(core.MsgNativeFormChatUnverified)}
 				return
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -202,7 +201,7 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 			cancel()
 			if err != nil {
 				slog.Warn(p.tag()+": callback chat verification failed", "error", err)
-				done <- cardFormResult{message: i18n.T(core.MsgNativeFormChatUnverified)}
+				done <- cardFormResult{message: translate(core.MsgNativeFormChatUnverified)}
 				return
 			}
 			dispatchRC.privateChat = private
@@ -242,12 +241,12 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 				rc.formResult = nil
 				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 				defer cancel()
-				if err := p.Reply(ctx, rc, i18n.T(core.MsgNativeFormTimeout)); err != nil {
+				if err := p.Reply(ctx, rc, translate(core.MsgNativeFormTimeout)); err != nil {
 					slog.Warn(p.tag() + ": form timeout feedback delivery failed")
 				}
 			}
 		}()
-		return &callback.CardActionTriggerResponse{Toast: &callback.Toast{Type: "info", Content: i18n.T(core.MsgNativeFormPending)}}, nil
+		return &callback.CardActionTriggerResponse{Toast: &callback.Toast{Type: "info", Content: translate(core.MsgNativeFormPending)}}, nil
 	}
 }
 

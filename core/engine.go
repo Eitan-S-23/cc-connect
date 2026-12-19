@@ -888,7 +888,6 @@ func NewEngine(name string, ag Agent, platforms []Platform, sessionStorePath str
 		transientModelCatalog: NewProjectStateStore(""),
 		name:                  name,
 		agent:                 ag,
-		platforms:             platforms,
 		sessions:              NewSessionManager(sessionStorePath, activity),
 		relayActivity:         activity,
 		ctx:                   ctx,
@@ -918,6 +917,9 @@ func NewEngine(name string, ag Agent, platforms []Platform, sessionStorePath str
 		pendingRestartTimeout: defaultPendingRestartTimeout,
 	}
 
+	for _, p := range platforms {
+		e.AddPlatform(p)
+	}
 	if ag != nil {
 		e.sessions.InvalidateForAgent(ag.Name())
 	}
@@ -1236,6 +1238,9 @@ func (e *Engine) SetModelSaveFunc(fn func(model string) error) {
 // The platform is started and wired during the next Engine.Start call,
 // or if the engine is already running, it is started immediately.
 func (e *Engine) AddPlatform(p Platform) {
+	if localizer, ok := p.(CardLocalizer); ok {
+		localizer.SetCardTranslator(e.i18n.T)
+	}
 	e.platforms = append(e.platforms, p)
 }
 

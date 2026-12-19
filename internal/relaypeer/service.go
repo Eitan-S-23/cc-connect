@@ -413,7 +413,7 @@ func (s *Service) Call(ctx context.Context, node, op string, input, out any) err
 	c := s.conns[node]
 	s.mu.Unlock()
 	if c == nil {
-		return errors.New("relay: peer offline")
+		return ErrOffline
 	}
 	return c.Call(ctx, op, input, out)
 }

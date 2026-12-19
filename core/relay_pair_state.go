@@ -315,7 +315,45 @@ func (e *Engine) relayPairError(err error) string {
 	}
 	var detail *relaypeer.Error
 	if errors.As(err, &detail) {
-		return e.i18n.T(MsgKey("relay_error_" + detail.Kind))
+		key := MsgKey("relay_error_" + detail.Kind)
+		if msg := e.i18n.T(key); msg != string(key) {
+			return msg
+		}
+		return e.i18n.T("relay_error_failed")
+	}
+	switch {
+	case errors.Is(err, relaypeer.ErrOffline):
+		return e.i18n.T(MsgRelayPeerOffline)
+	case errors.Is(err, relaypeer.ErrDisconnected), errors.Is(err, context.DeadlineExceeded):
+		return e.i18n.T(MsgRelayCheckStatus)
+	case errors.Is(err, relaypeer.ErrCallLimit), errors.Is(err, errRemoteSubmitBusy):
+		return e.i18n.T(MsgRelayRequestBusy)
+	}
+	switch err.Error() {
+	case "relay: peer already paired; change permissions explicitly":
+		return e.i18n.T(MsgRelayAlreadyPaired)
+	case "relay: select 2-12 projects including the current project", "relay: select at most eleven other projects":
+		return e.i18n.T(MsgRelaySelectProjects)
+	case "relay: select between 1 and 32 sharing projects":
+		return e.i18n.T(MsgRelaySharingCount)
+	case "relay: select at least one project", "relay: no binding changes selected", "relay: no selected bindings":
+		return e.i18n.T(MsgRelayNoBindingChanges)
+	case "relay: request unavailable for this actor", "relay: request unavailable":
+		return e.i18n.T(MsgRelayPairNotFound)
+	case "relay: selected execution preset is unavailable":
+		return e.i18n.T("relay_unsupported_preset")
+	case "relay: unknown peer", "relay: unknown instance selection", "relay: instance unavailable", "relay: instance is not paired":
+		return e.i18n.T(MsgRelayInstanceUnavailable)
+	case "relay: old instance action; refresh first", "relay: access changed; refresh before confirming",
+		"relay: approval changed; reopen the approval list", "relay: binding changed", "relay: binding changed after preview",
+		"relay: binding changed after permission preview", "relay: instruction card expired; reopen /relay",
+		"relay: retained binding changed; reopen project selection", "relay: selection already submitted or changed; reopen project selection":
+		return e.i18n.T(MsgRelayActionChanged)
+	case "relay: draft unavailable", "relay: directory form expired", "relay: sharing form expired", "relay: stale sharing preview":
+		return e.i18n.T(MsgRelayPeerFormExpired)
+	}
+	if strings.HasPrefix(err.Error(), "relay: invalid ") || strings.HasSuffix(err.Error(), " form required") {
+		return e.i18n.T(MsgNativeFormInvalid)
 	}
 	for _, item := range []struct{ match, key string }{
 		{"not authorized", "relay_permission_needed"}, {"explicitly denied", "relay_permission_needed"},
