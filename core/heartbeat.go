@@ -201,11 +201,14 @@ func (hs *HeartbeatScheduler) Pause(project string) bool {
 		return true
 	}
 	entry.paused = true
+	if !hs.persistLocked() {
+		entry.paused = false
+		return false
+	}
 	if entry.ticker != nil {
 		entry.ticker.Stop()
 	}
 	slog.Info("heartbeat: paused", "project", project)
-	hs.persistLocked()
 	return true
 }
 
@@ -221,12 +224,15 @@ func (hs *HeartbeatScheduler) Resume(project string) bool {
 		return true
 	}
 	entry.paused = false
+	if !hs.persistLocked() {
+		entry.paused = true
+		return false
+	}
 	interval := time.Duration(entry.config.IntervalMins) * time.Minute
 	if entry.ticker != nil {
 		entry.ticker.Reset(interval)
 	}
 	slog.Info("heartbeat: resumed", "project", project, "interval", interval)
-	hs.persistLocked()
 	return true
 }
 
@@ -241,13 +247,17 @@ func (hs *HeartbeatScheduler) SetInterval(project string, mins int) bool {
 	if !ok {
 		return false
 	}
+	previous := entry.config.IntervalMins
 	entry.config.IntervalMins = mins
+	if !hs.persistLocked() {
+		entry.config.IntervalMins = previous
+		return false
+	}
 	interval := time.Duration(mins) * time.Minute
 	if entry.ticker != nil && !entry.paused {
 		entry.ticker.Reset(interval)
 	}
 	slog.Info("heartbeat: interval changed", "project", project, "interval", interval)
-	hs.persistLocked()
 	return true
 }
 
@@ -284,9 +294,9 @@ func (hs *HeartbeatScheduler) loadProjectState(project string) *heartbeatPersist
 }
 
 // persistLocked saves all project overrides to disk. Caller must hold hs.mu.
-func (hs *HeartbeatScheduler) persistLocked() {
+func (hs *HeartbeatScheduler) persistLocked() bool {
 	if hs.stateFile == "" {
-		return
+		return true
 	}
 	states := make(map[string]*heartbeatPersisted, len(hs.entries))
 	needSave := false
@@ -301,17 +311,22 @@ func (hs *HeartbeatScheduler) persistLocked() {
 		}
 	}
 	if !needSave {
-		os.Remove(hs.stateFile)
-		return
+		if err := os.Remove(hs.stateFile); err != nil && !os.IsNotExist(err) {
+			slog.Error("heartbeat: remove state file failed", "error", err)
+			return false
+		}
+		return true
 	}
 	data, err := json.MarshalIndent(states, "", "  ")
 	if err != nil {
 		slog.Error("heartbeat: persist state failed", "error", err)
-		return
+		return false
 	}
-	if err := os.WriteFile(hs.stateFile, data, 0o644); err != nil {
+	if err := AtomicWriteFile(hs.stateFile, data, 0o644); err != nil {
 		slog.Error("heartbeat: write state file failed", "error", err)
+		return false
 	}
+	return true
 }
 
 // ── ticker loop ──────────────────────────────────────────────
@@ -335,7 +350,9 @@ func (hs *HeartbeatScheduler) run(entry *heartbeatEntry) {
 }
 
 func (hs *HeartbeatScheduler) execute(entry *heartbeatEntry) {
+	hs.mu.Lock()
 	cfg := entry.config
+	hs.mu.Unlock()
 
 	if cfg.OnlyWhenIdle {
 		session := entry.engine.sessions.GetOrCreateActive(cfg.SessionKey)

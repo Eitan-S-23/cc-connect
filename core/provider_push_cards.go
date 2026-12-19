@@ -310,6 +310,9 @@ func (e *Engine) renderPush(state providerManageFormState) *Card {
 	for _, t := range f.batch.Targets {
 		if t.State != "ready" && t.State != "none" {
 			notes = append(notes, t.Alias+" · "+e.i18n.T(MsgKey("provider_sync_"+t.State)))
+			if t.State == "permission_required" {
+				notes = append(notes, e.providerGrantHelp(t, q.IsBundle()))
+			}
 		}
 		for _, r := range t.Results {
 			if r.State != "ready" {

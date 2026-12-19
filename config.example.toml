@@ -20,7 +20,8 @@
 # Language for bot messages / 机器人消息语言
 # - "en": English
 # - "zh": 中文
-# - "" (empty/not set): Auto-detect from user's first message / 留空自动检测
+# - "zh-TW", "ja", "es": 繁體中文 / 日本語 / Español
+# - "auto" or unset: Detect from messages without saving a global choice / 自动识别，不会覆盖全局语言
 # language = "en"
 
 # Shell for /shell commands, cron exec, hooks, and webhook exec.
@@ -772,6 +773,11 @@ level = "info" # debug, info, warn, error
 
 [[projects]]
 name = "my-backend"
+# language = "zh"         # /lang: omitted inherits global; "auto" keeps detection enabled
+#                         # 省略时继承全局语言，auto 表示此项目始终自动识别
+# tts_mode = "voice_only" # /tts: always or voice_only, for this project only / 仅当前项目
+# /quiet and display-related /config set commands write [projects.display].
+# /quiet 和显示相关的 /config set 仅保存到本项目的 [projects.display]。
 # reply_footer = false             # Master toggle for the per-turn reply footer (default: true / show)
 #                                   # 每条助手回复底部状态 footer 总开关（默认 true 显示）
 # show_context_indicator = false   # Hide the footer's first line: model · [effort ·] out/in/cw/cr · ctx % (default: true)

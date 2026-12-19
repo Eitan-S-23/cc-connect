@@ -519,6 +519,8 @@ type ReferenceConfig struct {
 
 // ProjectConfig binds one agent (with a specific work_dir) to one or more platforms.
 type ProjectConfig struct {
+	Language       string `toml:"language,omitempty"` // empty inherits; "auto" explicitly enables detection
+	TTSMode        string `toml:"tts_mode,omitempty"`
 	ProvisioningID string `toml:"provisioning_id,omitempty"`
 	Name           string `toml:"name"`
 	Mode           string `toml:"mode,omitempty"`     // "" or "multi-workspace"
@@ -3448,8 +3450,11 @@ type ProjectSettingsUpdate struct {
 	PlatformAllowFrom    map[string]string
 }
 
-// SaveProjectSettings persists project-level settings and the global language to config.toml.
+// SaveProjectSettings persists only the specified project settings to config.toml.
 func SaveProjectSettings(projectName string, update ProjectSettingsUpdate) error {
+	if update.Language != nil && reflect.DeepEqual(update, ProjectSettingsUpdate{Language: update.Language}) {
+		return SaveProjectLanguage(projectName, *update.Language)
+	}
 	configMu.Lock()
 	defer configMu.Unlock()
 	if ConfigPath == "" {
@@ -3464,15 +3469,14 @@ func SaveProjectSettings(projectName string, update ProjectSettingsUpdate) error
 		return fmt.Errorf("parse config: %w", err)
 	}
 
-	if update.Language != nil {
-		cfg.Language = *update.Language
-	}
-
 	for i := range cfg.Projects {
 		if cfg.Projects[i].Name != projectName {
 			continue
 		}
 		proj := &cfg.Projects[i]
+		if update.Language != nil {
+			proj.Language = *update.Language
+		}
 		if update.AgentType != nil && *update.AgentType != proj.Agent.Type {
 			newType := *update.AgentType
 			proj.Agent.Type = newType
@@ -3743,7 +3747,10 @@ func AddPlatformToProject(projectName string, platform PlatformConfig, workDir, 
 }
 
 func writeRawConfig(content string) error {
-	content = formatTOML(content)
+	return writeConfigText(formatTOML(content))
+}
+
+func writeConfigText(content string) error {
 	dir := filepath.Dir(ConfigPath)
 	tmp, err := os.CreateTemp(dir, ".config-*.tmp")
 	if err != nil {

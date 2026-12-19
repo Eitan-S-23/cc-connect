@@ -12,7 +12,7 @@ func (e *Engine) effectiveCardMode() string {
 			return mode
 		}
 	}
-	if e.display.CardMode == "rich" {
+	if e.displaySnapshot().CardMode == "rich" {
 		return "rich"
 	}
 	return "legacy"
@@ -93,8 +93,8 @@ func (e *Engine) updatedTimeFooter(started, updated time.Time) string {
 }
 
 func (e *Engine) completionLocation() *time.Location {
-	if e.display.CompletionLocation != nil {
-		return e.display.CompletionLocation
+	if loc := e.displaySnapshot().CompletionLocation; loc != nil {
+		return loc
 	}
 	return time.FixedZone("UTC+08:00", 8*60*60)
 }

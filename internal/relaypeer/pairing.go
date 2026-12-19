@@ -3,11 +3,22 @@ package relaypeer
 import (
 	"context"
 	"errors"
+	"reflect"
+	"slices"
 	"time"
 )
 
 // Edits are scoped to one rule. Unrelated permissions are never replaced.
 func (s *Service) EditGrants(node string, changes []Scope, remove bool, authorize func([]Scope) error) error {
+	return s.editGrants(node, changes, remove, nil, authorize)
+}
+
+// EditGrantsAt checks the card snapshot under the same lock as the journal write.
+func (s *Service) EditGrantsAt(expected Peer, changes []Scope, remove bool, authorize func([]Scope) error) error {
+	return s.editGrants(expected.Node, changes, remove, &expected, authorize)
+}
+
+func (s *Service) editGrants(node string, changes []Scope, remove bool, expected *Peer, authorize func([]Scope) error) error {
 	if err := ValidateScopes(changes); err != nil {
 		return err
 	}
@@ -17,11 +28,18 @@ func (s *Service) EditGrants(node string, changes []Scope, remove bool, authoriz
 	if !ok {
 		return errors.New("relay: unknown peer")
 	}
+	if expected != nil && (expected.Generation != p.Generation || expected.PermissionVersion != p.PermissionVersion) {
+		return errors.New("relay: stale selection")
+	}
 	if err := authorize(changes); err != nil {
 		return err
 	}
 	grants := append([]Scope(nil), p.Grants...)
 	for _, change := range changes {
+		// Replaying an unchanged grant must not invalidate outstanding previews.
+		if !remove && slices.ContainsFunc(grants, func(g Scope) bool { return reflect.DeepEqual(g, change) }) {
+			continue
+		}
 		var next []Scope
 		broader := false
 		for _, old := range grants {
@@ -49,6 +67,9 @@ func (s *Service) EditGrants(node string, changes []Scope, remove bool, authoriz
 		if grant.ReviewedLimits != "" && grant.ReviewedLimits != limitFingerprint(grants, grant.Source, grant.Target) {
 			grants[i].ReviewedLimits = ""
 		}
+	}
+	if reflect.DeepEqual(p.Grants, grants) {
+		return nil
 	}
 	p.Grants = grants
 	p.PermissionVersion++

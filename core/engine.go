@@ -452,6 +452,8 @@ type Engine struct {
 	i18n                  *I18n
 	speech                SpeechCfg
 	tts                   *TTSCfg
+	settingsMu            sync.Mutex
+	displayMu             sync.RWMutex
 	display               DisplayCfg
 	injectSender          bool
 	attachmentSendEnabled bool
@@ -521,6 +523,7 @@ type Engine struct {
 	agentSessionIdleSeq          atomic.Uint64
 	maxQueuedMessages            int
 	dirHistory                   *DirHistory
+	baseWorkDirMu                sync.RWMutex
 	baseWorkDir                  string
 	projectState                 *ProjectStateStore
 
@@ -1037,6 +1040,8 @@ func (e *Engine) SetTTSSaveFunc(fn func(mode string) error) {
 
 // SetDisplayConfig overrides the default truncation settings.
 func (e *Engine) SetDisplayConfig(cfg DisplayCfg) {
+	e.displayMu.Lock()
+	defer e.displayMu.Unlock()
 	e.display = cfg
 }
 
@@ -1266,7 +1271,15 @@ type ConfigReloadResult struct {
 }
 
 func (e *Engine) SetConfigReloadFunc(fn func() (*ConfigReloadResult, error)) {
-	e.configReloadFunc = fn
+	if fn == nil {
+		e.configReloadFunc = nil
+		return
+	}
+	e.configReloadFunc = func() (*ConfigReloadResult, error) {
+		e.settingsMu.Lock()
+		defer e.settingsMu.Unlock()
+		return fn()
+	}
 }
 
 // GetAgent returns the engine's agent (for type assertions like ProviderSwitcher).
@@ -1562,7 +1575,15 @@ func (e *Engine) SetDirHistory(dh *DirHistory) {
 }
 
 func (e *Engine) SetBaseWorkDir(dir string) {
+	e.baseWorkDirMu.Lock()
+	defer e.baseWorkDirMu.Unlock()
 	e.baseWorkDir = dir
+}
+
+func (e *Engine) configuredWorkDir() string {
+	e.baseWorkDirMu.RLock()
+	defer e.baseWorkDirMu.RUnlock()
+	return e.baseWorkDir
 }
 
 func (e *Engine) SetProjectStateStore(store *ProjectStateStore) {
@@ -5987,9 +6008,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 		retry.observe(event)
 		accounting.observe(event)
 
-		// main codebase has no per-session quiet flag; pr309 referenced
-		// sessionQuiet which we drop. e.display.ThinkingMessages /
-		// ToolMessages handle user-level quiet in the fallback branches.
+		display := e.displaySnapshot()
 		richCardSupporter, hasRichCard := p.(RichCardSupporter)
 		// Card 2.0 rich-card path is opt-in via [display] mode = "rich".
 		// Default "legacy" keeps upstream behavior for all platforms.
@@ -6014,10 +6033,10 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			}
 			if hasRichCard {
 				// When thinking messages are suppressed, skip card creation.
-				if !e.display.ThinkingMessages {
+				if !display.ThinkingMessages {
 					break
 				}
-				if thinking := strings.TrimSpace(truncateIf(event.Content, e.display.ThinkingMaxLen)); thinking != "" {
+				if thinking := strings.TrimSpace(truncateIf(event.Content, display.ThinkingMaxLen)); thinking != "" {
 					toolSteps = append(toolSteps, ToolStep{
 						Kind:    ToolStepKindThinking,
 						Name:    "Thinking",
@@ -6046,8 +6065,8 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			// When thinking messages are hidden, behavior depends on display mode:
 			//   quiet:   append separator to keep all text in one card
 			//   compact: freeze+detach to split text into separate cards
-			if !e.display.ThinkingMessages && len(textParts) > segmentStart {
-				if e.display.Mode == "quiet" {
+			if !display.ThinkingMessages && len(textParts) > segmentStart {
+				if display.Mode == "quiet" {
 					if sp.canPreview() && sp.appendSeparator("\n\n") {
 						textParts = append(textParts, "\n\n")
 					}
@@ -6067,10 +6086,10 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				}
 				silentHold = false
 			}
-			if e.display.ThinkingMessages && event.Content != "" {
+			if display.ThinkingMessages && event.Content != "" {
 				// --- StreamingCard path ---
 				if streamCard != nil && !streamCard.Failed() {
-					cardThinkingText = truncateIf(event.Content, e.display.ThinkingMaxLen)
+					cardThinkingText = truncateIf(event.Content, display.ThinkingMaxLen)
 					_ = streamCard.Update(e.ctx, buildCardContent(cardThinkingText, cardToolCalls, cardAnswerText.String()))
 					continue // skip original independent message sending
 				}
@@ -6093,7 +6112,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				if previewActive {
 					sp.detachPreview() // keep frozen preview visible as permanent message
 				}
-				preview := truncateIf(event.Content, e.display.ThinkingMaxLen)
+				preview := truncateIf(event.Content, display.ThinkingMaxLen)
 				thinkingMsg := fmt.Sprintf(e.i18n.T(MsgThinking), preview)
 				if !cp.AppendEvent(ProgressEntryThinking, preview, "", thinkingMsg) {
 					sendWorkspace(p, replyCtx, thinkingMsg)
@@ -6105,13 +6124,13 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			toolCount++
 			if hasRichCard {
 				// When tool messages are suppressed, skip card updates on tool events.
-				if !e.display.ToolMessages {
+				if !display.ToolMessages {
 					break
 				}
 				toolSteps = append(toolSteps, ToolStep{
 					Kind:    ToolStepKindTool,
 					Name:    event.ToolName,
-					Summary: truncateIf(event.ToolInput, e.display.ToolMaxLen),
+					Summary: truncateIf(event.ToolInput, display.ToolMaxLen),
 				})
 				if cardMessageID == nil {
 					card := buildResolvedRichCard(CardStatusWorking, "", toolSteps, partialText, true, richStatus.live())
@@ -6134,8 +6153,8 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			// When tool messages are hidden, behavior depends on display mode:
 			//   quiet:   append separator to keep all text in one card
 			//   compact: freeze+detach to split text into separate cards
-			if !e.display.ToolMessages && len(textParts) > segmentStart {
-				if e.display.Mode == "quiet" {
+			if !display.ToolMessages && len(textParts) > segmentStart {
+				if display.Mode == "quiet" {
 					if sp.canPreview() && sp.appendSeparator("\n\n") {
 						textParts = append(textParts, "\n\n")
 					}
@@ -6155,7 +6174,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				}
 				silentHold = false
 			}
-			if e.display.ToolMessages {
+			if display.ToolMessages {
 				// --- StreamingCard path ---
 				if streamCard != nil && !streamCard.Failed() {
 					toolInput := event.ToolInput
@@ -6223,7 +6242,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				// Truncate the tool input that goes into the progress card payload so
 				// tool_max_len applies uniformly to progress_style=card, matching
 				// the rich-card path. event.ToolInput itself is left untouched.
-				cardToolInput := truncateIf(toolInput, e.display.ToolMaxLen)
+				cardToolInput := truncateIf(toolInput, display.ToolMaxLen)
 				if !cp.AppendEvent(ProgressEntryToolUse, cardToolInput, event.ToolName, toolMsg) {
 					for _, chunk := range SplitMessageCodeFenceAware(toolMsg, maxPlatformMessageLen) {
 						sendWorkspace(p, replyCtx, chunk)
@@ -6232,17 +6251,17 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			}
 
 		case EventToolResult:
-			if e.display.ToolMessages {
+			if display.ToolMessages {
 				result := strings.TrimSpace(event.ToolResult)
 				if result == "" {
 					result = strings.TrimSpace(event.Content)
 				}
 				if result != "" {
-					result = truncateIf(result, e.display.ToolMaxLen)
+					result = truncateIf(result, display.ToolMaxLen)
 				}
 				if result != "" || event.ToolStatus != "" || event.ToolExitCode != nil || event.ToolSuccess != nil {
 					if hasRichCard {
-						toolSteps = mergeRichToolResult(toolSteps, event, result, e.display.ToolMaxLen)
+						toolSteps = mergeRichToolResult(toolSteps, event, result, display.ToolMaxLen)
 						if cardMessageID == nil {
 							card := buildResolvedRichCard(CardStatusWorking, "", toolSteps, partialText, true, richStatus.live())
 							if starter, ok := p.(PreviewStarter); ok {
@@ -6280,7 +6299,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 
 		case EventText:
 			content := attention.filterHeartbeatText(event.Content)
-			if e.display.HideAgentFooter {
+			if display.HideAgentFooter {
 				content = stripAgentFooterLines(content)
 			}
 			if content != "" && !isEllipsisOnly(content) {
@@ -6487,7 +6506,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				if isAskQuestion {
 					e.sendAskQuestionPrompt(p, replyCtx, event.Questions, 0)
 				} else {
-					permLimit := e.display.ToolMaxLen
+					permLimit := display.ToolMaxLen
 					if permLimit > 0 {
 						permLimit = permLimit * 8 / 5
 					}
@@ -6678,13 +6697,13 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				textParts = append(textParts, heartbeatTail)
 			}
 			fullResponse := event.Content
-			if e.display.HideAgentFooter {
+			if display.HideAgentFooter {
 				fullResponse = stripAgentFooterLines(fullResponse)
 			}
 			// When tool progress is hidden, segmentStart stays 0 and textParts
 			// contains ALL text across tool boundaries. Prefer the full accumulated
 			// text over event.Content which only contains the last assistant segment.
-			if len(textParts) > 0 && segmentStart == 0 && !e.display.ToolMessages {
+			if len(textParts) > 0 && segmentStart == 0 && !display.ToolMessages {
 				fullResponse = strings.Join(textParts, "")
 			} else if fullResponse == "" && len(textParts) > 0 {
 				fullResponse = strings.Join(textParts, "")
@@ -9499,6 +9518,8 @@ func (e *Engine) diff2html(ctx context.Context, diff []byte, workDir, title stri
 // dirApply applies /dir mutations (same semantics as cmdDir). sessionKey is used for GetOrCreateActive.
 // On failure returns a non-empty errMsg; on success returns ("", successMsg) for plain-text replies.
 func (e *Engine) dirApply(agent Agent, sessions *SessionManager, interactiveKey, sessionKey string, args []string) (errMsg, successMsg string) {
+	e.settingsMu.Lock()
+	defer e.settingsMu.Unlock()
 	switcher, ok := agent.(WorkDirSwitcher)
 	if !ok {
 		return e.i18n.T(MsgDirNotSupported), ""
@@ -9508,7 +9529,7 @@ func (e *Engine) dirApply(agent Agent, sessions *SessionManager, interactiveKey,
 	if len(args) == 1 {
 		switch strings.ToLower(strings.TrimSpace(args[0])) {
 		case "reset":
-			baseDir := strings.TrimSpace(e.baseWorkDir)
+			baseDir := strings.TrimSpace(e.configuredWorkDir())
 			if baseDir == "" {
 				baseDir = currentDir
 			}
@@ -9519,6 +9540,10 @@ func (e *Engine) dirApply(agent Agent, sessions *SessionManager, interactiveKey,
 				baseDir = absDir
 			}
 
+			if err := e.persistDirectory(interactiveKey, ""); err != nil {
+				slog.Error("dir: save reset", "error", err)
+				return e.i18n.T(MsgAgentPreferencesSaveFailed), ""
+			}
 			if !e.multiWorkspace {
 				switcher.SetWorkDir(baseDir)
 			}
@@ -9529,14 +9554,6 @@ func (e *Engine) dirApply(agent Agent, sessions *SessionManager, interactiveKey,
 			s.ClearHistory()
 			sessions.Save()
 
-			if e.projectState != nil {
-				if e.multiWorkspace {
-					e.projectState.ClearWorkspaceDirOverride(interactiveKey)
-				} else {
-					e.projectState.ClearWorkDirOverride()
-				}
-				e.projectState.Save()
-			}
 			if e.dirHistory != nil {
 				e.dirHistory.Add(e.name, baseDir)
 			}
@@ -9589,6 +9606,10 @@ func (e *Engine) dirApply(agent Agent, sessions *SessionManager, interactiveKey,
 		return e.i18n.Tf(MsgDirInvalidPath, newDir), ""
 	}
 
+	if err := e.persistDirectory(interactiveKey, newDir); err != nil {
+		slog.Error("dir: save override", "error", err)
+		return e.i18n.T(MsgAgentPreferencesSaveFailed), ""
+	}
 	e.cancelAutoRetry(sessionKey)
 	if !e.multiWorkspace {
 		switcher.SetWorkDir(newDir)
@@ -9602,14 +9623,6 @@ func (e *Engine) dirApply(agent Agent, sessions *SessionManager, interactiveKey,
 
 	if e.dirHistory != nil {
 		e.dirHistory.Add(e.name, newDir)
-	}
-	if e.projectState != nil {
-		if e.multiWorkspace {
-			e.projectState.SetWorkspaceDirOverride(interactiveKey, newDir)
-		} else {
-			e.projectState.SetWorkDirOverride(newDir)
-		}
-		e.projectState.Save()
 	}
 
 	return "", e.i18n.Tf(MsgDirChanged, newDir)
@@ -9883,12 +9896,13 @@ func (e *Engine) cmdStatus(p Platform, msg *Message) {
 				modeStr = e.i18n.Tf(MsgStatusMode, mode)
 			}
 		}
+		display := e.displaySnapshot()
 		thinkingStr := e.i18n.T(MsgDisabledShort)
-		if e.display.ThinkingMessages {
+		if display.ThinkingMessages {
 			thinkingStr = e.i18n.T(MsgEnabledShort)
 		}
 		toolStr := e.i18n.T(MsgDisabledShort)
-		if e.display.ToolMessages {
+		if display.ToolMessages {
 			toolStr = e.i18n.T(MsgEnabledShort)
 		}
 		modeStr += e.i18n.Tf(MsgStatusThinkingMessages, thinkingStr)
@@ -10320,12 +10334,13 @@ func (e *Engine) renderStatusCard(sessionKey string, userID string) *Card {
 			modeStr = e.i18n.Tf(MsgStatusMode, mode)
 		}
 	}
+	display := e.displaySnapshot()
 	thinkingStr := e.i18n.T(MsgDisabledShort)
-	if e.display.ThinkingMessages {
+	if display.ThinkingMessages {
 		thinkingStr = e.i18n.T(MsgEnabledShort)
 	}
 	toolStr := e.i18n.T(MsgDisabledShort)
-	if e.display.ToolMessages {
+	if display.ToolMessages {
 		toolStr = e.i18n.T(MsgEnabledShort)
 	}
 	modeStr += e.i18n.Tf(MsgStatusThinkingMessages, thinkingStr)
@@ -10495,8 +10510,8 @@ func (e *Engine) cmdHistory(p Platform, msg *Message, args []string) {
 }
 
 func (e *Engine) historyEntryMaxLen() int {
-	if e.display.HistoryMaxLen != nil {
-		return *e.display.HistoryMaxLen
+	if max := e.displaySnapshot().HistoryMaxLen; max != nil {
+		return *max
 	}
 	return defaultHistoryMaxLen
 }
@@ -10511,7 +10526,7 @@ func truncateHistoryEntry(content string, maxLen int) string {
 
 func (e *Engine) cmdLang(p Platform, msg *Message, args []string) {
 	if len(args) == 0 {
-		cur := e.i18n.CurrentLang()
+		cur := e.i18n.Selection()
 		name := langDisplayName(cur)
 		text := e.i18n.Tf(MsgLangCurrent, name)
 		buttons := [][]ButtonOption{
@@ -10527,7 +10542,8 @@ func (e *Engine) cmdLang(p Platform, msg *Message, args []string) {
 			},
 		}
 		if supportsCards(p) {
-			e.replyWithCard(p, msg.ReplyCtx, e.renderLangCard())
+			_, inPlace := p.(AuthenticatedCardNavigable)
+			e.replyWithCard(p, msg.ReplyCtx, e.languageCard(inPlace))
 			return
 		}
 		if _, ok := p.(InlineButtonSender); ok {
@@ -10547,27 +10563,11 @@ func (e *Engine) cmdLang(p Platform, msg *Message, args []string) {
 		return
 	}
 
-	target := strings.ToLower(strings.TrimSpace(args[0]))
-	var lang Language
-	switch target {
-	case "en", "english":
-		lang = LangEnglish
-	case "zh", "cn", "chinese", "中文":
-		lang = LangChinese
-	case "zh-tw", "zh_tw", "zhtw", "繁體", "繁体":
-		lang = LangTraditionalChinese
-	case "ja", "jp", "japanese", "日本語":
-		lang = LangJapanese
-	case "es", "spanish", "español":
-		lang = LangSpanish
-	case "auto":
-		lang = LangAuto
-	default:
-		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgLangInvalid))
+	lang, failure := e.changeLanguage(args[0])
+	if failure != "" {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(failure))
 		return
 	}
-
-	e.i18n.SetLang(lang)
 	name := langDisplayName(lang)
 	e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgLangChanged, name))
 }
@@ -11384,7 +11384,7 @@ func (e *Engine) cmdQuiet(p Platform, msg *Message, args []string) {
 			return
 		}
 	} else {
-		switch e.display.Mode {
+		switch e.displaySnapshot().Mode {
 		case "full", "":
 			newMode = "quiet"
 		case "quiet":
@@ -11394,24 +11394,10 @@ func (e *Engine) cmdQuiet(p Platform, msg *Message, args []string) {
 		}
 	}
 
-	e.display.Mode = newMode
-	switch newMode {
-	case "compact", "quiet":
-		e.display.ThinkingMessages = false
-		e.display.ToolMessages = false
-	default:
-		e.display.ThinkingMessages = true
-		e.display.ToolMessages = true
+	if err := e.changeDisplay(&newMode, nil, nil, nil, nil); err != nil {
+		e.reply(p, msg.ReplyCtx, err.Error())
+		return
 	}
-
-	if e.displaySaveFunc != nil {
-		tm := e.display.ThinkingMessages
-		tool := e.display.ToolMessages
-		if err := e.displaySaveFunc(&newMode, &tm, nil, nil, &tool); err != nil {
-			slog.Error("failed to persist display config after /quiet", "error", err)
-		}
-	}
-
 	switch newMode {
 	case "quiet":
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgQuietOn))
@@ -11438,11 +11424,10 @@ func (e *Engine) cmdTTS(p Platform, msg *Message, args []string) {
 	switch args[0] {
 	case "always", "voice_only":
 		mode := args[0]
-		e.tts.SetTTSMode(mode)
-		if e.ttsSaveFunc != nil {
-			if err := e.ttsSaveFunc(mode); err != nil {
-				slog.Warn("tts: failed to persist mode", "error", err)
-			}
+		if err := e.changeTTSMode(mode); err != nil {
+			slog.Warn("tts: failed to persist mode", "error", err)
+			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgAgentPreferencesSaveFailed))
+			return
 		}
 		e.reply(p, msg.ReplyCtx, fmt.Sprintf(e.i18n.T(MsgTTSSwitched), mode))
 	default:
@@ -12167,15 +12152,10 @@ func (e *Engine) cmdProviderAdd(p Platform, msg *Message, switcher ProviderSwitc
 		}
 	}
 
-	// Add to runtime
-	updated := append(switcher.ListProviders(), prov)
-	switcher.SetProviders(updated)
-
-	// Persist to config
-	if e.providerAddSaveFunc != nil {
-		if err := e.providerAddSaveFunc(prov); err != nil {
-			slog.Error("failed to persist provider", "error", err)
-		}
+	if err := e.addProvider(switcher, prov); err != nil {
+		slog.Error("provider: add failed", "project", e.name)
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgAgentPreferencesSaveFailed))
+		return
 	}
 
 	e.reply(p, msg.ReplyCtx, fmt.Sprintf(e.i18n.T(MsgProviderAdded), prov.Name, prov.Name))
@@ -12204,19 +12184,10 @@ func (e *Engine) cmdProviderRemove(p Platform, msg *Message, switcher ProviderSw
 		return
 	}
 
-	// If removing the active provider, clear it
-	active := switcher.GetActiveProvider()
-	switcher.SetProviders(remaining)
-	if active != nil && active.Name == name {
-		// No active provider after removal
-		slog.Info("removed active provider, clearing selection", "name", name)
-	}
-
-	// Persist
-	if e.providerRemoveSaveFunc != nil {
-		if err := e.providerRemoveSaveFunc(name); err != nil {
-			slog.Error("failed to persist provider removal", "error", err)
-		}
+	if err := e.removeProvider(switcher, name, remaining); err != nil {
+		slog.Error("provider: remove failed", "project", e.name)
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgAgentPreferencesSaveFailed))
+		return
 	}
 
 	e.reply(p, msg.ReplyCtx, fmt.Sprintf(e.i18n.T(MsgProviderRemoved), name))
@@ -12265,7 +12236,11 @@ func (e *Engine) applyProviderSelection(sessions *SessionManager, interactiveKey
 			}
 		}
 	}
-	if !switcher.SetActiveProvider(name) {
+	selected, err := e.selectProvider(switcher, name, sessions == e.sessions)
+	if err != nil {
+		return err
+	}
+	if !selected {
 		return errors.New(e.i18n.Tf(MsgProviderNotFound, name))
 	}
 	e.cancelAutoRetry(sessionKey)
@@ -12284,14 +12259,6 @@ func (e *Engine) applyProviderSelection(sessions *SessionManager, interactiveKey
 	// internal task t-20260614-qp7xnl.
 	s.SetActiveProvider(name)
 	sessions.Save()
-
-	// Only persist to global config when operating on the global agent;
-	// in workspace mode the provider state lives on the per-workspace agent.
-	if sessions == e.sessions && e.providerSaveFunc != nil {
-		if err := e.providerSaveFunc(name); err != nil {
-			slog.Error("failed to save provider", "error", err)
-		}
-	}
 
 	return nil
 }
@@ -12367,12 +12334,10 @@ func (e *Engine) handlePendingProviderAdd(p Platform, msg *Message, content stri
 		}
 	}
 
-	updated := append(switcher.ListProviders(), prov)
-	switcher.SetProviders(updated)
-	if e.providerAddSaveFunc != nil {
-		if err := e.providerAddSaveFunc(prov); err != nil {
-			slog.Error("failed to persist provider", "error", err)
-		}
+	if err := e.addProvider(switcher, prov); err != nil {
+		slog.Error("provider: add failed", "project", e.name)
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgAgentPreferencesSaveFailed))
+		return true
 	}
 	e.reply(p, msg.ReplyCtx, fmt.Sprintf(e.i18n.T(MsgProviderAdded), prov.Name, prov.Name))
 	return true
@@ -12798,8 +12763,8 @@ func (e *Engine) currentSendWorkDir() string {
 			}
 		}
 	}
-	if strings.TrimSpace(e.baseWorkDir) != "" {
-		return strings.TrimSpace(e.baseWorkDir)
+	if dir := strings.TrimSpace(e.configuredWorkDir()); dir != "" {
+		return dir
 	}
 	if cwd, err := os.Getwd(); err == nil {
 		return cwd
@@ -13497,6 +13462,19 @@ func (e *Engine) handleCardNav(action string, sessionKey string) *Card {
 	if prefix == "act" && (cmd == "/mode" || cmd == "/reasoning") {
 		return e.handleAgentPreferenceCardAction(cmd, args, sessionKey)
 	}
+	if cmd == "/heartbeat" && prefix == "act" && e.heartbeatScheduler != nil && (args == "pause" || args == "stop" || args == "resume" || args == "start") {
+		change := e.heartbeatScheduler.Pause
+		if args == "resume" || args == "start" {
+			change = e.heartbeatScheduler.Resume
+		}
+		if !change(e.name) {
+			return e.simpleCard(e.i18n.T(MsgCardTitleHeartbeat), "red", e.i18n.T(MsgAgentPreferencesSaveFailed))
+		}
+		return e.renderHeartbeatCard()
+	}
+	if cmd == "/lang" && prefix != "nav" {
+		return nil
+	}
 	if cmd == "/speed" {
 		if prefix != "nav" {
 			return nil
@@ -13690,28 +13668,9 @@ func (e *Engine) executeCardAction(cmd, args, sessionKey string) {
 		e.handleAgentPreferenceCardAction(cmd, args, sessionKey)
 
 	case "/lang":
-		if args == "" {
-			return
+		if args != "" {
+			e.changeLanguage(args)
 		}
-		target := strings.ToLower(strings.TrimSpace(args))
-		var lang Language
-		switch target {
-		case "en", "english":
-			lang = LangEnglish
-		case "zh", "cn", "chinese":
-			lang = LangChinese
-		case "zh-tw", "zh_tw", "zhtw":
-			lang = LangTraditionalChinese
-		case "ja", "jp", "japanese":
-			lang = LangJapanese
-		case "es", "spanish":
-			lang = LangSpanish
-		case "auto":
-			lang = LangAuto
-		default:
-			return
-		}
-		e.i18n.SetLang(lang)
 
 	case "/provider/add":
 		if args == "" {
@@ -14358,7 +14317,15 @@ func (e *Engine) submitDeleteModeSelection(sessionKey string, selectedIDs map[st
 }
 
 func (e *Engine) renderLangCard() *Card {
-	cur := e.i18n.CurrentLang()
+	return e.languageCard(true)
+}
+
+func (e *Engine) languageCard(inPlace bool) *Card {
+	prefix := "cmd:/lang "
+	if inPlace {
+		prefix = "act:/lang "
+	}
+	cur := e.i18n.Selection()
 	name := langDisplayName(cur)
 
 	langs := []struct{ code, label string }{
@@ -14368,9 +14335,9 @@ func (e *Engine) renderLangCard() *Card {
 	var opts []CardSelectOption
 	initVal := ""
 	for _, l := range langs {
-		opts = append(opts, CardSelectOption{Text: l.label, Value: "act:/lang " + l.code})
+		opts = append(opts, CardSelectOption{Text: l.label, Value: prefix + l.code})
 		if string(cur) == l.code || (cur == LangAuto && l.code == "auto") {
-			initVal = "act:/lang " + l.code
+			initVal = prefix + l.code
 		}
 	}
 
@@ -14991,7 +14958,6 @@ func (e *Engine) executeProviderLink(sessionKey, name string) {
 		}
 	}
 	updated := append(sw.ListProviders(), *target)
-	sw.SetProviders(updated)
 
 	// Save the updated provider_refs
 	if e.providerRefsSaveFunc != nil {
@@ -15001,8 +14967,10 @@ func (e *Engine) executeProviderLink(sessionKey, name string) {
 		}
 		if err := e.providerRefsSaveFunc(refs); err != nil {
 			slog.Error("provider link: save refs", "error", err)
+			return
 		}
 	}
+	sw.SetProviders(updated)
 }
 
 func (e *Engine) renderCronCard(sessionKey string, userID string) *Card {
@@ -15894,14 +15862,20 @@ func (e *Engine) cmdHeartbeat(p Platform, msg *Message, args []string) {
 		}
 		e.cmdHeartbeatStatusText(p, msg, status)
 	case "pause", "stop":
-		e.heartbeatScheduler.Pause(e.name)
+		if !e.heartbeatScheduler.Pause(e.name) {
+			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgAgentPreferencesSaveFailed))
+			return
+		}
 		if supportsCards(p) {
 			e.replyWithCard(p, msg.ReplyCtx, e.renderHeartbeatCard())
 		} else {
 			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgHeartbeatPaused))
 		}
 	case "resume", "start":
-		e.heartbeatScheduler.Resume(e.name)
+		if !e.heartbeatScheduler.Resume(e.name) {
+			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgAgentPreferencesSaveFailed))
+			return
+		}
 		if supportsCards(p) {
 			e.replyWithCard(p, msg.ReplyCtx, e.renderHeartbeatCard())
 		} else {
@@ -15920,7 +15894,10 @@ func (e *Engine) cmdHeartbeat(p Platform, msg *Message, args []string) {
 			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgHeartbeatInvalidMins))
 			return
 		}
-		e.heartbeatScheduler.SetInterval(e.name, mins)
+		if !e.heartbeatScheduler.SetInterval(e.name, mins) {
+			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgAgentPreferencesSaveFailed))
+			return
+		}
 		if supportsCards(p) {
 			e.replyWithCard(p, msg.ReplyCtx, e.renderHeartbeatCard())
 		} else {
@@ -16428,30 +16405,16 @@ func (e *Engine) configItems() []configItem {
 			desc:   "Display mode: full, compact, quiet",
 			descZh: "显示模式: full, compact, quiet",
 			getFunc: func() string {
-				if e.display.Mode == "" {
+				if e.displaySnapshot().Mode == "" {
 					return "full"
 				}
-				return e.display.Mode
+				return e.displaySnapshot().Mode
 			},
 			setFunc: func(v string) error {
-				switch v {
-				case "full":
-					e.display.Mode = "full"
-					e.display.ThinkingMessages = true
-					e.display.ToolMessages = true
-				case "compact", "quiet":
-					e.display.Mode = v
-					e.display.ThinkingMessages = false
-					e.display.ToolMessages = false
-				default:
+				if v != "full" && v != "compact" && v != "quiet" {
 					return fmt.Errorf("must be full, compact, or quiet")
 				}
-				if e.displaySaveFunc != nil {
-					tm := e.display.ThinkingMessages
-					tool := e.display.ToolMessages
-					return e.displaySaveFunc(&v, &tm, nil, nil, &tool)
-				}
-				return nil
+				return e.changeDisplay(&v, nil, nil, nil, nil)
 			},
 		},
 		{
@@ -16459,18 +16422,14 @@ func (e *Engine) configItems() []configItem {
 			desc:   "Whether thinking messages are shown (true/false)",
 			descZh: "是否显示思考消息 (true/false)",
 			getFunc: func() string {
-				return fmt.Sprintf("%t", e.display.ThinkingMessages)
+				return fmt.Sprintf("%t", e.displaySnapshot().ThinkingMessages)
 			},
 			setFunc: func(v string) error {
 				b, err := strconv.ParseBool(v)
 				if err != nil {
 					return fmt.Errorf("invalid boolean: %s", v)
 				}
-				e.display.ThinkingMessages = b
-				if e.displaySaveFunc != nil {
-					return e.displaySaveFunc(nil, &b, nil, nil, nil)
-				}
-				return nil
+				return e.changeDisplay(nil, &b, nil, nil, nil)
 			},
 		},
 		{
@@ -16478,7 +16437,7 @@ func (e *Engine) configItems() []configItem {
 			desc:   "Max chars for thinking messages (0=no truncation)",
 			descZh: "思考消息最大长度 (0=不截断)",
 			getFunc: func() string {
-				return fmt.Sprintf("%d", e.display.ThinkingMaxLen)
+				return fmt.Sprintf("%d", e.displaySnapshot().ThinkingMaxLen)
 			},
 			setFunc: func(v string) error {
 				n, err := strconv.Atoi(v)
@@ -16488,11 +16447,7 @@ func (e *Engine) configItems() []configItem {
 				if n < 0 {
 					return fmt.Errorf("value must be >= 0")
 				}
-				e.display.ThinkingMaxLen = n
-				if e.displaySaveFunc != nil {
-					return e.displaySaveFunc(nil, nil, &n, nil, nil)
-				}
-				return nil
+				return e.changeDisplay(nil, nil, &n, nil, nil)
 			},
 		},
 		{
@@ -16500,18 +16455,14 @@ func (e *Engine) configItems() []configItem {
 			desc:   "Whether tool progress messages are shown (true/false)",
 			descZh: "是否显示工具进度消息 (true/false)",
 			getFunc: func() string {
-				return fmt.Sprintf("%t", e.display.ToolMessages)
+				return fmt.Sprintf("%t", e.displaySnapshot().ToolMessages)
 			},
 			setFunc: func(v string) error {
 				b, err := strconv.ParseBool(v)
 				if err != nil {
 					return fmt.Errorf("invalid boolean: %s", v)
 				}
-				e.display.ToolMessages = b
-				if e.displaySaveFunc != nil {
-					return e.displaySaveFunc(nil, nil, nil, nil, &b)
-				}
-				return nil
+				return e.changeDisplay(nil, nil, nil, nil, &b)
 			},
 		},
 		{
@@ -16519,7 +16470,7 @@ func (e *Engine) configItems() []configItem {
 			desc:   "Max chars for tool use messages (0=no truncation)",
 			descZh: "工具消息最大长度 (0=不截断)",
 			getFunc: func() string {
-				return fmt.Sprintf("%d", e.display.ToolMaxLen)
+				return fmt.Sprintf("%d", e.displaySnapshot().ToolMaxLen)
 			},
 			setFunc: func(v string) error {
 				n, err := strconv.Atoi(v)
@@ -16529,11 +16480,7 @@ func (e *Engine) configItems() []configItem {
 				if n < 0 {
 					return fmt.Errorf("value must be >= 0")
 				}
-				e.display.ToolMaxLen = n
-				if e.displaySaveFunc != nil {
-					return e.displaySaveFunc(nil, nil, nil, &n, nil)
-				}
-				return nil
+				return e.changeDisplay(nil, nil, nil, &n, nil)
 			},
 		},
 	}

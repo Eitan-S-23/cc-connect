@@ -142,14 +142,34 @@ func (i *I18n) DetectAndSet(text string) {
 		return
 	}
 	i.detected = detected
-	saveFunc := i.saveFunc
 	i.mu.Unlock()
+}
 
-	if saveFunc != nil {
-		if err := saveFunc(detected); err != nil {
-			fmt.Printf("failed to save language: %v\n", err)
+func (l Language) Code() string {
+	if l == LangAuto {
+		return "auto"
+	}
+	return string(l)
+}
+
+// Selection preserves auto mode even after the current message was detected.
+func (i *I18n) Selection() Language {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	return i.lang
+}
+
+func (i *I18n) saveSelection(lang Language) error {
+	i.mu.RLock()
+	save := i.saveFunc
+	i.mu.RUnlock()
+	if save != nil {
+		if err := save(lang); err != nil {
+			return err
 		}
 	}
+	i.SetLang(lang)
+	return nil
 }
 
 func (i *I18n) currentLang() Language {

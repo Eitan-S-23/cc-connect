@@ -52,6 +52,7 @@ type providerSyncReceipt struct {
 
 type providerSyncTarget struct {
 	Node, Alias, Generation string
+	SenderAlias             string `json:",omitempty"`
 	State                   string
 	Results                 []providerSyncResult
 }
@@ -222,9 +223,11 @@ func (rm *RelayManager) applyProviderSyncReceiptGuarded(origin, generation strin
 }
 
 type providerSyncCapabilities struct {
-	Version    int  `json:"version"`
-	Authorized bool `json:"authorized"`
-	Push       bool `json:"push"`
+	SenderAlias string `json:"sender_alias,omitempty"`
+	Paused      bool   `json:"paused,omitempty"`
+	Version     int    `json:"version"`
+	Authorized  bool   `json:"authorized"`
+	Push        bool   `json:"push"`
 }
 
 func providerSyncPreviewFailure(err error) string {
@@ -262,7 +265,7 @@ func (rm *RelayManager) handleProviderSync(c *relaypeer.Connection, operation st
 	}
 	check := func() error { return nil }
 	if operation == "provider_sync_capabilities" {
-		return providerSyncCapabilities{Version: 2, Authorized: rm.peers.GuardProviderSync(c, peer.Generation, peer.PermissionVersion, check) == nil,
+		return providerSyncCapabilities{Version: 3, SenderAlias: peer.Alias, Paused: peer.Paused, Authorized: rm.peers.GuardProviderSync(c, peer.Generation, peer.PermissionVersion, check) == nil,
 			Push: rm.peers.GuardProviderPush(c, peer.Generation, peer.PermissionVersion, check) == nil}, nil
 	}
 	if err := guard(check); err != nil {
@@ -326,7 +329,11 @@ func (rm *RelayManager) prepareProviderSync(ctx context.Context, owner relaypeer
 			}
 			target := &batch.Targets[i]
 			peer, ok := rm.peers.Peer(target.Node)
-			if !ok || peer.Paused || !rm.peers.Online(target.Node) {
+			if peer.Paused {
+				target.State = "paused"
+				return
+			}
+			if !ok || !rm.peers.Online(target.Node) {
 				return
 			}
 			callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -334,8 +341,21 @@ func (rm *RelayManager) prepareProviderSync(ctx context.Context, owner relaypeer
 			var reply providerSyncTarget
 			var capability providerSyncCapabilities
 			capabilityErr := rm.peers.Call(callCtx, target.Node, "provider_sync_capabilities", providerSyncWire{ID: batch.ID, Generation: target.Generation}, &capability)
+			if capabilityErr == nil {
+				if relaypeer.ValidAlias(capability.SenderAlias) {
+					target.SenderAlias = capability.SenderAlias
+				}
+				if capability.Paused {
+					target.State = "paused"
+					return
+				}
+			}
 			if query.Mode != "" {
-				if capabilityErr != nil || capability.Version < 2 {
+				if capabilityErr != nil {
+					target.State = providerSyncPreviewFailure(capabilityErr)
+					return
+				}
+				if capability.Version < 2 {
 					target.State = "version_unsupported"
 					return
 				}

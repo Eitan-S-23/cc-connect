@@ -2,8 +2,10 @@ package core
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -103,6 +105,62 @@ func (ps *ProjectStateStore) WorkDirOverride() string {
 	return ps.state.WorkDirOverride
 }
 
+// A web edit of the configured default must supersede any older chat override.
+// Preserve unrelated workspace choices and restore the overrides if TOML saving fails.
+func (ps *ProjectStateStore) saveProjectDefaults(agent string, patch ProjectSettingsUpdate, save func() error) error {
+	if ps == nil || (patch.Mode == nil && patch.WorkDir == nil) {
+		return save()
+	}
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	previous := ps.state
+	clearMode := patch.Mode != nil && ps.state.AgentPreferences[agent][""].Mode != ""
+	clearDir := patch.WorkDir != nil && ps.state.WorkDirOverride != ""
+	if !clearMode && !clearDir {
+		return save()
+	}
+	if clearMode {
+		ps.updateAgentPreferencesLocked(agent, "", func(p *AgentPreferences) { p.Mode = "" })
+	}
+	if clearDir {
+		ps.state.WorkDirOverride = ""
+	}
+	if err := ps.saveLocked(); err != nil {
+		ps.state = previous
+		return err
+	}
+	if err := save(); err != nil {
+		ps.state = previous
+		return errors.Join(err, ps.saveLocked())
+	}
+	return nil
+}
+
+func (ps *ProjectStateStore) saveDirectory(workspace, dir string) error {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	prev := ps.state
+	if workspace == "" {
+		ps.state.WorkDirOverride = dir
+	} else {
+		dirs := maps.Clone(ps.state.WorkspaceDirOverrides)
+		if dir == "" {
+			delete(dirs, workspace)
+		} else {
+			if dirs == nil {
+				dirs = make(map[string]string)
+			}
+			dirs[workspace] = dir
+		}
+		ps.state.WorkspaceDirOverrides = dirs
+	}
+	if err := ps.saveLocked(); err != nil {
+		ps.state = prev
+		return err
+	}
+	return nil
+}
+
 func (ps *ProjectStateStore) SetWorkDirOverride(dir string) {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
@@ -178,8 +236,8 @@ func (ps *ProjectStateStore) ClearWorkDirOverride() {
 }
 
 func (ps *ProjectStateStore) Save() {
-	ps.mu.RLock()
-	defer ps.mu.RUnlock()
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
 	if err := ps.saveLocked(); err != nil {
 		slog.Error("project_state: failed to save", "path", ps.storePath, "error", err)
 	}

@@ -106,7 +106,7 @@ func (rm *RelayManager) handlePeerFiles(c *relaypeer.Connection, op string, req 
 			}
 		}
 		if workdir == "" {
-			workdir = e.baseWorkDir
+			workdir = e.configuredWorkDir()
 		}
 		if err = rm.files.PrepareInput(owner, req.ID, workdir); err != nil {
 			return nil, err

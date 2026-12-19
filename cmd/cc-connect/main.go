@@ -444,22 +444,8 @@ func main() {
 		startInitialRefreshIfReady(agent, providerWiring)
 		sessionFile := sessionStorePath(cfg.DataDir, proj.Name, effectiveWorkDir)
 
-		// Parse language setting
-		var lang core.Language
-		switch cfg.Language {
-		case "zh", "chinese":
-			lang = core.LangChinese
-		case "zh-TW", "zh_TW", "zhtw":
-			lang = core.LangTraditionalChinese
-		case "ja", "japanese":
-			lang = core.LangJapanese
-		case "es", "spanish":
-			lang = core.LangSpanish
-		case "en", "english":
-			lang = core.LangEnglish
-		default:
-			lang = core.LangAuto // auto-detect
-		}
+		projName := proj.Name
+		lang := core.NormalizeLanguageString(proj.EffectiveLanguage(cfg.Language))
 
 		engine := core.NewEngine(proj.Name, agent, platforms, sessionFile, lang)
 		engine.SetRestartValidator(func() error { return daemon.ValidateRestart(configPath) })
@@ -717,9 +703,7 @@ func main() {
 			}
 		}
 
-		engine.SetDisplaySaveFunc(func(mode *string, thinkingMessages *bool, thinkingMaxLen, toolMaxLen *int, toolMessages *bool) error {
-			return config.SaveDisplayConfig(mode, thinkingMessages, thinkingMaxLen, toolMaxLen, toolMessages)
-		})
+		wireProjectPreferences(engine, projName)
 
 		// Wire idle timeout
 		if cfg.IdleTimeoutMins != nil {
@@ -844,15 +828,7 @@ func main() {
 				Speed:        ttsEffective.Speed,
 				MaxTextLen:   ttsEffective.MaxTextLen,
 			}
-			initMode := ttsEffective.TTSMode
-			switch initMode {
-			case "always", "voice_only":
-			case "":
-				initMode = "voice_only"
-			default:
-				slog.Warn("tts: invalid tts_mode in config, falling back to voice_only", "tts_mode", initMode)
-				initMode = "voice_only"
-			}
+			initMode := proj.EffectiveTTSMode(cfg.TTS)
 			ttsCfg.SetTTSMode(initMode)
 			switch ttsEffective.Provider {
 			case "qwen":
@@ -934,22 +910,11 @@ func main() {
 			}
 			if ttsCfg.TTS != nil {
 				engine.SetTTSConfig(ttsCfg)
-				engine.SetTTSSaveFunc(func(mode string) error {
-					return config.SaveTTSMode(mode)
-				})
 				slog.Info("tts: enabled", "provider", ttsCfg.Provider, "voice", ttsCfg.Voice, "mode", initMode)
 			}
 		}
 
-		// Set up save callback for auto-detected language
-		if lang == core.LangAuto {
-			engine.SetLanguageSaveFunc(func(l core.Language) error {
-				return config.SaveLanguage(string(l))
-			})
-		}
-
 		// Set up save callbacks for provider management
-		projName := proj.Name
 		wireProviderTransfer(engine, projName)
 		wireProviderManage(engine, projName)
 		engine.SetProviderSaveFunc(func(providerName string) error {
@@ -1855,6 +1820,14 @@ func setupLogger(level string, w io.Writer) {
 	})))
 }
 
+func wireProjectPreferences(engine *core.Engine, project string) {
+	engine.SetLanguageSaveFunc(func(l core.Language) error { return config.SaveProjectLanguage(project, l.Code()) })
+	engine.SetDisplaySaveFunc(func(mode *string, thinking *bool, thinkingMax, toolMax *int, tool *bool) error {
+		return config.SaveProjectDisplay(project, mode, thinking, thinkingMax, toolMax, tool)
+	})
+	engine.SetTTSSaveFunc(func(mode string) error { return config.SaveProjectTTSMode(project, mode) })
+}
+
 // reloadConfig re-reads config.toml and applies hot-reloadable settings
 // (display, providers, commands) to the given engine.
 func reloadConfig(configPath, projName string, engine *core.Engine) (*core.ConfigReloadResult, error) {
@@ -1881,6 +1854,8 @@ func reloadConfig(configPath, projName string, engine *core.Engine) (*core.Confi
 	if proj == nil {
 		return nil, fmt.Errorf("project %q not found in config", projName)
 	}
+
+	engine.ReloadProjectPreferences(core.NormalizeLanguageString(proj.EffectiveLanguage(cfg.Language)), proj.EffectiveTTSMode(cfg.TTS))
 
 	// Reload display config (includes legacy quiet → display mapping)
 	mode, tm, tool, tmlen, toollen, showCtx, showFooter, hideAgentFooter := config.EffectiveDisplay(cfg, proj)

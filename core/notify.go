@@ -97,17 +97,27 @@ func (e *Engine) handleAuthenticatedCardNav(action, sessionKey, userID string) *
 		return nil
 	}
 	parts := strings.Fields(body)
-	if len(parts) > 0 && parts[0] == "/speed" {
+	if len(parts) > 0 && (parts[0] == "/speed" || parts[0] == "/lang") {
 		if userID == "" || (prefix != "act" && prefix != "nav") {
 			return nil
 		}
 		e.userRolesMu.RLock()
-		disabled, roles := e.disabledCmds["speed"], e.userRoles
+		command := strings.TrimPrefix(parts[0], "/")
+		disabled, roles := e.disabledCmds[command], e.userRoles
 		e.userRolesMu.RUnlock()
 		if roles != nil {
 			if role := roles.ResolveRole(userID); role != nil {
-				disabled = role.DisabledCmds["speed"]
+				disabled = role.DisabledCmds[command]
 			}
+		}
+		if command == "lang" {
+			if disabled {
+				return e.simpleCard(e.i18n.T(MsgCardTitleLanguage), "grey", e.i18n.Tf(MsgCommandDisabled, "/lang"))
+			}
+			if prefix == "act" {
+				return e.languageCardAction(strings.Join(parts[1:], " "))
+			}
+			return e.renderLangCard()
 		}
 		if disabled {
 			return e.simpleCard(e.i18n.T(MsgCardTitleSpeed), "grey", e.i18n.Tf(MsgCommandDisabled, "/speed"))

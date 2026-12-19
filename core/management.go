@@ -731,7 +731,7 @@ func (m *ManagementServer) handleProjectDetail(w http.ResponseWriter, r *http.Re
 		e.userRolesMu.RUnlock()
 
 		data["settings"] = map[string]any{
-			"language":          string(e.i18n.CurrentLang()),
+			"language":          e.i18n.Selection().Code(),
 			"admin_from":        adminFrom,
 			"disabled_commands": e.GetDisabledCommands(),
 		}
@@ -750,6 +750,9 @@ func (m *ManagementServer) handleProjectDetail(w http.ResponseWriter, r *http.Re
 		if m.getProjectConfig != nil {
 			if extra := m.getProjectConfig(name); extra != nil {
 				for k, v := range extra {
+					if k == "work_dir" && workDir != "" {
+						continue
+					}
 					data[k] = v
 				}
 			}
@@ -786,49 +789,22 @@ func (m *ManagementServer) handleProjectDetail(w http.ResponseWriter, r *http.Re
 			*body.WorkDir = workDir
 		}
 
-		if body.Language != nil {
-			switch *body.Language {
-			case "en":
-				e.i18n.SetLang(LangEnglish)
-			case "zh":
-				e.i18n.SetLang(LangChinese)
-			case "zh-TW":
-				e.i18n.SetLang(LangTraditionalChinese)
-			case "ja":
-				e.i18n.SetLang(LangJapanese)
-			case "es":
-				e.i18n.SetLang(LangSpanish)
-			}
-		}
-		if body.AdminFrom != nil {
-			e.SetAdminFrom(*body.AdminFrom)
-		}
-		if body.DisabledCommands != nil {
-			e.SetDisabledCommands(body.DisabledCommands)
-		}
-		if body.WorkDir != nil {
-			if switcher, ok := e.agent.(WorkDirSwitcher); ok {
-				switcher.SetWorkDir(*body.WorkDir)
-			}
-		}
+		e.settingsMu.Lock()
+		defer e.settingsMu.Unlock()
 		if body.Mode != nil {
-			if switcher, ok := e.agent.(ModeSwitcher); ok {
-				switcher.SetMode(*body.Mode)
+			e.agentPreferencesMu.Lock()
+			defer e.agentPreferencesMu.Unlock()
+		}
+		var lang Language
+		if body.Language != nil {
+			var valid bool
+			lang, valid = parseLanguageSelection(*body.Language)
+			if !valid && *body.Language != "" {
+				mgmtError(w, http.StatusBadRequest, "invalid language")
+				return
 			}
+			*body.Language = lang.Code()
 		}
-		if body.ShowContextIndicator != nil {
-			e.SetShowContextIndicator(*body.ShowContextIndicator)
-		}
-		if body.ShowWorkdirIndicator != nil {
-			e.SetShowWorkdirIndicator(*body.ShowWorkdirIndicator)
-		}
-		if body.ReplyFooter != nil {
-			e.SetReplyFooterEnabled(*body.ReplyFooter)
-		}
-		if body.InjectSender != nil {
-			e.SetInjectSender(*body.InjectSender)
-		}
-
 		restartRequired := false
 		if body.AgentType != nil && *body.AgentType != e.agent.Name() {
 			registered := ListRegisteredAgents()
@@ -860,9 +836,47 @@ func (m *ManagementServer) handleProjectDetail(w http.ResponseWriter, r *http.Re
 				InjectSender:         body.InjectSender,
 				PlatformAllowFrom:    body.PlatformAllowFrom,
 			}
-			if err := m.saveProjectSettings(name, patch); err != nil {
-				slog.Warn("management: failed to persist project settings", "project", name, "error", err)
+			agentName := e.agent.Name()
+			if patch.AgentType != nil {
+				agentName = *patch.AgentType
 			}
+			if err := e.projectState.saveProjectDefaults(agentName, patch, func() error { return m.saveProjectSettings(name, patch) }); err != nil {
+				slog.Warn("management: failed to persist project settings", "project", name, "error", err)
+				mgmtError(w, http.StatusInternalServerError, e.i18n.T(MsgAgentPreferencesSaveFailed))
+				return
+			}
+		}
+		if body.Language != nil {
+			e.i18n.SetLang(lang)
+		}
+		if body.AdminFrom != nil {
+			e.SetAdminFrom(*body.AdminFrom)
+		}
+		if body.DisabledCommands != nil {
+			e.SetDisabledCommands(body.DisabledCommands)
+		}
+		if body.WorkDir != nil {
+			e.SetBaseWorkDir(*body.WorkDir)
+			if switcher, ok := e.agent.(WorkDirSwitcher); ok {
+				switcher.SetWorkDir(*body.WorkDir)
+			}
+		}
+		if body.Mode != nil && !restartRequired {
+			if switcher, ok := e.agent.(ModeSwitcher); ok {
+				switcher.SetMode(*body.Mode)
+			}
+		}
+		if body.ShowContextIndicator != nil {
+			e.SetShowContextIndicator(*body.ShowContextIndicator)
+		}
+		if body.ShowWorkdirIndicator != nil {
+			e.SetShowWorkdirIndicator(*body.ShowWorkdirIndicator)
+		}
+		if body.ReplyFooter != nil {
+			e.SetReplyFooterEnabled(*body.ReplyFooter)
+		}
+		if body.InjectSender != nil {
+			e.SetInjectSender(*body.InjectSender)
 		}
 
 		resp := map[string]any{"message": "settings updated"}
@@ -1213,16 +1227,18 @@ func (m *ManagementServer) handleProjectProviders(w http.ResponseWriter, r *http
 			action = parts[1]
 		}
 		if action == "activate" && r.Method == http.MethodPost {
-			if !ps.SetActiveProvider(provName) {
+			selected, err := e.selectProvider(ps, provName, true)
+			if err != nil {
+				mgmtError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			if !selected {
 				mgmtError(w, http.StatusNotFound, fmt.Sprintf("provider not found: %s", provName))
 				return
 			}
 			// A project default change must preserve chat-specific provider pins.
 			if _, keepsThreads := ps.(ThreadProviderSwitcher); !keepsThreads {
 				e.resetAllSessions()
-			}
-			if e.providerSaveFunc != nil {
-				_ = e.providerSaveFunc(provName)
 			}
 			mgmtJSON(w, http.StatusOK, map[string]any{
 				"active_provider": provName,
@@ -1250,9 +1266,9 @@ func (m *ManagementServer) handleProjectProviders(w http.ResponseWriter, r *http
 				mgmtError(w, http.StatusNotFound, fmt.Sprintf("provider not found: %s", provName))
 				return
 			}
-			ps.SetProviders(remaining)
-			if e.providerRemoveSaveFunc != nil {
-				_ = e.providerRemoveSaveFunc(provName)
+			if err := e.removeProvider(ps, provName, remaining); err != nil {
+				mgmtError(w, http.StatusInternalServerError, e.i18n.T(MsgAgentPreferencesSaveFailed))
+				return
 			}
 			mgmtOK(w, "provider removed")
 			return
@@ -1308,11 +1324,9 @@ func (m *ManagementServer) handleProjectProviders(w http.ResponseWriter, r *http
 			Thinking: body.Thinking,
 			Env:      body.Env,
 		}
-		providers := ps.ListProviders()
-		providers = append(providers, prov)
-		ps.SetProviders(providers)
-		if e.providerAddSaveFunc != nil {
-			_ = e.providerAddSaveFunc(prov)
+		if err := e.addProvider(ps, prov); err != nil {
+			mgmtError(w, http.StatusInternalServerError, e.i18n.T(MsgAgentPreferencesSaveFailed))
+			return
 		}
 		mgmtJSON(w, http.StatusOK, map[string]any{
 			"name":    body.Name,
@@ -1481,6 +1495,8 @@ func (m *ManagementServer) handleProjectHeartbeat(w http.ResponseWriter, r *http
 		}
 		if m.heartbeatScheduler.Pause(projName) {
 			mgmtOK(w, "heartbeat paused")
+		} else if m.heartbeatScheduler.Status(projName) != nil {
+			mgmtError(w, http.StatusInternalServerError, "failed to save heartbeat settings")
 		} else {
 			mgmtError(w, http.StatusNotFound, "heartbeat not found for project")
 		}
@@ -1492,6 +1508,8 @@ func (m *ManagementServer) handleProjectHeartbeat(w http.ResponseWriter, r *http
 		}
 		if m.heartbeatScheduler.Resume(projName) {
 			mgmtOK(w, "heartbeat resumed")
+		} else if m.heartbeatScheduler.Status(projName) != nil {
+			mgmtError(w, http.StatusInternalServerError, "failed to save heartbeat settings")
 		} else {
 			mgmtError(w, http.StatusNotFound, "heartbeat not found for project")
 		}
@@ -1528,6 +1546,8 @@ func (m *ManagementServer) handleProjectHeartbeat(w http.ResponseWriter, r *http
 				"interval_mins": body.Minutes,
 				"message":       "interval updated",
 			})
+		} else if m.heartbeatScheduler.Status(projName) != nil {
+			mgmtError(w, http.StatusInternalServerError, "failed to save heartbeat settings")
 		} else {
 			mgmtError(w, http.StatusNotFound, "heartbeat not found for project")
 		}

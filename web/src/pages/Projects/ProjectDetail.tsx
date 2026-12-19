@@ -6,7 +6,7 @@ import {
   Trash2, Plus, Check, Clock, ExternalLink, Link2,
 } from 'lucide-react';
 import { Card, Badge, Button, Input, Modal, EmptyState } from '@/components/ui';
-import { getProject, updateProject, deleteProject, listAgentTypes, type ProjectDetail as ProjectDetailType } from '@/api/projects';
+import { getProject, updateProject, deleteProject, listAgentTypes, type ProjectDetail as ProjectDetailType, type ProjectSettingsUpdate } from '@/api/projects';
 import { listProviders, addProvider, removeProvider, activateProvider, type Provider, listGlobalProviders, type GlobalProvider, saveProviderRefs } from '@/api/providers';
 import { getHeartbeat, pauseHeartbeat, resumeHeartbeat, triggerHeartbeat, setHeartbeatInterval, type HeartbeatStatus } from '@/api/heartbeat';
 import { restartSystem } from '@/api/status';
@@ -207,23 +207,30 @@ export default function ProjectDetail() {
   }, [fetchAll]);
 
   const handleSaveSettings = async () => {
-    if (!name) return;
+    if (!name || !project) return;
+    const patch: ProjectSettingsUpdate = {};
+    if (language !== (project.settings?.language || '')) patch.language = language;
+    if (adminFrom !== (project.settings?.admin_from || '')) patch.admin_from = adminFrom;
+    if (disabledCmds !== (project.settings?.disabled_commands?.join(', ') || '')) {
+      patch.disabled_commands = disabledCmds.split(',').map(s => s.trim()).filter(Boolean);
+    }
+    if (workDir !== (project.work_dir || '')) patch.work_dir = workDir;
+    if (agentMode !== (project.agent_mode || 'default')) patch.mode = agentMode;
+    if (selectedAgentType !== project.agent_type) patch.agent_type = selectedAgentType;
+    if (showCtxIndicator !== (project.show_context_indicator !== false)) patch.show_context_indicator = showCtxIndicator;
+    if (showWorkdirIndicator !== (project.show_workdir_indicator !== false)) patch.show_workdir_indicator = showWorkdirIndicator;
+    if (replyFooter !== (project.reply_footer !== false)) patch.reply_footer = replyFooter;
+    if (injectSender !== (project.inject_sender === true)) patch.inject_sender = injectSender;
+    const changed: Record<string, string> = {};
+    for (const pc of project.platform_configs ?? []) {
+      const next = platformAllowFrom[pc.type];
+      if (next !== undefined && next !== (pc.allow_from ?? '')) changed[pc.type] = next;
+    }
+    if (Object.keys(changed).length) patch.platform_allow_from = changed;
+    if (!Object.keys(patch).length) return;
     setSaving(true);
     try {
-      const agentTypeChanged = project && selectedAgentType !== project.agent_type;
-      const res = await updateProject(name, {
-        language,
-        admin_from: adminFrom,
-        disabled_commands: disabledCmds.split(',').map(s => s.trim()).filter(Boolean),
-        work_dir: workDir,
-        mode: agentMode,
-        ...(agentTypeChanged ? { agent_type: selectedAgentType } : {}),
-        show_context_indicator: showCtxIndicator,
-        show_workdir_indicator: showWorkdirIndicator,
-        reply_footer: replyFooter,
-        inject_sender: injectSender,
-        platform_allow_from: platformAllowFrom,
-      });
+      const res = await updateProject(name, patch);
       if (res && (res as any).restart_required) {
         setShowRestartModal(true);
         return;
@@ -615,7 +622,7 @@ export default function ProjectDetail() {
                 <div className={cn('w-4 h-4 bg-white rounded-full transition-transform mx-1', injectSender ? 'translate-x-4' : 'translate-x-0')} />
               </button>
             </div>
-            <Input label={t('projects.language')} value={language} onChange={(e) => setLanguage(e.target.value)} placeholder="en, zh, ja..." />
+            <Input label={t('projects.language')} value={language} onChange={(e) => setLanguage(e.target.value)} placeholder="auto, en, zh, zh-TW, ja, es" />
             <Input label={t('projects.adminFrom')} value={adminFrom} onChange={(e) => setAdminFrom(e.target.value)} placeholder="user1,user2 or *" />
             <Input label={t('projects.disabledCommands')} value={disabledCmds} onChange={(e) => setDisabledCmds(e.target.value)} placeholder="restart, upgrade, cron" />
           </div>

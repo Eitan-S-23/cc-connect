@@ -175,7 +175,7 @@ func (e *Engine) providerSyncCard(batch providerSyncBatch, formID string, page i
 	}
 	for _, target := range batch.Targets {
 		if target.State == "permission_required" {
-			cb.Note(e.i18n.Tf("provider_sync_permission_help", target.Alias, e.relayManager.peers.Alias()))
+			cb.Note(e.providerGrantHelp(target, false))
 		}
 	}
 	command := "sync-status"
