@@ -92,3 +92,40 @@ jobs:
         env:
           RELAY_DEMO_EXPORT: '1'
         run: bash .github/ci-command.sh relay-demo-fixtures go test -tags 'goolm,no_web' -v -count=1 -timeout 60s ./core -run '^TestRelayDemoExportsNativeCardFixtures$'
+
+  windows-codex-sandbox:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: ${{ github.workspace }}
+    env:
+      PROJECT_TOOL_CACHE: ${{ github.workspace }}\.cache\toolchains
+      GOCACHE: ${{ github.workspace }}\.cache\go-build
+      GOMODCACHE: ${{ github.workspace }}\.cache\go-mod
+      GOTMPDIR: ${{ github.workspace }}\.cache\tmp
+      TEMP: ${{ github.workspace }}\.cache\tmp
+      TMP: ${{ github.workspace }}\.cache\tmp
+      GOFLAGS: -mod=readonly
+      GOWORK: 'off'
+      npm_config_cache: ${{ github.workspace }}\.cache\npm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20.20.2
+      - name: Prepare project-local test outputs
+        run: New-Item -ItemType Directory -Force -Path $env:PROJECT_TOOL_CACHE, $env:GOCACHE, $env:GOMODCACHE, $env:GOTMPDIR, $env:npm_config_cache | Out-Null
+      - name: Install the report-matched Codex CLI
+        run: npm install --prefix "$env:PROJECT_TOOL_CACHE\codex" --no-audit --no-fund @openai/codex@0.177.3
+      - name: Verify the real Windows sandbox contract
+        run: |
+          $binary = Get-ChildItem -LiteralPath "$env:PROJECT_TOOL_CACHE\codex" -Filter codex.exe -File -Recurse | Select-Object -First 1
+          if ($null -eq $binary) { throw 'Pinned Codex package did not contain codex.exe' }
+          $env:CC_TEST_CODEX_BIN = $binary.FullName
+          go test -count=1 -timeout 3m -v ./agent/codex -run '^TestRelayCodexRealSandbox$'

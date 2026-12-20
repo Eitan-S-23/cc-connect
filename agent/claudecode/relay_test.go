@@ -30,7 +30,7 @@ func TestRelayClaudeFullAccessUsesIndependentAdapter(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := clone.(*Agent)
-	if b == a || b.mode != "bypassPermissions" || a.mode != "plan" || b.providerProxy != nil {
+	if b == a || b.mode != "plan" || a.mode != "plan" || b.providerProxy != nil {
 		t.Fatal("daily execution state reused")
 	}
 	b.providers[0].Env["X"] = "changed"
@@ -39,5 +39,17 @@ func TestRelayClaudeFullAccessUsesIndependentAdapter(t *testing.T) {
 	}
 	if err := b.Stop(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRelayClaudeRootDefaultModeDoesNotEnableBypassPermissions(t *testing.T) {
+	a := &Agent{mode: "default"}
+	clone, err := a.NewRelayExecutionAgent(core.RelayFullAccess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := clone.(*Agent)
+	if b.mode != "default" || b.mode == "bypassPermissions" {
+		t.Fatalf("root relay changed default permission mode: %q", b.mode)
 	}
 }

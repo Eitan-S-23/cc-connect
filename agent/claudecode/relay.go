@@ -57,7 +57,7 @@ func (a *Agent) NewRelayExecutionAgent(preset string) (core.Agent, error) {
 	}
 	spawn := a.spawnOpts
 	spawn.EnvAllowlist = slices.Clone(spawn.EnvAllowlist)
-	return &Agent{relayClone: true, workDir: a.workDir, cmd: a.cmd, configEnv: slices.Clone(a.configEnv), model: a.model, reasoningEffort: a.reasoningEffort, mode: "bypassPermissions",
+	return &Agent{relayClone: true, workDir: a.workDir, cmd: a.cmd, configEnv: slices.Clone(a.configEnv), model: a.model, reasoningEffort: a.reasoningEffort, mode: a.mode,
 		allowedTools: slices.Clone(a.allowedTools), disallowedTools: slices.Clone(a.disallowedTools), maxContextTokens: a.maxContextTokens, providers: providers, activeIdx: a.activeIdx, sessionEnv: slices.Clone(a.sessionEnv),
 		routerURL: a.routerURL, routerAPIKey: a.routerAPIKey, systemPrompt: a.systemPrompt, pluginDirs: slices.Clone(a.pluginDirs), appendSystemPrompt: a.appendSystemPrompt, lang: a.lang, platformPrompt: a.platformPrompt, ccDataDir: a.ccDataDir, spawnOpts: spawn}, nil
 }

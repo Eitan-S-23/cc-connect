@@ -163,6 +163,9 @@ func (rm *RelayManager) BoundTargets(project, session string) ([]string, error) 
 
 func (rm *RelayManager) fileTargetError(project, session, target string) error {
 	names, _ := rm.BoundTargets(project, session)
+	if slices.Contains(names, target) && !strings.Contains(target, "@") {
+		return fmt.Errorf("relay: target %q is bound locally; shared-file APIs require a remote project@instance target", target)
+	}
 	if len(names) == 0 {
 		return fmt.Errorf("relay: target %q is not bound in this chat; use /relay project bindings to request a binding", target)
 	}

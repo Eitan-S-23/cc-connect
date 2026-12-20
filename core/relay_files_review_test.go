@@ -33,6 +33,17 @@ func TestRelayFileAPIReportsFieldsAndOnlyCurrentChatTargets(t *testing.T) {
 	if w.Code != 400 || !strings.Contains(w.Body.String(), "b@right") {
 		t.Fatal(w.Code, w.Body.String())
 	}
+	if err := left.rm.updateLive(func(state *relayLiveState) error {
+		key := relaySourceKey("b", "test:b-chat:admin")
+		state.Links[key] = map[string]relayLiveLink{"local-target": {Source: relayInbox{Platform: "test", SessionKey: "test:b-chat:admin", UserID: "admin"}}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w = call(`{"operation":"share_capabilities","project":"b","session_key":"test:b-chat:admin","target":"local-target"}`)
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "bound locally") || !strings.Contains(w.Body.String(), "remote project@instance") {
+		t.Fatal(w.Code, w.Body.String())
+	}
 	w = call(`{"operation":"targets","project":"b","session_key":"test:unrelated:admin"}`)
 	if w.Code != 200 || strings.Contains(w.Body.String(), "b@right") {
 		t.Fatal(w.Code, w.Body.String())

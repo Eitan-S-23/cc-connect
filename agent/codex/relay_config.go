@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/BurntSushi/toml"
 )
@@ -67,6 +68,13 @@ func (a *Agent) prepareRelayHome(original string) error {
 	}
 	config := map[string]any{"cli_auth_credentials_store": "file", "disable_response_storage": true, "features": map[string]any{"apps": false, "multi_agent": false}}
 	config["sandbox_workspace_write"] = map[string]any{"writable_roots": []string{}, "network_access": false, "exclude_tmpdir_env_var": true, "exclude_slash_tmp": true}
+	if runtime.GOOS == "windows" {
+		windowsConfig, configErr := relayWindowsSandboxConfig(old)
+		if configErr != nil {
+			return configErr
+		}
+		config["windows"] = windowsConfig
+	}
 	for _, key := range []string{"model_provider", "model_providers", "openai_base_url", "model"} {
 		if value, ok := old[key]; ok {
 			config[key] = value
@@ -90,4 +98,52 @@ func (a *Agent) prepareRelayHome(original string) error {
 	a.relayRoot, a.relayDirectory = root, dir
 	failed = false
 	return nil
+}
+
+func relayWindowsSandboxConfig(original map[string]any) (map[string]any, error) {
+	sandbox := "unelevated"
+	windows, _ := original["windows"].(map[string]any)
+	allowedModes, hasAllowedModes := windows["allowed_sandbox_implementations"]
+	allowUnelevated, allowElevated := false, false
+	if hasAllowedModes {
+		values, ok := allowedModes.([]any)
+		if !ok {
+			return nil, errors.New("codex: invalid Windows sandbox allowlist for isolated relay")
+		}
+		for _, item := range values {
+			value, ok := item.(string)
+			if !ok {
+				return nil, errors.New("codex: invalid Windows sandbox allowlist for isolated relay")
+			}
+			switch value {
+			case "unelevated":
+				allowUnelevated = true
+			case "elevated":
+				allowElevated = true
+			}
+		}
+	}
+	if configured, ok := windows["sandbox"]; ok {
+		value, ok := configured.(string)
+		if !ok || value != "elevated" && value != "unelevated" {
+			return nil, errors.New("codex: unsupported Windows sandbox selection for isolated relay")
+		}
+		sandbox = value
+	} else if hasAllowedModes {
+		switch {
+		case allowUnelevated:
+		case allowElevated:
+			sandbox = "elevated"
+		default:
+			return nil, errors.New("codex: no supported Windows sandbox backend is allowed for isolated relay")
+		}
+	}
+	if hasAllowedModes && (sandbox == "unelevated" && !allowUnelevated || sandbox == "elevated" && !allowElevated) {
+		return nil, errors.New("codex: configured Windows sandbox is not allowed for isolated relay")
+	}
+	result := map[string]any{"sandbox": sandbox}
+	if hasAllowedModes {
+		result["allowed_sandbox_implementations"] = allowedModes
+	}
+	return result, nil
 }
