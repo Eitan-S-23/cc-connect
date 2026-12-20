@@ -271,6 +271,7 @@ type RelayRequest struct {
 	Limit           string `json:"limit,omitempty"`
 	Async           bool   `json:"async,omitempty"`
 	composeID       string
+	queueWake       bool
 	expectedBinding string
 	parentTask      string
 	From            string   `json:"from"`        // source project name

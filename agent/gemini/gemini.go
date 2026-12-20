@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/chenhg5/cc-connect/agent/internal/skillroots"
 	"github.com/chenhg5/cc-connect/core"
 )
 
@@ -303,6 +304,12 @@ func (a *Agent) CommandDirs() []string {
 }
 
 // ── SkillProvider implementation ──────────────────────────────
+
+func (a *Agent) ManagedSkillDir(_ string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return skillroots.NativeDir("", ".gemini", a.configEnv, a.providerEnvLocked(), a.sessionEnv)
+}
 
 func (a *Agent) SkillDirs() []string {
 	absDir, err := filepath.Abs(a.workDir)

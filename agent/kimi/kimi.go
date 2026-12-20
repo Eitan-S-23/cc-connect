@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/chenhg5/cc-connect/agent/internal/skillroots"
 	"github.com/chenhg5/cc-connect/core"
 )
 
@@ -231,6 +232,12 @@ func (a *Agent) PermissionModes() []core.PermissionModeInfo {
 }
 
 // ── SkillProvider implementation ──────────────────────────────
+
+func (a *Agent) ManagedSkillDir(_ string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return skillroots.NativeDir("", ".kimi", a.configEnv, a.providerEnvLocked(), a.sessionEnv)
+}
 
 func (a *Agent) SkillDirs() []string {
 	absDir, err := filepath.Abs(a.workDir)

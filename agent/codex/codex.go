@@ -771,6 +771,38 @@ func (a *Agent) WorkspaceAgentOptions() map[string]any {
 
 // ── SkillProvider implementation ──────────────────────────────
 
+func (a *Agent) ManagedSkillDir(provider string) string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.backend == "app_server" && normalizeAppServerURL(a.appServerURL) != "stdio://" {
+		return ""
+	}
+	if a.codexHome != "" {
+		if !filepath.IsAbs(a.codexHome) || filepath.Clean(a.codexHome) == filepath.Clean(a.workDir) {
+			return ""
+		}
+		return filepath.Join(a.codexHome, "skills")
+	}
+	index := a.activeIdx
+	if provider != "" {
+		index = -1
+		for i, p := range a.providers {
+			if p.Name == provider {
+				index = i
+				break
+			}
+		}
+		if index < 0 {
+			return ""
+		}
+	}
+	var env []string
+	if index >= 0 && index < len(a.providers) {
+		env = providerEnv(a.providers[index])
+	}
+	return skillroots.NativeDir("CODEX_HOME", ".codex", a.configEnv, env, a.sessionEnv)
+}
+
 func (a *Agent) SkillDirs() []string {
 	a.mu.RLock()
 	workDir := a.workDir

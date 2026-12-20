@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/chenhg5/cc-connect/agent/internal/skillroots"
 	"github.com/chenhg5/cc-connect/core"
 )
 
@@ -312,6 +313,12 @@ func (a *Agent) GetSessionHistory(ctx context.Context, sessionID string, limit i
 }
 
 // ── SkillProvider ────────────────────────────────────────────
+
+func (a *Agent) ManagedSkillDir(_ string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return skillroots.NativeDir("PI_CODING_AGENT_DIR", ".pi/agent", a.configEnv, a.sessionEnv)
+}
 
 func (a *Agent) SkillDirs() []string {
 	absDir, err := filepath.Abs(a.workDir)

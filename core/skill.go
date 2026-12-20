@@ -11,6 +11,7 @@ import (
 
 // Skill represents an agent skill discovered from a SKILL.md file.
 type Skill struct {
+	managed     bool
 	Name        string // skill name (= subdirectory name)
 	DisplayName string // optional display name from frontmatter
 	Description string // from frontmatter or first line of content
@@ -24,7 +25,8 @@ type SkillRegistry struct {
 	mu   sync.RWMutex
 	dirs []string
 	// cached results; nil means not yet scanned
-	cache []*Skill
+	cache   []*Skill
+	bundled bool
 }
 
 func NewSkillRegistry() *SkillRegistry {
@@ -80,6 +82,31 @@ func (r *SkillRegistry) ListAll() []*Skill {
 	for _, dir := range r.dirs {
 		result = append(result, discoverSkillsInDir(dir, seen)...)
 	}
+	if r.bundled {
+		for _, skill := range bridgeSkills {
+			// Explicit chat invocations also work on agents without shell tools.
+			// An unmanaged same-name skill keeps its original name and content.
+			guide, err := SkillGuide(skill.Name, "")
+			if err != nil {
+				continue
+			}
+			for _, entry := range result {
+				if !strings.EqualFold(entry.Name, skill.Name) {
+					continue
+				}
+				if entry.managed {
+					entry.Prompt = guide
+				} else {
+					skill.Name += "-builtin"
+				}
+				break
+			}
+			if !seen[skill.Name] {
+				skill.Source, skill.Prompt = "embedded", guide
+				result = append(result, &skill)
+			}
+		}
+	}
 
 	r.cache = result
 	return result
@@ -125,6 +152,7 @@ func discoverSkillsInDir(scanRoot string, seen map[string]bool) []*Skill {
 		if skill == nil {
 			continue
 		}
+		skill.managed = unmodifiedSkill(data)
 
 		seen[strings.ToLower(skillName)] = true
 		result = append(result, skill)

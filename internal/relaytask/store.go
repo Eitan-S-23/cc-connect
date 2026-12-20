@@ -39,7 +39,8 @@ type Route struct {
 	SupervisorID string `json:"supervisor_id,omitempty"`
 	Depth        int    `json:"depth,omitempty"`
 	ComposeID    string `json:"compose_id,omitempty"`
-	Project      string `json:"project,omitempty"` // Actual local project; never transmitted.
+	QueueWake    bool   `json:"queue_wake,omitempty"` // Agent-enqueued, not a card submission.
+	Project      string `json:"project,omitempty"`    // Actual local project; never transmitted.
 	Platform     string `json:"platform"`
 	Session      string `json:"session"`
 	User         string `json:"user"`

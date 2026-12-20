@@ -46,6 +46,26 @@ func TestCUJ_Relay1_PrivateBindingStreamsInTargetAndReturnsResult(t *testing.T) 
 	runLivePrivateJourney(t)
 }
 
+func TestCUJ_Relay5_EmbeddedGuideAndOneTimeHint(t *testing.T) {
+	f := newLiveFixture(t)
+	f.b.EnableManagedSkills(NewManagedSkills("test"))
+	f.command(f.b, f.pb, "b-chat", "/skills")
+	liveWait(t, func() bool { return strings.Contains(strings.Join(f.pb.getSent(), " "), "cc-connect-relay") })
+	s := f.b.sessions.GetOrCreateActive("test:b-chat:admin")
+	for i, msg := range []string{"hello", "hello again"} {
+		go f.command(f.b, f.pb, "b-chat", msg)
+		got := liveAwaitPrompt(t, f.as)
+		if !strings.Contains(got, msg) || strings.Contains(got, bridgeHint) != (i == 0) {
+			t.Fatal(got)
+		}
+		f.as.events <- Event{Type: EventResult, Content: "checked " + msg, Done: true}
+		liveWait(t, func() bool { return !s.Busy() && strings.Contains(strings.Join(f.pb.getSent(), " "), "checked "+msg) })
+	}
+	if strings.Contains(fmt.Sprint(s.GetHistory(8)), bridgeHint) {
+		t.Fatal("guide leaked into user history")
+	}
+}
+
 func TestCUJ_Relay2_FirstInviteConfiguresCloudStudioAndDeliversFile(t *testing.T) {
 	runPeerFirstInviteJourney(t)
 }

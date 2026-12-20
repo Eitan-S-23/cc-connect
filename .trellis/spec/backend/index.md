@@ -10,6 +10,8 @@ describe contracts, not permission to build, install, restart or write elsewhere
 
 - [Live delegation](relay-live.md): global switch, private inbox routing,
   atomic idle admission and normal conversation output.
+- [Managed bridge skills](managed-skills.md): native installation, embedded
+  guidance and chat-scoped queue receipts for delegated follow-ups.
 - [Managed collaboration](relay-management.md): directed approval batches,
   recovery checkpoints, task isolation and native form navigation.
 - [File review](relay-file-review.md): scoped discovery, stdout/range reads,

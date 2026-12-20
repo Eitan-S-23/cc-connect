@@ -489,10 +489,11 @@ type Engine struct {
 	timerScheduler     *TimerScheduler
 	heartbeatScheduler *HeartbeatScheduler
 
-	commands *CommandRegistry
-	skills   *SkillRegistry
-	aliases  map[string]string // trigger → command (e.g. "帮助" → "/help")
-	aliasMu  sync.RWMutex
+	commands      *CommandRegistry
+	skills        *SkillRegistry
+	managedSkills *ManagedSkills
+	aliases       map[string]string // trigger → command (e.g. "帮助" → "/help")
+	aliasMu       sync.RWMutex
 
 	aliasSaveAddFunc func(name, command string) error
 	aliasSaveDelFunc func(name string) error
@@ -643,10 +644,11 @@ type queuedMessage struct {
 
 // interactiveState tracks a running interactive agent session and its permission state.
 type interactiveState struct {
-	relayDepth   int
-	activeSetup  *relaySetupDelivery
-	agentSession AgentSession
-	startError   error // startup failure retained for the user-facing receipt
+	skillHintSent bool
+	relayDepth    int
+	activeSetup   *relaySetupDelivery
+	agentSession  AgentSession
+	startError    error // startup failure retained for the user-facing receipt
 	// busySession is the core.Session whose busy lock guards the in-flight
 	// turn. Set by getOrCreateInteractiveStateWith so /stop can release the
 	// lock after tearing the turn down (#1830).
@@ -4379,6 +4381,7 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 		sessions.Save()
 	}
 	promptContent := e.buildSenderPrompt(msg.Content, msg.UserID, msg.UserName, msg.Platform, msg.SessionKey, msg.ChannelKey)
+	promptContent = e.withSkillHint(state, msg, promptContent)
 	promptContent = session.withRecoveryContext(promptContent)
 
 	sendStart := time.Now()
@@ -4668,6 +4671,7 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 			envVars = append(envVars, "CC_DATA_DIR="+e.dataDir)
 		}
 		if exePath, err := os.Executable(); err == nil {
+			envVars = append(envVars, "CC_CONNECT_BIN="+exePath)
 			binDir := filepath.Dir(exePath)
 			if curPath := os.Getenv("PATH"); curPath != "" {
 				envVars = append(envVars, "PATH="+binDir+string(filepath.ListSeparator)+curPath)
@@ -4712,6 +4716,9 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 		restoreActiveProviderFromSession(agent, session)
 	}
 	preserveConversation = preserveConversation || pinned
+	if e.managedSkills != nil && !strings.HasPrefix(sessionKey, "relay-execution:") {
+		e.managedSkills.ensure(agent, session.GetActiveProvider(), false)
+	}
 
 	// Resume only when we have a concrete saved agent session ID. If the session
 	// is unbound, force a fresh start instead of attaching to whichever CLI

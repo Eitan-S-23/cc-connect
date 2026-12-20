@@ -30,6 +30,8 @@ func runRelay(args []string) {
 		runRelayTask(args[0], args[1:])
 	case "send":
 		runRelaySend(args[1:])
+	case "queue":
+		runRelayQueue(args[1:])
 	case "--help", "-h", "help":
 		printRelayUsage()
 	default:
@@ -94,6 +96,7 @@ Commands:
   ask       Ask the source agent: ask TASK_ID "question"
   answer    Answer the current question: answer TASK_ID QUESTION_ID "answer"
   steer     Supplement an active worker: steer TASK_ID "text"
+  queue     Queue follow-ups or manage the current conversation's queue
   stop-tree Stop the specified task and its descendants
   reassign  Reassign a failed task: reassign TASK_ID NEW_TARGET "remaining work"
   received  Read the complete task and input manifest received in this chat

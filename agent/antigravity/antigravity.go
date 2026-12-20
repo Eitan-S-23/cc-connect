@@ -351,6 +351,16 @@ func (a *Agent) CommandDirs() []string {
 	return dirs
 }
 
+func (a *Agent) ManagedSkillDir(_ string) string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	home, err := a.homeDirLocked()
+	if err != nil || !filepath.IsAbs(home) {
+		return ""
+	}
+	return filepath.Join(home, ".gemini", "skills")
+}
+
 func (a *Agent) SkillDirs() []string {
 	a.mu.RLock()
 	workDir := a.workDir

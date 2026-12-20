@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/chenhg5/cc-connect/agent/internal/skillroots"
 	"github.com/chenhg5/cc-connect/core"
 )
 
@@ -151,6 +152,12 @@ func (a *Agent) PermissionModes() []core.PermissionModeInfo {
 }
 
 // ── SkillProvider ────────────────────────────────────────────
+
+func (a *Agent) ManagedSkillDir(_ string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return skillroots.NativeDir("", ".claude", a.configEnv, a.sessionEnv)
+}
 
 func (a *Agent) SkillDirs() []string {
 	workDir := a.GetWorkDir()

@@ -16,6 +16,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/chenhg5/cc-connect/agent/internal/skillroots"
 	"github.com/chenhg5/cc-connect/core"
 )
 
@@ -254,6 +255,12 @@ func (a *Agent) DeleteSession(_ context.Context, sessionID string) error {
 func (a *Agent) Stop() error { return nil }
 
 // ── SkillProvider implementation ──────────────────────────────
+
+func (a *Agent) ManagedSkillDir(_ string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return skillroots.NativeDir("", ".cursor", a.configEnv, a.providerEnvLocked(), a.sessionEnv)
+}
 
 func (a *Agent) SkillDirs() []string {
 	workDir := a.GetWorkDir()

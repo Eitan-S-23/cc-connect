@@ -14,6 +14,25 @@ import (
 // Use the same environment precedence as StartSession without starting its
 // provider proxy or reading credentials into a different project's store.
 func (a *Agent) sessionProjectDir() (string, error) {
+	configDir, workDir, err := a.sessionStorePaths()
+	if err != nil {
+		return "", err
+	}
+	return findProjectDirInConfigDir(configDir, workDir), nil
+}
+
+func (a *Agent) ManagedSkillDir(_ string) string {
+	if a.GetRunAsUser() != "" {
+		return ""
+	}
+	configDir, workDir, err := a.sessionStorePaths()
+	if err != nil || configDir == workDir || filepath.Dir(configDir) == configDir {
+		return ""
+	}
+	return filepath.Join(configDir, "skills")
+}
+
+func (a *Agent) sessionStorePaths() (string, string, error) {
 	a.mu.RLock()
 	workDir, spawnOpts := a.workDir, a.spawnOpts
 	env := append([]string(nil), a.configEnv...)
@@ -26,14 +45,11 @@ func (a *Agent) sessionProjectDir() (string, error) {
 	a.mu.RUnlock()
 	workDir, err := filepath.Abs(workDir)
 	if err != nil {
-		return "", fmt.Errorf("claudecode: resolve work_dir: %w", err)
+		return "", "", fmt.Errorf("claudecode: resolve work_dir: %w", err)
 	}
 	env = core.FilterEnvForSpawn(core.MergeEnv(os.Environ(), env), spawnOpts)
 	configDir, err := claudeSessionConfigDir(env, workDir, spawnOpts)
-	if err != nil {
-		return "", err
-	}
-	return findProjectDirInConfigDir(configDir, workDir), nil
+	return configDir, workDir, err
 }
 
 func claudeSessionConfigDir(env []string, workDir string, spawnOpts core.SpawnOptions) (string, error) {

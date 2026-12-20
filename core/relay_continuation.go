@@ -35,6 +35,7 @@ func (rm *RelayManager) pinRelaySource(r *relaytask.Route, req RelayRequest) {
 		return
 	}
 	r.Project = req.From
+	r.QueueWake = req.queueWake
 	r.Conversation = s.ID
 	r.Activation = s.GetExplicitActivatedAt().UnixNano()
 	r.Thread = s.GetAgentSessionID()
@@ -120,7 +121,9 @@ func needsRelayWake(t *relaytask.Task) bool {
 	if !t.Terminal() {
 		return t.Question != "" && t.QuestionID != "" && t.QuestionNotified != t.QuestionID
 	}
-	return t.SourceRoute.ComposeID == "" && t.State != "cancelled" && t.State != "unknown" && t.State != "fenced" && (!t.Silent || t.Error != "")
+	// Agent-enqueued work also needs a compose ID for crash reconciliation.
+	// Only card submissions should suppress the normal terminal wake.
+	return (t.SourceRoute.ComposeID == "" || t.SourceRoute.QueueWake) && t.State != "cancelled" && t.State != "unknown" && t.State != "fenced" && (!t.Silent || t.Error != "")
 }
 
 func (rm *RelayManager) sourceStillBound(t *relaytask.Task) bool {

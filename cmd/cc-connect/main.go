@@ -221,6 +221,7 @@ var topLevelCommandHandlers = map[string]func([]string){
 	"timer":     runTimer,
 	"at":        runTimer,
 	"relay":     runRelay,
+	"skills":    runSkills,
 	"sessions":  runSessions,
 	"agent-sid": runAgentSID,
 	"daemon":    runDaemon,
@@ -395,6 +396,7 @@ func main() {
 	}
 
 	engines := make([]*core.Engine, 0, len(cfg.Projects))
+	managedSkills := core.NewManagedSkills(version)
 	usageStore, usageErr := sumstore.Open(cfg.DataDir, config.EffectiveCompletionLocation(cfg, nil))
 	if usageErr != nil {
 		slog.Warn("daily usage statistics unavailable", "error", usageErr)
@@ -448,6 +450,7 @@ func main() {
 		lang := core.NormalizeLanguageString(proj.EffectiveLanguage(cfg.Language))
 
 		engine := core.NewEngine(proj.Name, agent, platforms, sessionFile, lang)
+		engine.EnableManagedSkills(managedSkills)
 		engine.SetRestartValidator(func() error { return daemon.ValidateRestart(configPath) })
 		// Wire display settings including show_context_indicator and reply_footer
 		// Global [display] config can be overridden by project-level settings
@@ -1750,6 +1753,7 @@ Commands:
   agent-sid          Print the agent session ID for the current session
 
   relay              Cross-project message relay
+  skills             Read built-in guides or inspect managed skill installation
     send             Send a message to another project and get the response
 
   provider           Manage API providers for projects

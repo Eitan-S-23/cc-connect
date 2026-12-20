@@ -29,6 +29,7 @@ type steerTarget struct {
 
 type relayQueueItem struct {
 	ID, Message, State, Child string
+	RequestHash               string `json:",omitempty"`
 	Owner                     relaypeer.Owner
 	Conversation              string
 	Target                    steerTarget
@@ -118,7 +119,7 @@ func (rm *RelayManager) queueSnapshot() ([]relayQueueItem, error) {
 	if err := rm.loadQueueLocked(); err != nil {
 		return nil, err
 	}
-	return slices.Clone(q.queue), nil
+	return slices.DeleteFunc(slices.Clone(q.queue), func(v relayQueueItem) bool { return v.State == "removed" }), nil
 }
 
 func (rm *RelayManager) changeQueue(change func([]relayQueueItem) ([]relayQueueItem, error)) error {
@@ -141,15 +142,31 @@ func (rm *RelayManager) changeQueue(change func([]relayQueueItem) ([]relayQueueI
 
 func (rm *RelayManager) enqueueFollowup(owner relaypeer.Owner, conversation string, dest steerTarget, message string) error {
 	item := relayQueueItem{ID: relaytask.NewID(), Target: dest, Owner: owner, Conversation: conversation, Message: message, State: "queued", Created: time.Now()}
-	return rm.changeQueue(func(items []relayQueueItem) ([]relayQueueItem, error) {
+	_, err := rm.insertFollowup(item)
+	return err
+}
+
+// Deduplicate retries in the same durable mutation that grants a queue slot.
+func (rm *RelayManager) insertFollowup(item relayQueueItem) (relayQueueItem, error) {
+	err := rm.changeQueue(func(items []relayQueueItem) ([]relayQueueItem, error) {
+		for _, v := range items {
+			if v.ID == item.ID {
+				if v.State == "removed" || item.RequestHash == "" || item.RequestHash != v.RequestHash || v.Owner != item.Owner || v.Target != item.Target || v.Conversation != item.Conversation {
+					return nil, errSteerStale
+				}
+				item = v
+				return items, nil
+			}
+		}
 		items = slices.DeleteFunc(items, func(v relayQueueItem) bool {
-			return time.Since(v.Created) > 7*24*time.Hour && (v.State == "finished" || v.State == "blocked")
+			return time.Since(v.Created) > 7*24*time.Hour && (v.State == "finished" || v.State == "blocked" || v.State == "removed")
 		})
 		if len(items) >= 512 {
 			return nil, errors.New("relay: queue full")
 		}
 		return append(items, item), nil
 	})
+	return item, err
 }
 
 func (rm *RelayManager) manageFollowup(owner relaypeer.Owner, id, op string) error {
@@ -164,6 +181,11 @@ func (rm *RelayManager) manageFollowup(owner relaypeer.Owner, id, op string) err
 			case op == "resume" && v.State == "paused":
 				items[i].State = "queued"
 			case op == "remove" && (v.State == "queued" || v.State == "paused" || v.State == "blocked" || v.State == "finished" || v.State == "uncertain"):
+				if v.RequestHash != "" {
+					// A delayed CLI retry must not resurrect explicitly removed work.
+					items[i] = relayQueueItem{ID: v.ID, State: "removed", Created: v.Created}
+					return items, nil
+				}
 				return slices.Delete(items, i, i+1), nil
 			case op == "first" && (v.State == "queued" || v.State == "paused"):
 				for j := 0; j < i; j++ {
@@ -358,7 +380,7 @@ func (rm *RelayManager) startFollowup(item relayQueueItem) {
 	}
 	ctx, cancel := context.WithTimeout(rm.taskCtx, 15*time.Second)
 	defer cancel()
-	req := RelayRequest{From: item.Owner.Project, SessionKey: item.Owner.Session, To: t.TargetProject, Message: item.Message, Async: true, composeID: item.ID, parentTask: t.ID, expectedBinding: item.Target.Binding}
+	req := RelayRequest{From: item.Owner.Project, SessionKey: item.Owner.Session, To: t.TargetProject, Message: item.Message, Async: true, composeID: item.ID, parentTask: t.ID, expectedBinding: item.Target.Binding, queueWake: item.RequestHash != ""}
 	var response *RelayResponse
 	if local {
 		if err := rm.claimFollowup(&item); err != nil {
