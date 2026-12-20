@@ -82,6 +82,16 @@ func TestManagedSkillsCLI(t *testing.T) {
 	}
 }
 
+func TestManagedSkillsUsageErrorsPointToHelp(t *testing.T) {
+	_, skillErr := skillsCommand([]string{"refresh", "--project"})
+	_, queueErr := parseRelayQueue([]string{"add", "task"}, func(string) string { return "fixture" })
+	for command, err := range map[string]error{"skills": skillErr, "relay queue": queueErr} {
+		if err == nil || !strings.Contains(err.Error(), "cc-connect "+command+" --help") || strings.Contains(err.Error(), "\n") {
+			t.Errorf("%s: expected a single-line usage error pointing to help, got %v", command, err)
+		}
+	}
+}
+
 func TestRelayQueueCLIParsing(t *testing.T) {
 	env := func(key string) string { return map[string]string{"CC_PROJECT": "a", "CC_SESSION_KEY": "chat"}[key] }
 	fields, err := parseRelayQueue([]string{"add", "task", "request", "two words"}, env)

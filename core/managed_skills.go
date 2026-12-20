@@ -138,7 +138,7 @@ func openSkillDir(dir string) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
-	if filepath.Clean(real) != dir && !(runtime.GOOS == "windows" && strings.EqualFold(real, dir)) {
+	if filepath.Clean(real) != dir && (runtime.GOOS != "windows" || !strings.EqualFold(real, dir)) {
 		return nil, errors.New("linked skill path")
 	}
 	root, err := os.OpenRoot(dir)

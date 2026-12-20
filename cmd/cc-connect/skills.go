@@ -20,6 +20,8 @@ get reads the shipped guide offline. status shows startup/last refresh results;
 refresh checks and repairs managed files without overwriting custom skills.
 Defaults to CC_PROJECT or all projects outside a chat.`
 
+var errSkillsUsage = errors.New("invalid skills arguments; see cc-connect skills --help")
+
 func runSkills(args []string) {
 	text, err := skillsCommand(args)
 	if err != nil {
@@ -45,7 +47,7 @@ func skillsCommand(args []string) (string, error) {
 		project, data := os.Getenv("CC_PROJECT"), ""
 		for i := 1; i < len(args); i += 2 {
 			if i+1 >= len(args) || strings.TrimSpace(args[i+1]) == "" {
-				return "", errors.New(skillsUsage)
+				return "", errSkillsUsage
 			}
 			switch args[i] {
 			case "--project":
@@ -53,7 +55,7 @@ func skillsCommand(args []string) (string, error) {
 			case "--data-dir":
 				data = args[i+1]
 			default:
-				return "", errors.New(skillsUsage)
+				return "", errSkillsUsage
 			}
 		}
 		payload, _ := json.Marshal(map[string]any{"project": project, "refresh": args[0] == "refresh"})
@@ -71,5 +73,5 @@ func skillsCommand(args []string) (string, error) {
 		}
 		return string(b), nil
 	}
-	return "", errors.New(skillsUsage)
+	return "", errSkillsUsage
 }

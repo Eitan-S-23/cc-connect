@@ -14,9 +14,11 @@ const relayQueueUsage = `Usage: cc-connect relay queue list
 Uses the current CC_PROJECT, CC_SESSION_KEY and CC_DATA_DIR. Reuse the same
 request ID and message when retrying an add. Only running live tasks accept adds.`
 
+var errRelayQueueUsage = errors.New("invalid relay queue arguments; see cc-connect relay queue --help")
+
 func parseRelayQueue(args []string, getenv func(string) string) (map[string]string, error) {
 	if len(args) == 0 {
-		return nil, errors.New(relayQueueUsage)
+		return nil, errRelayQueueUsage
 	}
 	fields := map[string]string{"from": getenv("CC_PROJECT"), "session_key": getenv("CC_SESSION_KEY"), "operation": "queue-" + args[0]}
 	if fields["from"] == "" || fields["session_key"] == "" {
@@ -24,26 +26,26 @@ func parseRelayQueue(args []string, getenv func(string) string) (map[string]stri
 	}
 	for _, a := range args {
 		if strings.TrimSpace(a) == "" {
-			return nil, errors.New(relayQueueUsage)
+			return nil, errRelayQueueUsage
 		}
 	}
 	switch args[0] {
 	case "list":
 		if len(args) != 1 {
-			return nil, errors.New(relayQueueUsage)
+			return nil, errRelayQueueUsage
 		}
 	case "add":
 		if len(args) != 4 {
-			return nil, errors.New(relayQueueUsage)
+			return nil, errRelayQueueUsage
 		}
 		fields["task_id"], fields["reference"], fields["text"] = args[1], args[2], args[3]
 	case "pause", "resume", "remove", "first":
 		if len(args) != 2 {
-			return nil, errors.New(relayQueueUsage)
+			return nil, errRelayQueueUsage
 		}
 		fields["task_id"] = args[1]
 	default:
-		return nil, errors.New(relayQueueUsage)
+		return nil, errRelayQueueUsage
 	}
 	return fields, nil
 }
