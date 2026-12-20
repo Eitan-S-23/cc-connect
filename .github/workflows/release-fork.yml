@@ -112,6 +112,7 @@ jobs:
           set -euo pipefail
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.8
           "$GOPATH/bin/actionlint"
+          bash .github/relay-gate-test.sh
           test -z "$(gofmt -l core/relay*.go core/session.go core/message.go core/interfaces.go core/auto_retry.go core/webhook.go config/config.go cmd/cc-connect/main.go platform/feishu/relay_live_test.go)"
           test -z "$(gofmt -l core/agent_preferences.go core/agent_preferences_test.go core/projectstate.go core/dir_list.go core/dir_list_test.go core/cuj_test.go core/engine.go core/i18n.go core/notify.go core/updater_fork_test.go platform/feishu/card.go platform/feishu/card_test.go platform/feishu/dir_list_test.go platform/feishu/feishu.go)"
           test -z "$(gofmt -l core/recovery_history*.go core/retry_support*.go core/session_recovery*.go cmd/cc-connect/retry_contract_test.go agent/tmux/recovery_retry_test.go agent/*/session.go)"
@@ -160,7 +161,7 @@ jobs:
           grep -q '"Action":"pass".*"Test":"TestRecoveryCreatesAndResumesRealWindow"' .cache/verification/tmux-recovery.log
 
       - name: Verify live delegation and legacy relay contracts
-        run: go test -race -tags goolm -count=1 -timeout 3m ./core ./platform/feishu ./config -run 'Test(Relay|CUJ_Relay|PrivateChat|ConfigRelay)'
+        run: bash .github/ci-command.sh relay-contracts go test -json -race -tags goolm -count=1 -timeout 5m ./core ./platform/feishu ./config -run 'Test(Relay|CUJ_Relay|PrivateChat|ConfigRelay)'
 
       - name: Run critical user journeys and permission regression
         run: |
@@ -182,7 +183,7 @@ jobs:
       - name: Record recovery, retry and CUJ results
         if: always()
         run: |
-          for label in recovery-retry-contracts tmux-recovery cuj feishu-relay; do
+          for label in recovery-retry-contracts tmux-recovery relay-contracts cuj feishu-relay; do
             python3 -B .github/summarize-restart-tests.py ".cache/verification/$label.log"
           done
 
