@@ -19,7 +19,7 @@ type interactiveRelaySupervisor struct{ *supervisorFixture }
 
 func (*interactiveRelaySupervisor) RelayToolReviewAutomatic() bool { return false }
 
-func TestRelayDefaultSupervisorDispatchesButRequiresHumanToolApproval(t *testing.T) {
+func TestRelaySupervisorWithReviewDisabledRequiresHumanToolApproval(t *testing.T) {
 	f := newLiveFixture(t)
 	a := &interactiveRelaySupervisor{newSupervisor(f.a)}
 	f.a.agent = a

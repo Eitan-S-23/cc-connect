@@ -166,6 +166,9 @@ jobs:
       - name: Prove selected Claude default mode is explicit
         run: bash .github/claude-default-mode-regression.sh
 
+      - name: Prove supervisor review, session consent and escalation mentions
+        run: bash .github/relay-supervisor-regression.sh
+
       - name: Run critical user journeys and permission regression
         run: |
           set -euo pipefail

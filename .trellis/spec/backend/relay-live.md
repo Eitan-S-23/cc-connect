@@ -75,9 +75,19 @@ External CLI processes are outside the instance's activity accounting.
 
 Claude's default/auto/acceptEdits source policy permits ordinary delegation into
 the receiver's native permission checks; it is not a readonly OS sandbox and is
-not a grant to auto-approve tools. `RelayToolReviewAutomatic` independently gates
-model/repeated tool approval. Non-YOLO Claude supervisors escalate tool requests
-to the verified root-chat administrator. Explicit task ceilings, plan/dontAsk,
+not a grant to blindly approve tools. `RelayToolReviewAutomatic` independently gates
+supervisor model review and task-scoped identical-request reuse. Default, auto and
+acceptEdits Claude supervisors review exact authorized requests with a fresh,
+tool-free reviewer, without changing their native modes. Only an ambiguous or
+user-dependent decision escalates to the verified root-chat administrator.
+Unavailable or invalid reviewers also escalate, never implicitly approve.
+Human escalation uses the existing blocked/mention notification settings.
+An authenticated administrator may explicitly allow tools for the current
+collaboration session. This in-memory grant pins source/target conversations,
+activation, native threads, working directories, modes and binding/preset/ceiling;
+cross-instance grants are limited to the current task tree. Questions are never
+auto-answered, and every use still enforces current supervisor and execution
+authority. Restart clears grants. Explicit task ceilings, plan/dontAsk,
 revocation, parent ceilings and unknown-agent fail-closed policy remain intact.
 
 Every native Claude spawn must explicitly pass the selected permission mode,

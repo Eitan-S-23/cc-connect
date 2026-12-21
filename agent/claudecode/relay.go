@@ -20,7 +20,15 @@ func (a *Agent) RelayExecutionCeiling() string {
 // Full means retaining the receiver's native policy, not bypassing permissions.
 func (a *Agent) RelayDelegationCeiling() string { return a.RelayExecutionCeiling() }
 
-func (a *Agent) RelayToolReviewAutomatic() bool { return a.GetMode() == "bypassPermissions" }
+// Reviewing an exact delegated request does not change native permission mode.
+func (a *Agent) RelayToolReviewAutomatic() bool {
+	switch a.GetMode() {
+	case "", "default", "auto", "acceptEdits", "bypassPermissions":
+		return true
+	default:
+		return false
+	}
+}
 
 func (a *Agent) NewRelayReviewer() (core.Agent, error) {
 	cloned, err := a.NewRelayExecutionAgent(core.RelayFullAccess)

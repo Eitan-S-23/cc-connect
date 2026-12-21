@@ -52,6 +52,10 @@ func (rm *RelayManager) awaitHumanReview(ctx context.Context, t *relaytask.Task,
 	base := "cmd:/relay manage review " + t.ID + " " + r.ID + " "
 	if len(r.Questions) == 0 {
 		cb.ButtonsEqual(PrimaryBtn(e.i18n.T("relay_review_once"), base+"allow"))
+		if j.sessionScope != "" {
+			cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_review_session"), base+"session"))
+			cb.Note(e.i18n.T("relay_review_session_scope"))
+		}
 	} else {
 		var parts []string
 		for _, q := range r.Questions {
@@ -64,10 +68,14 @@ func (rm *RelayManager) awaitHumanReview(ctx context.Context, t *relaytask.Task,
 	if _, cards := p.(CardSender); !cards {
 		if len(r.Questions) == 0 {
 			cb.Note(strings.TrimPrefix(base, "cmd:") + "allow")
+			if j.sessionScope != "" {
+				cb.Note(strings.TrimPrefix(base, "cmd:") + "session")
+			}
 		}
 		cb.Note(strings.TrimPrefix(base, "cmd:") + "deny")
 	}
 	e.sendWithCard(p, reply, cb.Build())
+	e.notifyBlocked(p, reply, t.SourceRoute.User, "", e.i18n.T("relay_review_attention"), true)
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
@@ -100,8 +108,14 @@ func (rm *RelayManager) decideReview(owner relaypeer.Owner, args []string, form 
 		return errSteerStale
 	}
 	v := relayVerdict{Decision: args[2]}
+	sessionGrant := false
 	switch v.Decision {
 	case "allow", "deny":
+	case "session":
+		if len(j.request.Questions) != 0 || j.sessionScope == "" {
+			return errSteerStale
+		}
+		v.Decision, sessionGrant = "allow", true
 	case "answer":
 		if form == nil || form.ID != j.request.ID || len(form.Values["reply"]) > 4096 {
 			return errSteerStale
@@ -113,8 +127,12 @@ func (rm *RelayManager) decideReview(owner relaypeer.Owner, args []string, form 
 	if !j.request.valid(v) {
 		return errSteerStale
 	}
-	if _, _, err := rm.supervisor(t.TargetNode, j.request); err != nil {
+	_, supervisor, err := rm.supervisor(t.TargetNode, j.request)
+	if err != nil {
 		return err
+	}
+	if sessionGrant && rm.reviewSessionScope(t, supervisor) != j.sessionScope {
+		return errSteerStale
 	}
 	if err := rm.tasks.Update(t.ID, func(s *relaytask.Task) error {
 		if s.ReviewState != "user" || s.ReviewID != args[1] || s.Terminal() || s.StopRequested {
@@ -124,6 +142,13 @@ func (rm *RelayManager) decideReview(owner relaypeer.Owner, args []string, form 
 		return nil
 	}); err != nil {
 		return err
+	}
+	if sessionGrant {
+		if rr.sessions == nil || len(rr.sessions) >= 256 {
+			rr.sessions = make(map[string]bool)
+		}
+		rr.sessions[j.sessionScope] = true
+		j.sessionGranted = true
 	}
 	j.human <- v
 	return nil

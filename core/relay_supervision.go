@@ -17,17 +17,20 @@ const relayReviewTimeout = 4 * time.Minute
 // The worker polls with the same immutable request. Only the supervisor keeps
 // the arguments in memory. Durable receipts contain no command or answer text.
 type relayReviews struct {
-	mu     sync.Mutex
-	jobs   map[string]*relayReviewJob
-	closed bool
-	wg     sync.WaitGroup
+	mu       sync.Mutex
+	jobs     map[string]*relayReviewJob
+	sessions map[string]bool
+	closed   bool
+	wg       sync.WaitGroup
 }
 
 type relayReviewJob struct {
-	request  relayReviewRequest
-	verdict  relayVerdict
-	deadline time.Time
-	human    chan relayVerdict
+	request        relayReviewRequest
+	verdict        relayVerdict
+	deadline       time.Time
+	human          chan relayVerdict
+	sessionScope   string
+	sessionGranted bool
 }
 
 func (rr *relayReviews) close() {
@@ -133,6 +136,8 @@ func (rm *RelayManager) pollReview(node string, r relayReviewRequest) (relayVerd
 		}
 	}
 	job := &relayReviewJob{request: r, verdict: relayVerdict{Decision: "pending"}, deadline: time.Now().Add(relayReviewTimeout), human: make(chan relayVerdict, 1)}
+	job.sessionScope = rm.reviewSessionScope(t, a)
+	sessionApproved := len(r.Questions) == 0 && job.sessionScope != "" && rr.sessions[job.sessionScope]
 	reuse := false
 	if r.Depth == 0 && len(r.Questions) == 0 && relayToolReviewAutomatic(a) {
 		for _, prev := range rr.jobs {
@@ -153,22 +158,22 @@ func (rm *RelayManager) pollReview(node string, r relayReviewRequest) (relayVerd
 	}
 	rr.jobs[r.ID] = job
 	rr.wg.Add(1)
-	go rm.runReview(t, a, job, reuse)
+	go rm.runReview(t, a, job, reuse, sessionApproved)
 	rm.wakeTasks()
 	return job.verdict, nil
 }
 
-func (rm *RelayManager) runReview(t *relaytask.Task, a Agent, j *relayReviewJob, reuse bool) {
+func (rm *RelayManager) runReview(t *relaytask.Task, a Agent, j *relayReviewJob, reuse, sessionApproved bool) {
 	defer rm.reviews.wg.Done()
 	ctx, cancel := context.WithDeadline(rm.taskCtx, j.deadline)
 	defer cancel()
 	r := j.request
 	v := relayVerdict{Decision: "allow"}
-	automatic := len(r.Questions) == 0
+	automatic := len(r.Questions) == 0 && !sessionApproved
 	if automatic && !relayToolReviewAutomatic(a) {
 		v = relayVerdict{Decision: "escalate"}
 		automatic = false
-	} else if !reuse {
+	} else if !reuse && !sessionApproved {
 		v = reviewWithAgent(ctx, a, t.Message, r)
 	}
 	if v.Decision == "escalate" && ctx.Err() == nil {
@@ -195,6 +200,9 @@ func (rm *RelayManager) runReview(t *relaytask.Task, a Agent, j *relayReviewJob,
 	if _, _, err := rm.supervisor(t.TargetNode, r); err != nil || !r.valid(v) || v.Decision == "escalate" || ctx.Err() != nil || automatic && !relayToolReviewAutomatic(a) {
 		v = relayVerdict{Decision: "deny"}
 	}
+	if (sessionApproved || j.sessionGranted) && rm.reviewSessionScope(t, a) != j.sessionScope {
+		v = relayVerdict{Decision: "deny"}
+	}
 	rm.reviews.mu.Lock()
 	defer rm.reviews.mu.Unlock()
 	if err := rm.tasks.Update(t.ID, func(s *relaytask.Task) error {
@@ -205,7 +213,11 @@ func (rm *RelayManager) runReview(t *relaytask.Task, a Agent, j *relayReviewJob,
 			v = relayVerdict{Decision: "deny"}
 		}
 		s.ReviewID, s.ReviewState = "", ""
-		s.ReviewLog = append(s.ReviewLog, r.ID+" "+v.Decision+" "+time.Now().UTC().Format(time.RFC3339))
+		decision := v.Decision
+		if j.sessionGranted && decision == "allow" {
+			decision = "allow-session"
+		}
+		s.ReviewLog = append(s.ReviewLog, r.ID+" "+decision+" "+time.Now().UTC().Format(time.RFC3339))
 		return nil
 	}); err != nil {
 		v = relayVerdict{Decision: "deny"}

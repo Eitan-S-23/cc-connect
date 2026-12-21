@@ -66,9 +66,31 @@ func TestRelayClaudeDefaultDispatchRetainsNativePermissionPolicy(t *testing.T) {
 			if !ok || policy.RelayDelegationCeiling() != want {
 				t.Fatal("native Claude dispatch incorrectly narrowed to unsupported isolation")
 			}
-			if a.RelayToolReviewAutomatic() != (mode == "bypassPermissions") || a.GetMode() != mode {
+			if a.RelayToolReviewAutomatic() != (want == core.RelayFullAccess) || a.GetMode() != mode {
 				t.Fatal("dispatch authority changed automatic tool approval or daily mode")
 			}
 		})
+	}
+}
+
+func TestRelayClaudeDefaultSupervisorCanReviewWithoutYOLO(t *testing.T) {
+	for _, mode := range []string{"", "default", "auto", "acceptEdits"} {
+		a := &Agent{mode: mode}
+		if !a.RelayToolReviewAutomatic() || a.GetMode() != mode {
+			t.Fatalf("native %q mode skipped supervisor review or changed mode", mode)
+		}
+		reviewer, err := a.NewRelayReviewer()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := reviewer.(*Agent)
+		if r.mode != "dontAsk" || len(r.allowedTools) != 0 || len(r.sessionEnv) != 0 || a.GetMode() != mode {
+			t.Fatal("supervisor review expanded native tool authority")
+		}
+	}
+	for _, mode := range []string{"plan", "dontAsk", "unknown"} {
+		if (&Agent{mode: mode}).RelayToolReviewAutomatic() {
+			t.Fatalf("restricted or unknown %q mode approved tools", mode)
+		}
 	}
 }

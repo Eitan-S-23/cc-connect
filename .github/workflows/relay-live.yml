@@ -64,6 +64,8 @@ jobs:
         run: bash .github/relay-default-permissions-regression.sh
       - name: Prove default Claude mode cannot inherit native auto mode
         run: bash .github/claude-default-mode-regression.sh
+      - name: Prove supervisor review, session consent and escalation mentions
+        run: bash .github/relay-supervisor-regression.sh
       - name: Verify file review, stdout ranges and complete task messages
         run: bash .github/ci-command.sh relay-file-review go test -race -tags 'goolm,no_web' -count=1 -timeout 3m ./internal/relayfiles ./cmd/cc-connect -run 'Test(Review|RelayShare|RelayMessage)'
       - name: Prove trailing message text cannot be silently discarded
