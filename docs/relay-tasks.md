@@ -58,6 +58,14 @@ Unknown source modes default to read-only. A receiver unable to enforce the
 requested isolation rejects the task. Both peers need the supervision protocol.
 An adapter's own automatic actions remain subject to its native policy.
 
+Claude default/auto/acceptEdits sources can delegate through an approved full
+binding without enabling YOLO, including when the daemon runs as root. Here
+full retains the receiver's native permission checks; it does not grant an OS
+sandbox or auto-approve tools. A default-mode Claude supervisor sends additional
+tool permission requests to the verified root-chat administrator rather than
+approving them with a model. Explicit readonly/workspace requests still reject
+receivers that cannot enforce them. Plan/dontAsk sources remain restricted.
+
 When a worker requests permission or asks a structured question, the source
 uses a separate restricted review session with its configured agent and the
 task instructions. Codex and Claude Code implement this capability. Review

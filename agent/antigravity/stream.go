@@ -154,6 +154,11 @@ func (s *agyTurnStream) toolStep(step agyStreamStep) error {
 	}
 	if step.State == "DONE" || step.State == "ERROR" || step.State == "CANCELLED" {
 		success := step.State == "DONE" && step.Tool.Error == nil
+		var questionErr error
+		if name == "ask_question" && success && agyEmptyQuestionAnswer(step.Tool.Output) {
+			success = false
+			questionErr = errors.New("antigravity: native ask_question returned no answer; no approval was granted; use cc-connect relay ask for delegated clarification")
+		}
 		event := core.Event{Type: core.EventToolResult, ToolName: name, ToolSuccess: &success, ToolStatus: "completed"}
 		if !success {
 			event.ToolStatus = "failed"
@@ -168,13 +173,46 @@ func (s *agyTurnStream) toolStep(step agyStreamStep) error {
 				event.ToolResult = string(step.Tool.Output)
 			}
 		}
+		if questionErr != nil {
+			event.ToolResult = questionErr.Error()
+		}
 		if err := s.emit(event); err != nil {
 			return err
 		}
 		state.terminal = true
+		s.tools[step.Index] = state
+		if questionErr != nil {
+			return questionErr
+		}
 	}
 	s.tools[step.Index] = state
 	return nil
+}
+
+func agyEmptyQuestionAnswer(raw json.RawMessage) bool {
+	if len(raw) == 0 || string(raw) == "null" {
+		return true
+	}
+	var text string
+	if json.Unmarshal(raw, &text) != nil {
+		return false // Unknown structured output is not evidence of a blank answer.
+	}
+	for _, line := range strings.Split(strings.TrimSpace(text), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		label, answer, found := strings.Cut(line, ":")
+		if !found || strings.TrimSpace(answer) != "" || len(label) < 2 || label[0] != 'A' {
+			return false
+		}
+		for _, c := range label[1:] {
+			if c < '0' || c > '9' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (s *agyTurnStream) terminal() core.Event {

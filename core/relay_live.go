@@ -343,6 +343,14 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *rel
 		workspace, key = forced, forced+":"+inbox.SessionKey
 	}
 	if turn.request.Workspace != "" {
+		if workspace == "" {
+			if provider, ok := agent.(interface{ GetWorkDir() string }); ok {
+				workspace = provider.GetWorkDir()
+			}
+			if workspace == "" {
+				workspace = e.configuredWorkDir()
+			}
+		}
 		boundary, boundaryErr := relayBoundary(agent, turn.request)
 		if boundaryErr != nil {
 			return nil, boundaryErr
@@ -388,6 +396,15 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *rel
 		sessions = NewSessionManager("", e.relayActivity)
 		key = "relay-execution:" + turn.id
 	}
+	executionWorkDir := workspace
+	if executionWorkDir == "" {
+		if provider, ok := agent.(interface{ GetWorkDir() string }); ok {
+			executionWorkDir = provider.GetWorkDir()
+		}
+	}
+	if executionWorkDir == "" {
+		executionWorkDir = e.currentSendWorkDir()
+	}
 	rm := turn.rm
 	rm.admitMu.Lock()
 	rm.mu.RLock()
@@ -400,6 +417,7 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *rel
 	_, created, err := rm.tasks.Admit(turn.request, false, func(t *relaytask.Task) error {
 		t.TargetRoute = taskRoute(inbox)
 		t.TargetRoute.Project = e.name
+		t.ExecutionWorkDir, t.ExecutionBoundary = executionWorkDir, boundary
 		return nil
 	})
 	rm.admitMu.Unlock()
@@ -411,15 +429,7 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *rel
 	}
 	turn.mu.Lock()
 	turn.key = key
-	turn.workspace = workspace
-	if turn.workspace == "" {
-		if workDir, ok := agent.(interface{ GetWorkDir() string }); ok {
-			turn.workspace = workDir.GetWorkDir()
-		}
-	}
-	if turn.workspace == "" {
-		turn.workspace = e.currentSendWorkDir()
-	}
+	turn.workspace = executionWorkDir
 	turn.mu.Unlock()
 	msg.relayTurn = turn
 	msg.Content = e.i18n.Tf(MsgRelayTaskContext, turn.id) + "\n" + prompt
@@ -505,6 +515,9 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *rel
 }
 
 func resolveRelayTaskWorkspace(root, requested string) (string, error) {
+	if root == "" {
+		return "", fmt.Errorf("relay: target project has no configured workspace")
+	}
 	if filepath.IsAbs(requested) || filepath.VolumeName(requested) != "" {
 		return "", fmt.Errorf("relay: target workspace must be relative to the configured project root")
 	}

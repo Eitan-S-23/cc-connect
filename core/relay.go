@@ -284,13 +284,15 @@ type RelayRequest struct {
 
 // RelayResponse is the result of a relay send.
 type RelayResponse struct {
-	Response       string `json:"response"`
-	TaskID         string `json:"task_id,omitempty"`
-	State          string `json:"state,omitempty"`
-	SourceReceived bool   `json:"source_received"`
-	ChatDelivered  bool   `json:"chat_delivered"`
-	ToolReturned   bool   `json:"tool_returned"`
-	ModelRead      bool   `json:"model_read"`
+	ExecutionWorkDir  string `json:"execution_work_dir,omitempty"`
+	ExecutionBoundary string `json:"execution_boundary,omitempty"`
+	Response          string `json:"response"`
+	TaskID            string `json:"task_id,omitempty"`
+	State             string `json:"state,omitempty"`
+	SourceReceived    bool   `json:"source_received"`
+	ChatDelivered     bool   `json:"chat_delivered"`
+	ToolReturned      bool   `json:"tool_returned"`
+	ModelRead         bool   `json:"model_read"`
 }
 
 // Send delivers a message from one bot to another and returns the response.

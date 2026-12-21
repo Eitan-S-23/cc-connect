@@ -306,6 +306,9 @@ func TestRelayTaskWorkspaceStaysWithinConfiguredProjectRoot(t *testing.T) {
 			t.Fatalf("unsafe or missing target workspace %q was accepted", requested)
 		}
 	}
+	if _, err := resolveRelayTaskWorkspace("", "."); err == nil {
+		t.Fatal("empty project root silently selected the daemon directory")
+	}
 	outside := t.TempDir()
 	link := filepath.Join(root, "outside-link")
 	if err := os.Symlink(outside, link); err == nil {

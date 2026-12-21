@@ -2,6 +2,7 @@ package antigravity
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
@@ -11,6 +12,33 @@ import (
 
 	"github.com/chenhg5/cc-connect/core"
 )
+
+func TestAgyEmptyNativeQuestionAnswerIsNotReportedAsSuccess(t *testing.T) {
+	for _, output := range []string{"", "  ", "A1:", "A1: \nA2: "} {
+		s, err := newAntigravitySession(t.Context(), "unused", nil, t.TempDir(), "", "plan", "fixture", nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(output)
+		step := agyStreamStep{Index: 1, State: "DONE", ToolName: "ask_question"}
+		step.Tool.Output = raw
+		stream := agyTurnStream{session: s}
+		if err := stream.toolStep(step); err == nil || !strings.Contains(err.Error(), "returned no answer") {
+			t.Fatalf("blank native answer was accepted: %q: %v", output, err)
+		}
+		use, result := <-s.Events(), <-s.Events()
+		if use.Type != core.EventToolUse || result.ToolSuccess == nil || *result.ToolSuccess || result.ToolStatus != "failed" {
+			t.Fatal("empty question response was reported as successful", use, result)
+		}
+		_ = s.Close()
+	}
+	for _, answer := range []string{"A1: main", "Use the core tests"} {
+		raw, _ := json.Marshal(answer)
+		if agyEmptyQuestionAnswer(raw) {
+			t.Fatal("nonempty native answer rejected", answer)
+		}
+	}
+}
 
 func TestAgyStreamConversationSurvivesFailedTurnAndRestart(t *testing.T) {
 	if mode := os.Getenv("CC_AGY_STREAM_FIXTURE"); mode != "" {

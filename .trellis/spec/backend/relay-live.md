@@ -73,6 +73,20 @@ The relay caller's timeout stops waiting, not execution. B keeps its reservation
 and output path. Mode changes do not cancel or reroute an accepted task.
 External CLI processes are outside the instance's activity accounting.
 
+Claude's default/auto/acceptEdits source policy permits ordinary delegation into
+the receiver's native permission checks; it is not a readonly OS sandbox and is
+not a grant to auto-approve tools. `RelayToolReviewAutomatic` independently gates
+model/repeated tool approval. Non-YOLO Claude supervisors escalate tool requests
+to the verified root-chat administrator. Explicit task ceilings, plan/dontAsk,
+revocation, parent ceilings and unknown-agent fail-closed policy remain intact.
+
+Local restricted task workspace selection resolves from the receiving context's
+actual agent/configured directory, never an empty path or daemon working dir.
+The selected real directory must remain inside that root. Failed selection leaves
+a failed-before-execution terminal record and releases the project reservation.
+Local receipts persist the effective execution directory and boundary, not only
+the directory requested in the prompt.
+
 ## Failure Matrix
 
 | Condition | Outcome |

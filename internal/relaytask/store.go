@@ -80,6 +80,8 @@ func (r Request) Digest() string {
 
 type Task struct {
 	Request
+	ExecutionWorkDir   string          `json:"execution_work_dir,omitempty"`
+	ExecutionBoundary  string          `json:"execution_boundary,omitempty"`
 	Children           []string        `json:"children,omitempty"`
 	Digest             string          `json:"digest"`
 	State              string          `json:"state"`

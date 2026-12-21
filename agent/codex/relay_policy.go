@@ -2,6 +2,7 @@ package codex
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 )
@@ -23,7 +24,7 @@ func (s *appServerSession) validateRelaySandbox(approval any, policy relaySandbo
 		expected = "workspaceWrite"
 	}
 	if approval != "never" || policy.Type != expected || policy.NetworkAccess != nil && policy.NetworkAccess != false {
-		return errors.New("codex: receiver did not confirm the isolated execution policy")
+		return fmt.Errorf("codex: receiver did not confirm the isolated execution policy (approval_never=%t sandbox_type_matches=%t network_disabled=%t; expected=%s)", approval == "never", policy.Type == expected, policy.NetworkAccess == nil || policy.NetworkAccess == false, expected)
 	}
 	root, err := filepath.EvalSymlinks(s.workDir)
 	if err != nil {

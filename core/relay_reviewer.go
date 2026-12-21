@@ -13,6 +13,15 @@ type RelayReviewer interface {
 	NewRelayReviewer() (Agent, error)
 }
 
+// Native interactive execution and permission to approve another agent's tools
+// are separate capabilities. Unknown adapters retain their existing ceiling.
+func relayToolReviewAutomatic(a Agent) bool {
+	if policy, ok := a.(interface{ RelayToolReviewAutomatic() bool }); ok {
+		return policy.RelayToolReviewAutomatic()
+	}
+	return delegationMode(a) == RelayFullAccess
+}
+
 type relayReviewRequest struct {
 	Task, ID, Tool, Input string
 	Questions             []UserQuestion

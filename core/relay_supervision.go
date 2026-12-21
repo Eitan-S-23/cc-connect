@@ -134,7 +134,7 @@ func (rm *RelayManager) pollReview(node string, r relayReviewRequest) (relayVerd
 	}
 	job := &relayReviewJob{request: r, verdict: relayVerdict{Decision: "pending"}, deadline: time.Now().Add(relayReviewTimeout), human: make(chan relayVerdict, 1)}
 	reuse := false
-	if r.Depth == 0 && len(r.Questions) == 0 {
+	if r.Depth == 0 && len(r.Questions) == 0 && relayToolReviewAutomatic(a) {
 		for _, prev := range rr.jobs {
 			if prev.request.Task == r.Task && prev.request.Depth == 0 && prev.request.Tool == r.Tool && prev.request.Input == r.Input && prev.verdict.Decision == "repeat" {
 				reuse = true
@@ -164,10 +164,15 @@ func (rm *RelayManager) runReview(t *relaytask.Task, a Agent, j *relayReviewJob,
 	defer cancel()
 	r := j.request
 	v := relayVerdict{Decision: "allow"}
-	if !reuse {
+	automatic := len(r.Questions) == 0
+	if automatic && !relayToolReviewAutomatic(a) {
+		v = relayVerdict{Decision: "escalate"}
+		automatic = false
+	} else if !reuse {
 		v = reviewWithAgent(ctx, a, t.Message, r)
 	}
 	if v.Decision == "escalate" && ctx.Err() == nil {
+		automatic = false
 		if id := t.SourceRoute.SupervisorID; id != "" {
 			rm.tasksMu.Lock()
 			parent := rm.turns[id]
@@ -187,7 +192,7 @@ func (rm *RelayManager) runReview(t *relaytask.Task, a Agent, j *relayReviewJob,
 			v = rm.awaitHumanReview(ctx, t, j)
 		}
 	}
-	if _, _, err := rm.supervisor(t.TargetNode, r); err != nil || !r.valid(v) || v.Decision == "escalate" || ctx.Err() != nil {
+	if _, _, err := rm.supervisor(t.TargetNode, r); err != nil || !r.valid(v) || v.Decision == "escalate" || ctx.Err() != nil || automatic && !relayToolReviewAutomatic(a) {
 		v = relayVerdict{Decision: "deny"}
 	}
 	rm.reviews.mu.Lock()

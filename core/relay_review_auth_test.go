@@ -15,6 +15,40 @@ type mutableRelaySupervisor struct {
 	restricted atomic.Bool
 }
 
+type interactiveRelaySupervisor struct{ *supervisorFixture }
+
+func (*interactiveRelaySupervisor) RelayToolReviewAutomatic() bool { return false }
+
+func TestRelayDefaultSupervisorDispatchesButRequiresHumanToolApproval(t *testing.T) {
+	f := newLiveFixture(t)
+	a := &interactiveRelaySupervisor{newSupervisor(f.a)}
+	f.a.agent = a
+	f.setup()
+	done := f.send()
+	liveAwaitPrompt(t, f.as)
+	task := waitTask(t, f)
+	f.as.events <- reviewTool("go version")
+	liveWait(t, func() bool {
+		saved, err := f.rm.tasks.Get(task.ID)
+		return err == nil && saved.ReviewState == "user"
+	})
+	if len(a.reviews) != 0 || len(f.as.permissions) != 0 {
+		t.Fatal("default supervisor automatically reviewed or approved a tool")
+	}
+	task, err := f.rm.tasks.Get(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.rm.decideReview(followupOwner(f), []string{task.ID, task.ReviewID, "allow"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	awaitDecision(t, f.as, "allow")
+	f.as.events <- Event{Type: EventResult, Done: true, Content: "human-approved result"}
+	if result := liveAwaitResult(t, done); result.err != nil || result.text != "human-approved result" {
+		t.Fatal(result)
+	}
+}
+
 func (a *mutableRelaySupervisor) RelayDelegationCeiling() string {
 	if a.restricted.Load() {
 		return RelayReadOnly

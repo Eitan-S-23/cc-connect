@@ -247,6 +247,7 @@ func (rm *RelayManager) taskResponse(task *relaytask.Task) *RelayResponse {
 		return &RelayResponse{TaskID: task.ID, State: task.State, Response: "Result access is blocked for this project binding."}
 	}
 	return &RelayResponse{Response: relayResultText(task), TaskID: task.ID, State: task.State,
+		ExecutionWorkDir: task.ExecutionWorkDir, ExecutionBoundary: task.ExecutionBoundary,
 		SourceReceived: task.SourceReceived, ChatDelivered: task.SourceChat == "delivered",
 		ModelRead: task.ModelRead, ToolReturned: task.ToolReturned}
 }

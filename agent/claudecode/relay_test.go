@@ -53,3 +53,22 @@ func TestRelayClaudeRootDefaultModeDoesNotEnableBypassPermissions(t *testing.T) 
 		t.Fatalf("root relay changed default permission mode: %q", b.mode)
 	}
 }
+
+func TestRelayClaudeDefaultDispatchRetainsNativePermissionPolicy(t *testing.T) {
+	for _, mode := range []string{"default", "auto", "acceptEdits", "bypassPermissions", "plan", "dontAsk"} {
+		t.Run(mode, func(t *testing.T) {
+			a := &Agent{mode: mode}
+			want := core.RelayFullAccess
+			if mode == "plan" || mode == "dontAsk" {
+				want = core.RelayReadOnly
+			}
+			policy, ok := any(a).(interface{ RelayDelegationCeiling() string })
+			if !ok || policy.RelayDelegationCeiling() != want {
+				t.Fatal("native Claude dispatch incorrectly narrowed to unsupported isolation")
+			}
+			if a.RelayToolReviewAutomatic() != (mode == "bypassPermissions") || a.GetMode() != mode {
+				t.Fatal("dispatch authority changed automatic tool approval or daily mode")
+			}
+		})
+	}
+}
