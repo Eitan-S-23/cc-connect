@@ -141,6 +141,10 @@ func (rm *RelayManager) deliverConversationReview(t *relaytask.Task, j *relayRev
 	msg.relayFollowup = func(ready bool) string {
 		fresh, _, err := rm.supervisor(t.TargetNode, j.request)
 		if !ready || err != nil || !s.ownsTurn(gen) || fresh.SourceRoute != r {
+			select {
+			case j.model <- relayVerdict{Decision: "escalate"}:
+			default:
+			}
 			return ""
 		}
 		rm.reviews.mu.Lock()
@@ -215,7 +219,15 @@ func (e *Engine) interceptRelayReview(key string, ev Event) (PermissionResult, b
 	if len(body) < 3 || body[0] != '\'' || body[len(body)-1] != '\'' || strings.Contains(body[1:len(body)-1], "'") {
 		return result, true
 	}
-	if err := e.relayManager.modelReview(e.name, key, parts[0], parts[1], body[1:len(body)-1]); err != nil {
+	rm := e.relayManager
+	if err := rm.ensureTasks(); err != nil {
+		return result, true
+	}
+	task, err := rm.tasks.Get(parts[0])
+	if err != nil || task.SourceProject != e.name || e.interactiveKeyForSessionKey(task.SourceRoute.Session) != key {
+		return result, true
+	}
+	if err := rm.modelReview(e.name, task.SourceRoute.Session, parts[0], parts[1], body[1:len(body)-1]); err != nil {
 		result.Message = err.Error()
 	} else {
 		result.Message = "CC Connect recorded the supervisor decision. No shell was executed. Do not retry this control request."

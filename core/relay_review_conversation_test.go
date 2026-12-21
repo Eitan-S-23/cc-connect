@@ -10,10 +10,15 @@ type conversationReviewSupervisor struct{ *supervisorFixture }
 
 func (*conversationReviewSupervisor) RelayReviewsInConversation() bool { return true }
 
+type conversationReviewSession struct{ *liveTestSession }
+
+func (*conversationReviewSession) CurrentSessionID() string { return "original-supervisor-thread" }
+
 func startConversationReview(t *testing.T, busy bool) (*liveFixture, *conversationReviewSupervisor, *Session, uint64) {
 	t.Helper()
 	f := newLiveFixture(t)
 	a := &conversationReviewSupervisor{newSupervisor(f.a)}
+	a.override = &conversationReviewSession{a.session}
 	f.a.agent = a
 	f.setup()
 	s := f.a.sessions.GetOrCreateActive(f.request().SessionKey)
@@ -105,6 +110,24 @@ func TestRelayBusyOriginalSupervisorReceivesSupplement(t *testing.T) {
 	f.as.events <- Event{Type: EventResult, Done: true, Content: "denied"}
 }
 
+func TestRelayOriginalSupervisorResumeMismatchCannotReview(t *testing.T) {
+	f, a, _, _ := startConversationReview(t, false)
+	// This backend violates resume by reporting another native conversation.
+	a.override = a.session
+	r := f.request()
+	r.Async = true
+	if _, err := f.rm.Send(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	liveAwaitPrompt(t, f.as)
+	f.as.events <- reviewTool("go version")
+	awaitDecision(t, f.as, "deny")
+	if len(a.session.prompts) != 0 || len(a.reviews) != 0 {
+		t.Fatal("a different conversation received the review")
+	}
+	f.as.events <- Event{Type: EventResult, Done: true, Content: "denied"}
+}
+
 func TestRelayModelCannotGrantSessionOrReviewAfterConversationSwitch(t *testing.T) {
 	f, a, source, gen := startConversationReview(t, true)
 	t.Cleanup(func() { source.UnlockWithoutUpdate(gen) })
@@ -150,4 +173,28 @@ func TestRelayReviewControlDoesNotExecuteShellOrApproveOtherTools(t *testing.T) 
 			t.Fatal("shell control granted execution")
 		}
 	}
+}
+
+func TestRelayOriginalSupervisorSyncWaitDetachesForReview(t *testing.T) {
+	f, _, source, gen := startConversationReview(t, true)
+	t.Cleanup(func() { source.UnlockWithoutUpdate(gen) })
+	done := f.send()
+	liveAwaitPrompt(t, f.as)
+	f.as.events <- reviewTool("go version")
+	outcome := liveAwaitResult(t, done)
+	if outcome.err != nil || !strings.Contains(outcome.text, "Do not resubmit") {
+		t.Fatal("main native tool remained blocked on its child's review", outcome)
+	}
+	st := f.a.interactiveStates[f.a.interactiveKeyForSessionKey(f.request().SessionKey)]
+	select {
+	case <-st.agentSession.(*steerCardWorker).inputs:
+	case <-time.After(3 * time.Second):
+		t.Fatal("review did not reach unblocked parent")
+	}
+	task := waitTask(t, f)
+	if err := f.rm.modelReview("a", f.request().SessionKey, task.ID, task.ReviewID, `{"Decision":"allow"}`); err != nil {
+		t.Fatal(err)
+	}
+	awaitDecision(t, f.as, "allow")
+	f.as.events <- Event{Type: EventResult, Done: true, Content: "done"}
 }

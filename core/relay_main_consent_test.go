@@ -13,7 +13,7 @@ func TestRelayParentSessionConsentInheritedWithoutAnotherReviewer(t *testing.T) 
 	key := f.a.interactiveKeyForSessionKey(r.SessionKey)
 	st := f.a.interactiveStates[key]
 	st.approveAll = true
-	f.a.grantMainConsent(st, &Message{SessionKey: r.SessionKey}, "native-human-approval")
+	f.a.grantMainConsent(st, &Message{SessionKey: r.SessionKey, UserID: "admin"}, "native-human-approval")
 	r.Async = true
 	response, err := f.rm.Send(t.Context(), r)
 	if err != nil {
@@ -38,7 +38,7 @@ func TestRelayParentConsentExpiresWithBindingThreadAndSession(t *testing.T) {
 	r := f.request()
 	st := f.a.interactiveStates[f.a.interactiveKeyForSessionKey(r.SessionKey)]
 	st.approveAll = true
-	f.a.grantMainConsent(st, &Message{SessionKey: r.SessionKey}, "human")
+	f.a.grantMainConsent(st, &Message{SessionKey: r.SessionKey, UserID: "admin"}, "human")
 	task := &relaytask.Task{Request: relaytask.Request{SourceProject: "a"}, SourceRoute: relaytask.Route{Session: r.SessionKey}}
 	if id, _ := f.rm.inheritedMainConsent(task, a); id == "" {
 		t.Fatal("missing parent consent")

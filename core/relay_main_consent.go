@@ -48,6 +48,9 @@ func (e *Engine) mainConsentScope(key string) string {
 }
 
 func (e *Engine) grantMainConsent(st *interactiveState, msg *Message, request string) {
+	if msg.UserID == "" || !e.isAdmin(msg.UserID) {
+		return
+	}
 	scope := e.mainConsentScope(msg.SessionKey)
 	if scope == "" {
 		return

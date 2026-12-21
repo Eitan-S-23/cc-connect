@@ -431,7 +431,7 @@ func (rm *RelayManager) sendRemote(ctx context.Context, req RelayRequest, before
 			saved.ToolReturned = true
 			return rm.taskResponse(saved), nil
 		}
-		if saved.Question != "" {
+		if saved.Question != "" || saved.ReviewID != "" {
 			return rm.detachRelay(task.ID)
 		}
 		if callErr != nil {

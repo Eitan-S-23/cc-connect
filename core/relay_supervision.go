@@ -165,6 +165,19 @@ func (rm *RelayManager) pollReview(node string, r relayReviewRequest) (relayVerd
 	}
 	rr.jobs[r.ID] = job
 	rr.wg.Add(1)
+	if relayReviewsInConversation(a) {
+		// A synchronous native relay command must return its pending receipt
+		// before the same main model can consume the child's review supplement.
+		rm.tasksMu.Lock()
+		turn := rm.turns[t.ID]
+		rm.tasksMu.Unlock()
+		if turn != nil {
+			select {
+			case turn.question <- struct{}{}:
+			default:
+			}
+		}
+	}
 	go rm.runReview(t, a, job, reuse, sessionApproved)
 	rm.wakeTasks()
 	return job.verdict, nil
@@ -216,6 +229,7 @@ func (rm *RelayManager) runReview(t *relaytask.Task, a Agent, j *relayReviewJob,
 				next.ID = relaytask.NewID()
 				next.Task = id
 				next.Depth++
+				j.grantID = next.ID
 				v = parent.obtainReview(ctx, next)
 			}
 		} else {
@@ -258,7 +272,12 @@ func (rm *RelayManager) runReview(t *relaytask.Task, a Agent, j *relayReviewJob,
 			j.grantID = r.ID
 		}
 		s.ReviewLog = append(s.ReviewLog, r.ID+" "+decision+" "+time.Now().UTC().Format(time.RFC3339))
+		actorID := t.SourceProject
+		if actor == "user" || actor == "user-session" {
+			actorID = t.SourceRoute.User
+		}
 		s.ReviewAudit = append(s.ReviewAudit, relaytask.ReviewRecord{ID: r.ID, Decision: decision, Actor: actor,
+			ActorID: actorID, Node: rm.tasks.Node,
 			Project: t.SourceProject, Conversation: t.SourceRoute.Conversation,
 			GrantID: j.grantID, Tool: r.Tool, Time: time.Now().UTC()})
 		return nil

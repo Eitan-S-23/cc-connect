@@ -82,6 +82,8 @@ type ReviewRecord struct {
 	ID           string    `json:"id"`
 	Decision     string    `json:"decision"`
 	Actor        string    `json:"actor"`
+	ActorID      string    `json:"actor_id,omitempty"`
+	Node         string    `json:"node,omitempty"`
 	Project      string    `json:"project,omitempty"`
 	Conversation string    `json:"conversation,omitempty"`
 	GrantID      string    `json:"grant_id,omitempty"`
