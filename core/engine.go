@@ -3907,7 +3907,8 @@ found:
 
 	decision := explicitPermissionDecision(content)
 
-	if decision == "allow-all" {
+	switch decision {
+	case "allow-all":
 		if err := state.agentSession.RespondPermission(pending.RequestID, PermissionResult{
 			Behavior:     "allow",
 			UpdatedInput: pending.ToolInput,
@@ -3921,7 +3922,7 @@ found:
 			e.grantMainConsent(state, msg, pending.RequestID)
 			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgPermissionApproveAll))
 		}
-	} else if decision == "allow" {
+	case "allow":
 		if err := state.agentSession.RespondPermission(pending.RequestID, PermissionResult{
 			Behavior:     "allow",
 			UpdatedInput: pending.ToolInput,
@@ -3931,7 +3932,7 @@ found:
 		} else {
 			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgPermissionAllowed))
 		}
-	} else if decision == "deny" {
+	case "deny":
 		if err := state.agentSession.RespondPermission(pending.RequestID, PermissionResult{
 			Behavior: "deny",
 			Message:  "User denied this tool use.",
@@ -3939,7 +3940,7 @@ found:
 			slog.Error("failed to send deny response", "error", err)
 		}
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgPermissionDenied))
-	} else {
+	default:
 		if msg.IsPermissionResponse {
 			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgPermissionHint))
 			return true
