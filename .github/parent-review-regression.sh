@@ -33,8 +33,9 @@ python3 -B - <<'PY'
 from pathlib import Path
 p = Path('core/relay_supervision.go')
 s = p.read_text()
-assert s.count('if relayReviewsInConversation(a) {') == 1
-p.write_text(s.replace('if relayReviewsInConversation(a) {', 'if false && relayReviewsInConversation(a) {'))
+old = 'if relayReviewsInConversation(a) {\n\t\t\tactor = "main-agent"'
+assert s.count(old) == 1
+p.write_text(s.replace(old, 'if false && relayReviewsInConversation(a) {\n\t\t\tactor = "main-agent"'))
 PY
 expect_failure original-main ./core TestRelayOriginalSupervisorWakesBeforeChildFinishes 'agent did not receive task'
 python3 -B - <<'PY'
