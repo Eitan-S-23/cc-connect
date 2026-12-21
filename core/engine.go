@@ -3905,9 +3905,9 @@ found:
 		return true
 	}
 
-	lower := strings.ToLower(strings.TrimSpace(content))
+	decision := explicitPermissionDecision(content)
 
-	if isApproveAllResponse(lower) {
+	if decision == "allow-all" {
 		if err := state.agentSession.RespondPermission(pending.RequestID, PermissionResult{
 			Behavior:     "allow",
 			UpdatedInput: pending.ToolInput,
@@ -3921,7 +3921,7 @@ found:
 			e.grantMainConsent(state, msg, pending.RequestID)
 			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgPermissionApproveAll))
 		}
-	} else if isAllowResponse(lower) {
+	} else if decision == "allow" {
 		if err := state.agentSession.RespondPermission(pending.RequestID, PermissionResult{
 			Behavior:     "allow",
 			UpdatedInput: pending.ToolInput,
@@ -3931,7 +3931,7 @@ found:
 		} else {
 			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgPermissionAllowed))
 		}
-	} else if isDenyResponse(lower) {
+	} else if decision == "deny" {
 		if err := state.agentSession.RespondPermission(pending.RequestID, PermissionResult{
 			Behavior: "deny",
 			Message:  "User denied this tool use.",
@@ -3940,8 +3940,11 @@ found:
 		}
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgPermissionDenied))
 	} else {
-		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgPermissionHint))
-		return true
+		if msg.IsPermissionResponse {
+			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgPermissionHint))
+			return true
+		}
+		return false // Preserve an ordinary assignment in the normal busy queue.
 	}
 
 	state.mu.Lock()

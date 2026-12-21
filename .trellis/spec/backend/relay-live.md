@@ -102,6 +102,13 @@ state without this explicit provenance is not inherited. Questions still need
 answers. Durable review_audit and structured logs record actor, source project,
 conversation, request, decision and originating grant without tool arguments.
 
+Native permission replies must be explicit short decisions, optionally addressed
+with platform @mentions. Ordinary assignments, quoted command/JSON examples,
+negations and conflicting choices cannot select Allow or Allow All. Such normal
+messages retain the normal busy-queue path while the original request stays
+pending. Native questions still accept free-form answers. Invalid permission
+callbacks remain callbacks and must not become model instructions.
+
 Every native Claude spawn must explicitly pass the selected permission mode,
 including default, on fresh, resumed and wrapped invocations. Omitting the flag
 can select native auto even while the bridge reports default. Never repair this

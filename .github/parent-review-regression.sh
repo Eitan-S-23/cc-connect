@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 mkdir -p .cache/verification/parent-review
-files=(agent/codex/relay.go core/relay_supervision.go agent/antigravity/permission_bridge.go)
+files=(agent/codex/relay.go core/relay_supervision.go agent/antigravity/permission_bridge.go core/engine.go)
 for file in "${files[@]}"; do
   cp "$file" ".cache/verification/parent-review/$(basename "$(dirname "$file")")-$(basename "$file")"
 done
@@ -47,6 +47,23 @@ assert s.count(old) == 1
 p.write_text(s.replace(old, 'if false && isQuestion {\n\t\tevent.ToolName = "AskUserQuestion"'))
 PY
 expect_failure native-question ./agent/antigravity TestAgyNativeQuestionGetsRealBridgeAnswerInsteadOfEmptyA1 'question structure was lost'
+python3 -B - <<'PY'
+from pathlib import Path
+p = Path('core/engine.go')
+s = p.read_text()
+old = 'decision := explicitPermissionDecision(content)'
+assert s.count(old) == 1
+legacy = '''decision := func() string {
+    lower := strings.ToLower(strings.TrimSpace(content))
+    if isApproveAllResponse(lower) { return "allow-all" }
+    if isAllowResponse(lower) { return "allow" }
+    if isDenyResponse(lower) { return "deny" }
+    return ""
+}()'''
+p.write_text(s.replace(old, legacy))
+PY
+expect_failure incidental-consent ./core TestHandlePendingPermission_OrdinaryAssignmentDoesNotGrantConsent 'ordinary assignment was consumed'
 restore
 trap - EXIT
 bash .github/ci-command.sh parent-review-fixed go test -race -tags 'goolm,no_web' -count=1 -timeout 3m ./core ./agent/codex ./agent/claudecode ./agent/antigravity -run '^Test(Relay(OriginalSupervisor|BusyOriginal|ModelCannot|ReviewControl|Parent|CodeMode|ClaudeSupplement)|Agy(NativeQuestion|ManagedYoloQuestions|UnknownQuestion))'
+bash .github/ci-command.sh explicit-consent-fixed go test -race -tags 'goolm,no_web' -count=1 -timeout 1m ./core -run '^Test(ExplicitPermission|HandlePendingPermission_|CUJ_Relay6_)'
