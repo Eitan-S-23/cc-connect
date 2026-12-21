@@ -74,6 +74,8 @@ jobs:
           }
       - name: Windows process, backup and restart regressions
         run: .github/windows-ci-command.ps1 focused go test -tags 'goolm,no_web' -count=1 -v -timeout 12m ./core ./daemon ./cmd/cc-connect -run 'Test(Windows|UpdateTransaction|RestartNotify|CUJ_U1|RunCommandInKillJob|AcquireSupervisor|WaitForSupervisor|AdoptExisting)'
+      - name: Native Windows hook quoting and inherited worker CLI environment
+        run: .github/windows-ci-command.ps1 native-hook go test -tags 'goolm,no_web' -count=1 -v -timeout 2m ./agent/antigravity ./cmd/cc-connect -run '^Test(Agy(WindowsHook|UnixHook)|WorkerCLI|ActualDaemonStill)'
       - name: Build and vet on real Windows
         run: |
           .github/windows-ci-command.ps1 build go build -tags 'goolm,no_web' ./...

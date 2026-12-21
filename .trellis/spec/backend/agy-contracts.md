@@ -62,6 +62,11 @@ for the default regressions.
   terminal-only frames. Retain failures/output; do not fabricate thinking text.
 - Usage is optional. Preserve reported zero cache counts, but never invent a
   context-window size or convert an absent report into zero usage.
+- Hook commands must match the native platform shell. Windows uses double-quoted
+  cmd.exe paths, never POSIX single quotes. Reject unsafe executable-path
+  expansions before starting the turn; preserve Unix quoting and user hook files.
+  Loaded hooks are not proof of execution: verify question delivery and nonempty
+  answers separately.
 - Full-access relay clones retain provider/model/effort and reject resume wrapper
   arguments; StartSession ignores the normal inbox's conversation ID. Daily mode
   stays unchanged. Plan mode is not advertised as an enforced readonly sandbox.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 mkdir -p .cache/verification/parent-review
-files=(agent/codex/relay.go core/relay_supervision.go agent/antigravity/permission_bridge.go core/engine.go)
+files=(agent/codex/relay.go core/relay_supervision.go agent/antigravity/permission_bridge.go core/engine.go cmd/cc-connect/main.go)
 for file in "${files[@]}"; do
   cp "$file" ".cache/verification/parent-review/$(basename "$(dirname "$file")")-$(basename "$file")"
 done
@@ -63,7 +63,26 @@ legacy = '''decision := func() string {
 p.write_text(s.replace(old, legacy))
 PY
 expect_failure incidental-consent ./core TestHandlePendingPermission_OrdinaryAssignmentDoesNotGrantConsent 'ordinary assignment was consumed'
+python3 -B - <<'PY'
+from pathlib import Path
+p = Path('agent/antigravity/permission_bridge.go')
+s = p.read_text()
+old = 'return `"` + executable + `" _agy-permission-hook`, nil'
+assert s.count(old) == 1
+p.write_text(s.replace(old, 'return shellQuote(executable) + " _agy-permission-hook", nil'))
+PY
+expect_failure windows-hook ./agent/antigravity TestAgyWindowsHookUsesNativeShellQuoting 'Windows hook still uses POSIX quoting'
+python3 -B - <<'PY'
+from pathlib import Path
+p = Path('cmd/cc-connect/main.go')
+s = p.read_text()
+old = 'if opts.showVersion || len(opts.args) > 0 {'
+assert s.count(old) == 1
+p.write_text(s.replace(old, 'if false && (opts.showVersion || len(opts.args) > 0) {'))
+PY
+expect_failure worker-cli ./cmd/cc-connect TestWorkerCLIIsNotASupervisedDaemon 'worker CLI incorrectly entered daemon startup'
 restore
 trap - EXIT
 bash .github/ci-command.sh parent-review-fixed go test -race -tags 'goolm,no_web' -count=1 -timeout 3m ./core ./agent/codex ./agent/claudecode ./agent/antigravity -run '^Test(Relay(OriginalSupervisor|BusyOriginal|ModelCannot|ReviewControl|Parent|CodeMode|ClaudeSupplement)|Agy(NativeQuestion|ManagedYoloQuestions|UnknownQuestion))'
 bash .github/ci-command.sh explicit-consent-fixed go test -race -tags 'goolm,no_web' -count=1 -timeout 1m ./core -run '^Test(ExplicitPermission|HandlePendingPermission_|CUJ_Relay6_)'
+bash .github/ci-command.sh windows-hook-fixed go test -race -tags 'goolm,no_web' -count=1 -timeout 1m ./agent/antigravity ./cmd/cc-connect -run '^Test(Agy(WindowsHook|UnixHook)|WorkerCLI|ActualDaemonStill)'

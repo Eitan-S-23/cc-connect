@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -145,6 +146,10 @@ func createAgyConfigOverlay(rootDir, homeDir string, questionsOnly ...bool) (str
 	if err != nil {
 		return "", fmt.Errorf("resolve cc-connect executable for Agy hook: %w", err)
 	}
+	command, err := agyPermissionHookCommand(executable, runtime.GOOS)
+	if err != nil {
+		return "", err
+	}
 	matcher := "*"
 	if len(questionsOnly) > 0 && questionsOnly[0] {
 		matcher = "ask_question"
@@ -156,7 +161,7 @@ func createAgyConfigOverlay(rootDir, homeDir string, questionsOnly ...bool) (str
 				"hooks": []any{
 					map[string]any{
 						"type":    "command",
-						"command": shellQuote(executable) + " _agy-permission-hook",
+						"command": command,
 						"timeout": 86400,
 					},
 				},
@@ -202,6 +207,18 @@ func mirrorDirectoryEntries(sourceDir, targetDir string, skip map[string]bool) e
 
 func shellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
+}
+
+func agyPermissionHookCommand(executable, goos string) (string, error) {
+	if goos != "windows" {
+		return shellQuote(executable) + " _agy-permission-hook", nil
+	}
+	// The native Windows hook executor uses cmd.exe, not a POSIX shell.
+	// Reject expansion characters rather than invoking a different executable.
+	if strings.ContainsAny(executable, "\x00\r\n\"%!") {
+		return "", fmt.Errorf("antigravity: executable path cannot be represented safely in a Windows hook command")
+	}
+	return `"` + executable + `" _agy-permission-hook`, nil
 }
 
 func bridgeTokenEqual(got, want string) bool {

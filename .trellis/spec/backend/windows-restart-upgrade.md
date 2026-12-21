@@ -1,5 +1,10 @@
 # Windows managed restart and upgrade
 
+- Native worker CLI/API clients may inherit supervisor environment variables.
+  Apply the start gate and supervised elevation requirement only to actual
+  daemon startup, not version/skills/relay commands. Daemon, controller and task
+  management retain their own elevation checks; API authorization is unchanged.
+
 - `/restart` and the post-install restart use the same host lifecycle.
 - Bind one task/action to the current config through the live process ancestry;
   verify process creation times and task fingerprint before destructive actions.

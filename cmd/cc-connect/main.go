@@ -251,11 +251,14 @@ func main() {
 		runDaemonSupervisor(os.Args[2:])
 		return
 	}
-	if err := daemon.WaitForSupervisorStartGate(); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+	rootOpts, err := parseRootCLIOptions(os.Args[1:])
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return
+		}
+		os.Exit(2)
 	}
-	if err := daemon.RequireSupervisedElevation(); err != nil {
+	if err := checkDaemonStartup(rootOpts, daemon.WaitForSupervisorStartGate, daemon.RequireSupervisedElevation); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
@@ -279,14 +282,6 @@ func main() {
 		logWriter = w
 		logCloser = w
 		slog.SetDefault(slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo})))
-	}
-
-	rootOpts, err := parseRootCLIOptions(os.Args[1:])
-	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return
-		}
-		os.Exit(2)
 	}
 
 	// Cross-check: the rotating-writer setup above consumed a pre-scanned
@@ -1493,6 +1488,17 @@ func runTopLevelCommand(args []string) bool {
 	}
 	handler(args[1:])
 	return true
+}
+
+func checkDaemonStartup(opts rootCLIOptions, waitForGate, requireElevation func() error) error {
+	// Agents inherit the supervisor environment, but CLI/API clients are not daemons.
+	if opts.showVersion || len(opts.args) > 0 {
+		return nil
+	}
+	if err := waitForGate(); err != nil {
+		return err
+	}
+	return requireElevation()
 }
 
 type rootCLIOptions struct {
