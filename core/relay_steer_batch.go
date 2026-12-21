@@ -33,6 +33,10 @@ func (e *Engine) taskIdentity(task *relaytask.Task) string {
 	return e.steerLabel(steerTarget{Task: task.ID, Ref: relayProjectRef{Project: task.TargetProject, Node: task.TargetNode}})
 }
 func (e *Engine) taskActions(b *CardBuilder, t *relaytask.Task, detail bool) {
+	if detail && len(t.ReviewAudit) > 0 {
+		last := t.ReviewAudit[len(t.ReviewAudit)-1]
+		b.Note(e.i18n.Tf("relay_review_audit", last.Actor, last.Project, last.Conversation, last.Decision, last.GrantID))
+	}
 	if canReassign(t) {
 		b.ButtonsEqual(DefaultBtn(e.i18n.T("relay_mode_reassign"), "cmd:/relay manage task-reassign "+t.ID))
 	}

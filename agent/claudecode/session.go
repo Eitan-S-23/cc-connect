@@ -1136,6 +1136,21 @@ func (cs *claudeSession) Send(prompt string, messageID string, images []core.Ima
 	})
 }
 
+// SteerUserInput supplements the active native turn without starting another
+// retry/usage lifecycle. It never starts a fresh conversation while idle.
+func (cs *claudeSession) SteerUserInput(prompt string) (bool, error) {
+	if !cs.alive.Load() || !cs.RetryTurnActive() {
+		return false, nil
+	}
+	err := cs.writeJSON(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": prompt},
+	})
+	return err == nil, err
+}
+
+var _ core.UserInputSteerer = (*claudeSession)(nil)
+
 // RespondPermission writes a control_response to the Claude process stdin.
 func (cs *claudeSession) RespondPermission(requestID string, result core.PermissionResult) error {
 	if !cs.alive.Load() {

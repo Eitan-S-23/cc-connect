@@ -168,6 +168,8 @@ jobs:
 
       - name: Prove supervisor review, session consent and escalation mentions
         run: bash .github/relay-supervisor-regression.sh
+      - name: Prove original-parent approval, Code Mode and native question regressions
+        run: bash .github/parent-review-regression.sh
 
       - name: Run critical user journeys and permission regression
         run: |

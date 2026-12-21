@@ -10,13 +10,28 @@ import (
 
 func (a *Agent) RelayExecutionCeiling() string { return a.RelayDelegationCeiling() }
 
-// Only the exact daily App Server question switch is independent of the
-// sandbox. Isolated adapters still start with no extra arguments.
+func (a *Agent) RelayReviewsInConversation() bool { return true }
+
+// These App Server feature switches change tool presentation, not the sandbox.
+// Never carry daily arguments into an isolated execution adapter.
 func (a *Agent) relayConfigSupportedLocked() bool {
 	if a.permissionProfile != "" || normalizeAppServerURL(a.appServerURL) != "stdio://" {
 		return false
 	}
-	return len(a.cliExtraArgs) == 0 || a.backend == "app_server" && slices.Equal(a.cliExtraArgs, []string{"--enable", "default_mode_request_user_input"})
+	if len(a.cliExtraArgs) > 0 && a.backend != "app_server" {
+		return false
+	}
+	for i := 0; i < len(a.cliExtraArgs); i += 2 {
+		if i+1 >= len(a.cliExtraArgs) || a.cliExtraArgs[i] != "--enable" {
+			return false
+		}
+		switch a.cliExtraArgs[i+1] {
+		case "default_mode_request_user_input", "code_mode":
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func (a *Agent) RelayDelegationCeiling() string {

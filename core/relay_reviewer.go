@@ -13,6 +13,17 @@ type RelayReviewer interface {
 	NewRelayReviewer() (Agent, error)
 }
 
+// Conversation supervisors receive requests in their original native thread.
+// This capability never grants authority to approve their own tools.
+type RelayConversationReviewer interface {
+	RelayReviewsInConversation() bool
+}
+
+func relayReviewsInConversation(a Agent) bool {
+	v, ok := a.(RelayConversationReviewer)
+	return ok && v.RelayReviewsInConversation()
+}
+
 // Native interactive execution and permission to approve another agent's tools
 // are separate capabilities. Unknown adapters retain their existing ceiling.
 func relayToolReviewAutomatic(a Agent) bool {

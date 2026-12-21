@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+set -euo pipefail
+mkdir -p .cache/verification/parent-review
+files=(agent/codex/relay.go core/relay_supervision.go agent/antigravity/permission_bridge.go)
+for file in "${files[@]}"; do
+  cp "$file" ".cache/verification/parent-review/$(basename "$(dirname "$file")")-$(basename "$file")"
+done
+restore() {
+  for file in "${files[@]}"; do
+    cp ".cache/verification/parent-review/$(basename "$(dirname "$file")")-$(basename "$file")" "$file"
+  done
+}
+trap restore EXIT
+expect_failure() {
+  local label=$1 package=$2 test=$3 reason=$4
+  local log=".cache/verification/parent-review/${label}-before.log"
+  if go test -tags 'goolm,no_web' -count=1 -timeout 45s "$package" -run "^${test}$" >"$log" 2>&1; then
+    echo "Regression ${label} unexpectedly passed" >&2
+    exit 1
+  fi
+  grep -q "$reason" "$log"
+  restore
+}
+python3 -B - <<'PY'
+from pathlib import Path
+p = Path('agent/codex/relay.go')
+s = p.read_text()
+assert s.count('"default_mode_request_user_input", "code_mode"') == 1
+p.write_text(s.replace('"default_mode_request_user_input", "code_mode"', '"default_mode_request_user_input"'))
+PY
+expect_failure code-mode ./agent/codex TestRelayCodeModeDoesNotSilentlyDowngradeWorkspaceTasks 'ceiling=readonly'
+python3 -B - <<'PY'
+from pathlib import Path
+p = Path('core/relay_supervision.go')
+s = p.read_text()
+assert s.count('if relayReviewsInConversation(a) {') == 1
+p.write_text(s.replace('if relayReviewsInConversation(a) {', 'if false && relayReviewsInConversation(a) {'))
+PY
+expect_failure original-main ./core TestRelayOriginalSupervisorWakesBeforeChildFinishes 'agent did not receive task'
+python3 -B - <<'PY'
+from pathlib import Path
+p = Path('agent/antigravity/permission_bridge.go')
+s = p.read_text()
+old = 'if isQuestion {\n\t\tevent.ToolName = "AskUserQuestion"'
+assert s.count(old) == 1
+p.write_text(s.replace(old, 'if false && isQuestion {\n\t\tevent.ToolName = "AskUserQuestion"'))
+PY
+expect_failure native-question ./agent/antigravity TestAgyNativeQuestionGetsRealBridgeAnswerInsteadOfEmptyA1 'question structure was lost'
+restore
+trap - EXIT
+bash .github/ci-command.sh parent-review-fixed go test -race -tags 'goolm,no_web' -count=1 -timeout 3m ./core ./agent/codex ./agent/claudecode ./agent/antigravity -run '^Test(Relay(OriginalSupervisor|BusyOriginal|ModelCannot|ReviewControl|Parent|CodeMode|ClaudeSupplement)|Agy(NativeQuestion|ManagedYoloQuestions|UnknownQuestion))'

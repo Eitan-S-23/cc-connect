@@ -91,3 +91,40 @@ func TestRelayQuestionFeatureDoesNotDowngradeSupervisor(t *testing.T) {
 		}
 	}
 }
+
+func TestRelayCodeModeDoesNotSilentlyDowngradeWorkspaceTasks(t *testing.T) {
+	for _, flags := range [][]string{
+		{"--enable", "code_mode"},
+		{"--enable", "code_mode", "--enable", "default_mode_request_user_input"},
+	} {
+		a := &Agent{workDir: t.TempDir(), codexHome: t.TempDir(), backend: "app_server", mode: "yolo", cliExtraArgs: flags}
+		for mode, want := range map[string]string{"yolo": "full", "auto-edit": "workspace", "suggest": "readonly"} {
+			a.mode = mode
+			if got := a.RelayDelegationCeiling(); got != want {
+				t.Fatalf("%v %s ceiling=%s, want %s", flags, mode, got, want)
+			}
+		}
+		a.mode = "yolo"
+		clone, err := a.NewRelayExecutionAgent(core.RelayWorkspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := clone.(*Agent)
+		t.Cleanup(func() { _ = c.Stop() })
+		approval, sandbox := appServerModeSettings(c.mode)
+		if c.mode != "relay-workspace" || len(c.cliExtraArgs) != 0 || approval != "never" || sandbox != "workspace-write" || a.mode != "yolo" {
+			t.Fatal("feature flag altered isolated native execution policy")
+		}
+	}
+	for _, flags := range [][]string{
+		{"--enable", "code_mode", "--yolo"},
+		{"--enable", "code_mode", "-c", "sandbox_mode=\"danger-full-access\""},
+		{"--enable", "code_mode,other"},
+		{"--enable", "code_mode", "--enable"},
+	} {
+		a := &Agent{backend: "app_server", mode: "yolo", cliExtraArgs: flags}
+		if a.RelayDelegationCeiling() != core.RelayReadOnly || len(a.RelayExecutionPresets()) != 0 {
+			t.Fatal("unknown or overriding arguments accepted", flags)
+		}
+	}
+}

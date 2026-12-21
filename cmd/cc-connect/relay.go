@@ -26,7 +26,7 @@ func runRelay(args []string) {
 		if err := runRelayInput(args[1:]); err != nil {
 			relayFatal(err)
 		}
-	case "query", "stop", "pending", "ack", "received", "ask", "answer", "steer", "stop-tree", "reassign":
+	case "query", "stop", "pending", "ack", "received", "ask", "answer", "steer", "stop-tree", "reassign", "review":
 		runRelayTask(args[0], args[1:])
 	case "send":
 		runRelaySend(args[1:])
@@ -96,6 +96,7 @@ Commands:
   query     Read a durable result by task ID
   ask       Ask the source agent: ask TASK_ID "question"
   answer    Answer the current question: answer TASK_ID QUESTION_ID "answer"
+  review    Decide a child request: review TASK_ID REVIEW_ID '{"Decision":"allow"}'
   steer     Supplement an active worker: steer TASK_ID "text"
   queue     Queue follow-ups or manage the current conversation's queue
   stop-tree Stop the specified task and its descendants
@@ -143,9 +144,9 @@ func runRelayTask(operation string, args []string) {
 	}
 	var id, dataDir string
 	var reference, text string
-	if operation == "ask" || operation == "answer" || operation == "steer" || operation == "reassign" {
+	if operation == "ask" || operation == "answer" || operation == "steer" || operation == "reassign" || operation == "review" {
 		n := 2
-		if operation == "answer" || operation == "reassign" {
+		if operation == "answer" || operation == "reassign" || operation == "review" {
 			n = 3
 		}
 		if len(args) < n {

@@ -20,6 +20,8 @@ func (a *Agent) RelayExecutionCeiling() string {
 // Full means retaining the receiver's native policy, not bypassing permissions.
 func (a *Agent) RelayDelegationCeiling() string { return a.RelayExecutionCeiling() }
 
+func (a *Agent) RelayReviewsInConversation() bool { return true }
+
 // Reviewing an exact delegated request does not change native permission mode.
 func (a *Agent) RelayToolReviewAutomatic() bool {
 	switch a.GetMode() {

@@ -33,6 +33,11 @@ func (s *APIServer) handleRelayTask(w http.ResponseWriter, r *http.Request) {
 	var result any
 	var err error
 	switch req.Operation {
+	case "review":
+		err = s.relay.modelReview(req.From, req.Session, req.ID, req.Reference, req.Text)
+		if err == nil {
+			result = map[string]string{"status": "recorded", "task_id": req.ID, "review_id": req.Reference}
+		}
 	case "queue-add", "queue-list", "queue-pause", "queue-resume", "queue-first", "queue-remove":
 		result, err = s.relay.queueCommand(req.Operation, req.From, req.Session, req.ID, req.Reference, req.Text)
 	case "ask", "answer", "steer", "stop-tree", "reassign", "answer-status":

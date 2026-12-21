@@ -19,7 +19,7 @@ const relayReviewTimeout = 4 * time.Minute
 type relayReviews struct {
 	mu       sync.Mutex
 	jobs     map[string]*relayReviewJob
-	sessions map[string]bool
+	sessions map[string]string // exact scope -> originating human review ID
 	closed   bool
 	wg       sync.WaitGroup
 }
@@ -31,6 +31,11 @@ type relayReviewJob struct {
 	human          chan relayVerdict
 	sessionScope   string
 	sessionGranted bool
+	model          chan relayVerdict
+	modelDelivered bool
+	modelDecided   bool
+	actor          string
+	grantID        string
 }
 
 func (rr *relayReviews) close() {
@@ -135,14 +140,16 @@ func (rm *RelayManager) pollReview(node string, r relayReviewRequest) (relayVerd
 			return relayVerdict{}, errors.New("relay: expired review")
 		}
 	}
-	job := &relayReviewJob{request: r, verdict: relayVerdict{Decision: "pending"}, deadline: time.Now().Add(relayReviewTimeout), human: make(chan relayVerdict, 1)}
+	job := &relayReviewJob{request: r, verdict: relayVerdict{Decision: "pending"}, deadline: time.Now().Add(relayReviewTimeout), human: make(chan relayVerdict, 1), model: make(chan relayVerdict, 1)}
 	job.sessionScope = rm.reviewSessionScope(t, a)
-	sessionApproved := len(r.Questions) == 0 && job.sessionScope != "" && rr.sessions[job.sessionScope]
+	job.grantID = rr.sessions[job.sessionScope]
+	sessionApproved := len(r.Questions) == 0 && job.sessionScope != "" && job.grantID != ""
 	reuse := false
 	if r.Depth == 0 && len(r.Questions) == 0 && relayToolReviewAutomatic(a) {
 		for _, prev := range rr.jobs {
 			if prev.request.Task == r.Task && prev.request.Depth == 0 && prev.request.Tool == r.Tool && prev.request.Input == r.Input && prev.verdict.Decision == "repeat" {
 				reuse = true
+				job.grantID = prev.request.ID
 				break
 			}
 		}
@@ -169,16 +176,34 @@ func (rm *RelayManager) runReview(t *relaytask.Task, a Agent, j *relayReviewJob,
 	defer cancel()
 	r := j.request
 	v := relayVerdict{Decision: "allow"}
+	actor := "isolated-reviewer"
+	mainConsent, mainScope := "", ""
+	if len(r.Questions) == 0 && !sessionApproved {
+		mainConsent, mainScope = rm.inheritedMainConsent(t, a)
+	}
+	if sessionApproved || mainConsent != "" {
+		actor = "user-session"
+	} else if reuse {
+		actor = "task-repeat"
+	}
 	automatic := len(r.Questions) == 0 && !sessionApproved
-	if automatic && !relayToolReviewAutomatic(a) {
+	if mainConsent != "" {
+		automatic = false
+	} else if automatic && !relayToolReviewAutomatic(a) {
 		v = relayVerdict{Decision: "escalate"}
 		automatic = false
 	} else if !reuse && !sessionApproved {
-		v = reviewWithAgent(ctx, a, t.Message, r)
+		if relayReviewsInConversation(a) {
+			actor = "main-agent"
+			v = rm.awaitConversationReview(ctx, t, j)
+		} else {
+			v = reviewWithAgent(ctx, a, t.Message, r)
+		}
 	}
 	if v.Decision == "escalate" && ctx.Err() == nil {
 		automatic = false
 		if id := t.SourceRoute.SupervisorID; id != "" {
+			actor = "upstream-supervisor"
 			rm.tasksMu.Lock()
 			parent := rm.turns[id]
 			rm.tasksMu.Unlock()
@@ -194,16 +219,29 @@ func (rm *RelayManager) runReview(t *relaytask.Task, a Agent, j *relayReviewJob,
 				v = parent.obtainReview(ctx, next)
 			}
 		} else {
+			actor = "user"
 			v = rm.awaitHumanReview(ctx, t, j)
 		}
 	}
 	if _, _, err := rm.supervisor(t.TargetNode, r); err != nil || !r.valid(v) || v.Decision == "escalate" || ctx.Err() != nil || automatic && !relayToolReviewAutomatic(a) {
 		v = relayVerdict{Decision: "deny"}
+		actor = "policy"
+		if ctx.Err() != nil {
+			actor = "timeout"
+		}
 	}
 	rm.reviews.mu.Lock()
 	defer rm.reviews.mu.Unlock()
 	if (sessionApproved || j.sessionGranted) && rm.reviewSessionScope(t, a) != j.sessionScope {
 		v = relayVerdict{Decision: "deny"}
+		actor = "policy"
+	}
+	if mainConsent != "" {
+		consent, scope := rm.inheritedMainConsent(t, a)
+		if consent != mainConsent || scope != mainScope {
+			v, actor = relayVerdict{Decision: "deny"}, "policy"
+		}
+		j.grantID = mainConsent
 	}
 	if err := rm.tasks.Update(t.ID, func(s *relaytask.Task) error {
 		if s.ReviewID != r.ID {
@@ -211,25 +249,33 @@ func (rm *RelayManager) runReview(t *relaytask.Task, a Agent, j *relayReviewJob,
 		}
 		if s.Terminal() || s.StopRequested {
 			v = relayVerdict{Decision: "deny"}
+			actor = "policy"
 		}
 		s.ReviewID, s.ReviewState = "", ""
 		decision := v.Decision
 		if j.sessionGranted && decision == "allow" {
 			decision = "allow-session"
+			j.grantID = r.ID
 		}
 		s.ReviewLog = append(s.ReviewLog, r.ID+" "+decision+" "+time.Now().UTC().Format(time.RFC3339))
+		s.ReviewAudit = append(s.ReviewAudit, relaytask.ReviewRecord{ID: r.ID, Decision: decision, Actor: actor,
+			Project: t.SourceProject, Conversation: t.SourceRoute.Conversation,
+			GrantID: j.grantID, Tool: r.Tool, Time: time.Now().UTC()})
 		return nil
 	}); err != nil {
 		v = relayVerdict{Decision: "deny"}
+		actor = "policy"
 	}
 	if j.sessionGranted && v.Decision == "allow" {
 		if rm.reviews.sessions == nil || len(rm.reviews.sessions) >= 256 {
-			rm.reviews.sessions = make(map[string]bool)
+			rm.reviews.sessions = make(map[string]string)
 		}
-		rm.reviews.sessions[j.sessionScope] = true
+		rm.reviews.sessions[j.sessionScope] = r.ID
 	}
 	j.verdict = v
-	slog.Info("relay: supervisor decision", "task", t.ID, "review", r.ID, "decision", v.Decision)
+	j.actor = actor
+	slog.Info("relay: supervisor decision", "task", t.ID, "review", r.ID, "decision", v.Decision,
+		"actor", actor, "reviewer_project", t.SourceProject, "conversation", t.SourceRoute.Conversation, "grant", j.grantID)
 	rm.wakeTasks()
 }
 

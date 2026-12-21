@@ -78,6 +78,17 @@ func (r Request) Digest() string {
 	return hex.EncodeToString(h[:])
 }
 
+type ReviewRecord struct {
+	ID           string    `json:"id"`
+	Decision     string    `json:"decision"`
+	Actor        string    `json:"actor"`
+	Project      string    `json:"project,omitempty"`
+	Conversation string    `json:"conversation,omitempty"`
+	GrantID      string    `json:"grant_id,omitempty"`
+	Tool         string    `json:"tool,omitempty"`
+	Time         time.Time `json:"time"`
+}
+
 type Task struct {
 	Request
 	ExecutionWorkDir   string          `json:"execution_work_dir,omitempty"`
@@ -122,6 +133,7 @@ type Task struct {
 	ReviewID           string          `json:"review_id,omitempty"`
 	ReviewState        string          `json:"review_state,omitempty"`
 	ReviewLog          []string        `json:"review_log,omitempty"`
+	ReviewAudit        []ReviewRecord  `json:"review_audit,omitempty"`
 	Answer             string          `json:"answer,omitempty"`
 	Questions          int             `json:"questions,omitempty"`
 	Reassigned         bool            `json:"reassigned,omitempty"`
@@ -356,6 +368,7 @@ func copyTask(task *Task) *Task {
 	copy.Children = slices.Clone(task.Children)
 	copy.Inputs = slices.Clone(task.Inputs)
 	copy.ReviewLog = slices.Clone(task.ReviewLog)
+	copy.ReviewAudit = slices.Clone(task.ReviewAudit)
 	copy.Artifacts = slices.Clone(task.Artifacts)
 	copy.DeliveredArtifacts = maps.Clone(task.DeliveredArtifacts)
 	return &copy

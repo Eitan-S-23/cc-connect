@@ -32,14 +32,15 @@ type agyHookInput struct {
 }
 
 type agyPermissionBridge struct {
-	ctx       context.Context
-	cancel    context.CancelFunc
-	listener  net.Listener
-	address   string
-	token     string
-	rootDir   string
-	configDir string
-	events    chan<- core.Event
+	ctx           context.Context
+	cancel        context.CancelFunc
+	listener      net.Listener
+	address       string
+	token         string
+	rootDir       string
+	configDir     string
+	questionsOnly bool
+	events        chan<- core.Event
 
 	nextID    atomic.Uint64
 	pendingMu sync.Mutex
@@ -48,7 +49,8 @@ type agyPermissionBridge struct {
 	wg        sync.WaitGroup
 }
 
-func newAgyPermissionBridge(ctx context.Context, events chan<- core.Event, homeDir string) (*agyPermissionBridge, error) {
+func newAgyPermissionBridge(ctx context.Context, events chan<- core.Event, homeDir string, questionsOnly ...bool) (*agyPermissionBridge, error) {
+	onlyQuestions := len(questionsOnly) > 0 && questionsOnly[0]
 	bridgeCtx, cancel := context.WithCancel(ctx)
 	if homeDir == "" {
 		var err error
@@ -69,7 +71,7 @@ func newAgyPermissionBridge(ctx context.Context, events chan<- core.Event, homeD
 		return nil, fmt.Errorf("create permission bridge directory: %w", err)
 	}
 
-	configDir, err := createAgyConfigOverlay(rootDir, homeDir)
+	configDir, err := createAgyConfigOverlay(rootDir, homeDir, onlyQuestions)
 	if err != nil {
 		cancel()
 		_ = os.RemoveAll(rootDir)
@@ -92,22 +94,23 @@ func newAgyPermissionBridge(ctx context.Context, events chan<- core.Event, homeD
 	}
 
 	bridge := &agyPermissionBridge{
-		ctx:       bridgeCtx,
-		cancel:    cancel,
-		listener:  listener,
-		address:   listener.Addr().String(),
-		token:     base64.RawURLEncoding.EncodeToString(tokenBytes),
-		rootDir:   rootDir,
-		configDir: configDir,
-		events:    events,
-		pending:   make(map[string]chan core.PermissionResult),
+		ctx:           bridgeCtx,
+		cancel:        cancel,
+		listener:      listener,
+		address:       listener.Addr().String(),
+		token:         base64.RawURLEncoding.EncodeToString(tokenBytes),
+		rootDir:       rootDir,
+		configDir:     configDir,
+		questionsOnly: onlyQuestions,
+		events:        events,
+		pending:       make(map[string]chan core.PermissionResult),
 	}
 	bridge.wg.Add(1)
 	go bridge.acceptLoop()
 	return bridge, nil
 }
 
-func createAgyConfigOverlay(rootDir, homeDir string) (string, error) {
+func createAgyConfigOverlay(rootDir, homeDir string, questionsOnly ...bool) (string, error) {
 	// Antigravity currently stores its CLI state under .gemini and exposes it
 	// through the --gemini_dir compatibility flag.
 	realConfigRoot := filepath.Join(homeDir, ".gemini")
@@ -142,10 +145,14 @@ func createAgyConfigOverlay(rootDir, homeDir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve cc-connect executable for Agy hook: %w", err)
 	}
+	matcher := "*"
+	if len(questionsOnly) > 0 && questionsOnly[0] {
+		matcher = "ask_question"
+	}
 	bridgeHook, err := json.Marshal(map[string]any{
 		"PreToolUse": []any{
 			map[string]any{
-				"matcher": "*",
+				"matcher": matcher,
 				"hooks": []any{
 					map[string]any{
 						"type":    "command",
@@ -255,6 +262,20 @@ func (b *agyPermissionBridge) handleConnection(conn net.Conn) {
 	if input.ToolCall.Args == nil {
 		input.ToolCall.Args = make(map[string]any)
 	}
+	isQuestion := input.ToolCall.Name == "ask_question"
+	if b.questionsOnly && !isQuestion {
+		b.writeResponse(conn, antigravityhook.BridgeResponse{Decision: "allow"})
+		return
+	}
+	var questions []core.UserQuestion
+	if isQuestion {
+		var err error
+		questions, err = agyNativeQuestions(input.ToolCall.Args)
+		if err != nil {
+			b.writeResponse(conn, antigravityhook.BridgeResponse{Decision: "deny", Reason: err.Error()})
+			return
+		}
+	}
 
 	requestID := fmt.Sprintf("agy-perm-%d", b.nextID.Add(1))
 	resultCh := make(chan core.PermissionResult, 1)
@@ -275,6 +296,10 @@ func (b *agyPermissionBridge) handleConnection(conn net.Conn) {
 		ToolInput:    preview,
 		ToolInputRaw: input.ToolCall.Args,
 	}
+	if isQuestion {
+		event.ToolName = "AskUserQuestion"
+		event.Questions = questions
+	}
 	select {
 	case b.events <- event:
 	case <-b.ctx.Done():
@@ -285,7 +310,29 @@ func (b *agyPermissionBridge) handleConnection(conn net.Conn) {
 	select {
 	case result := <-resultCh:
 		response := antigravityhook.BridgeResponse{Decision: "allow"}
-		if strings.EqualFold(strings.TrimSpace(result.Behavior), "deny") {
+		if isQuestion {
+			// The native print-mode question UI otherwise produces empty A1/A2.
+			// Return the real bridge answer as a denied-tool control receipt, just
+			// like the core's literal relay-ask interception. Never invent consent
+			// or execute the native empty-answer fallback after answering.
+			response.Decision = "deny"
+			response.Reason = "CC Connect did not receive a complete answer. Do not retry this question."
+			if result.Behavior == "allow" {
+				if answers, ok := result.UpdatedInput["answers"].(map[string]any); ok {
+					complete := true
+					for _, question := range questions {
+						answer, ok := answers[question.Question].(string)
+						complete = complete && ok && strings.TrimSpace(answer) != ""
+					}
+					if complete {
+						body, _ := json.Marshal(answers)
+						response.Reason = "CC Connect supplied the supervisor/user answers. No native question UI was executed. Do not retry this question. Answers: " + string(body)
+					}
+				}
+			} else if result.Message != "" {
+				response.Reason = result.Message
+			}
+		} else if strings.EqualFold(strings.TrimSpace(result.Behavior), "deny") {
 			response.Decision = "deny"
 			response.Reason = strings.TrimSpace(result.Message)
 			if response.Reason == "" {
@@ -296,6 +343,57 @@ func (b *agyPermissionBridge) handleConnection(conn net.Conn) {
 	case <-b.ctx.Done():
 		b.writeResponse(conn, antigravityhook.BridgeResponse{Decision: "deny", Reason: "cc-connect session closed"})
 	}
+}
+
+func agyNativeQuestions(input map[string]any) ([]core.UserQuestion, error) {
+	get := func(object map[string]any, key string) any {
+		for name, value := range object {
+			if strings.EqualFold(name, key) {
+				return value
+			}
+		}
+		return nil
+	}
+	items, _ := get(input, "questions").([]any)
+	if len(items) == 0 {
+		if _, ok := get(input, "question").(string); ok {
+			items = []any{input}
+		}
+	}
+	if len(items) == 0 || len(items) > 5 {
+		return nil, fmt.Errorf("antigravity: native ask_question has no supported questions; no answer or approval was granted")
+	}
+	var questions []core.UserQuestion
+	seen := map[string]bool{}
+	for _, item := range items {
+		question := core.UserQuestion{}
+		switch value := item.(type) {
+		case string:
+			question.Question = value
+		case map[string]any:
+			question.Question, _ = get(value, "question").(string)
+			if question.Question == "" {
+				question.Question, _ = get(value, "title").(string)
+			}
+			options, _ := get(value, "options").([]any)
+			for _, option := range options {
+				label, _ := option.(string)
+				if object, ok := option.(map[string]any); ok {
+					label, _ = get(object, "label").(string)
+				}
+				if label != "" {
+					question.Options = append(question.Options, core.UserQuestionOption{Label: label})
+				}
+			}
+		}
+		question.Question = strings.TrimSpace(question.Question)
+		if question.Question == "" || seen[question.Question] {
+			return nil, fmt.Errorf("antigravity: invalid or duplicate native question; no answer was granted")
+		}
+		seen[question.Question] = true
+		questions = append(questions, question)
+	}
+	return questions, nil
 }
 
 func formatAgyToolInput(input map[string]any) string {

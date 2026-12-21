@@ -669,7 +669,8 @@ type interactiveState struct {
 	recentUserInputRequests  []string
 	pendingMessages          []queuedMessage // messages queued while session was busy
 	approveAll               bool            // when true, auto-approve all permission requests for this session
-	fromVoice                bool            // true if current turn originated from voice transcription
+	relayConsent             relayMainConsent
+	fromVoice                bool // true if current turn originated from voice transcription
 	sideText                 string
 	deleteMode               *deleteModeState
 	modelSwitch              *modelSwitchState
@@ -3907,10 +3908,6 @@ found:
 	lower := strings.ToLower(strings.TrimSpace(content))
 
 	if isApproveAllResponse(lower) {
-		state.mu.Lock()
-		state.approveAll = true
-		state.mu.Unlock()
-
 		if err := state.agentSession.RespondPermission(pending.RequestID, PermissionResult{
 			Behavior:     "allow",
 			UpdatedInput: pending.ToolInput,
@@ -3918,6 +3915,10 @@ found:
 			slog.Error("failed to send permission response", "error", err)
 			e.reply(p, msg.ReplyCtx, fmt.Sprintf(e.i18n.T(MsgError), err))
 		} else {
+			state.mu.Lock()
+			state.approveAll = true
+			state.mu.Unlock()
+			e.grantMainConsent(state, msg, pending.RequestID)
 			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgPermissionApproveAll))
 		}
 	} else if isAllowResponse(lower) {
@@ -6452,6 +6453,12 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			}
 
 		case EventPermissionRequest:
+			if result, handled := e.interceptRelayReview(sessionKey, event); handled {
+				if err := state.agentSession.RespondPermission(event.RequestID, result); err != nil {
+					slog.Warn("relay: supervisor control response failed", "error", err)
+				}
+				continue
+			}
 			// Structured questions identify the interaction across all adapters.
 			// Permission confirmations have no Questions and retain Allow/Deny.
 			isAskQuestion := len(event.Questions) > 0

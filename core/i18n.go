@@ -4294,11 +4294,11 @@ var messages = map[MsgKey]map[Language]string{
 		LangSpanish:            "El agente quiere usar **%s**:\n\n```\n%s\n```",
 	},
 	MsgPermCardNote: {
-		LangEnglish:            "If buttons are unresponsive, reply: allow / deny / allow all",
-		LangChinese:            "如果按钮无响应，请直接回复：允许 / 拒绝 / 允许所有",
-		LangTraditionalChinese: "若按鈕無回應，請直接回覆：允許 / 拒絕 / 允許所有",
-		LangJapanese:           "ボタンが反応しない場合は直接返信: allow / deny / allow all",
-		LangSpanish:            "Si los botones no responden, responda: allow / deny / allow all",
+		LangEnglish:            "If buttons are unresponsive, reply: allow / deny / allow all. Session consent includes delegated tools under existing bindings and limits, not questions or new access. Changing conversations, bindings, mode/workdir or restarting invalidates inherited consent.",
+		LangChinese:            "如果按钮无响应，请直接回复：允许 / 拒绝 / 允许所有。本次会话授权包含现有绑定和权限范围内的子任务工具请求，不含提问或新增访问权限；切换会话、绑定、模式、目录或重启后，继承授权失效。",
+		LangTraditionalChinese: "若按鈕無回應，請直接回覆：允許 / 拒絕 / 允許所有。本次會話授權包含既有綁定與限制內的子工作工具，不含提問或新增存取；切換會話、綁定、模式、目錄或重啟後，繼承授權失效。",
+		LangJapanese:           "ボタンが反応しない場合は直接返信: allow / deny / allow all。セッション許可は既存の接続と制限内の子タスクにも適用します。質問や新しいアクセスは対象外です。会話・接続・モード・作業ディレクトリの変更や再起動で継承許可は失効します。",
+		LangSpanish:            "Si los botones no responden, responda: allow / deny / allow all. El permiso de sesion incluye herramientas delegadas dentro de enlaces y limites existentes, no preguntas ni nuevos accesos; cambiar conversacion, enlaces, modo/directorio o reiniciar lo invalida.",
 	},
 	MsgAskQuestionTitle: {
 		LangEnglish:            "Agent Question",

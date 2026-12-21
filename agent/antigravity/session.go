@@ -79,13 +79,13 @@ func newAntigravitySession(ctx context.Context, cmd string, extraArgs []string, 
 	}
 	as.alive.Store(true)
 
-	if mode == "default" {
+	if mode == "default" || mode == "yolo" && managedAgyQuestionContext(extraEnv) {
 		homeDir, err := resolveAgyHomeDir(extraEnv)
 		if err != nil {
 			cancel()
 			return nil, fmt.Errorf("antigravity: resolve session home: %w", err)
 		}
-		bridge, err := newAgyPermissionBridge(sessionCtx, as.events, homeDir)
+		bridge, err := newAgyPermissionBridge(sessionCtx, as.events, homeDir, mode != "default")
 		if err != nil {
 			cancel()
 			return nil, fmt.Errorf("antigravity: initialize permission bridge: %w", err)
@@ -98,6 +98,20 @@ func newAntigravitySession(ctx context.Context, cmd string, extraArgs []string, 
 	}
 
 	return as, nil
+}
+
+func managedAgyQuestionContext(env []string) bool {
+	project, session := "", ""
+	for _, entry := range env {
+		key, value, _ := strings.Cut(entry, "=")
+		switch key {
+		case "CC_PROJECT":
+			project = value
+		case "CC_SESSION_KEY":
+			session = value
+		}
+	}
+	return project != "" && session != ""
 }
 
 func resolveAgyHomeDir(extraEnv []string) (string, error) {

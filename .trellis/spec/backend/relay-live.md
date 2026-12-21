@@ -77,8 +77,13 @@ Claude's default/auto/acceptEdits source policy permits ordinary delegation into
 the receiver's native permission checks; it is not a readonly OS sandbox and is
 not a grant to blindly approve tools. `RelayToolReviewAutomatic` independently gates
 supervisor model review and task-scoped identical-request reuse. Default, auto and
-acceptEdits Claude supervisors review exact authorized requests with a fresh,
-tool-free reviewer, without changing their native modes. Only an ambiguous or
+acceptEdits Claude supervisors review exact authorized requests in their original
+native conversation, without changing their native modes or spawning a separate
+reviewer. Busy conversations receive structured supplements; idle conversations
+are locked and resumed early. Decisions use an authenticated task/request-scoped
+review operation, never a free-text "allow". Unsupported live steering waits for
+idle; unavailable/invalid original conversations escalate rather than starting a
+new thread. Only an ambiguous or
 user-dependent decision escalates to the verified root-chat administrator.
 Unavailable or invalid reviewers also escalate, never implicitly approve.
 Human escalation uses the existing blocked/mention notification settings.
@@ -89,6 +94,13 @@ cross-instance grants are limited to the current task tree. Questions are never
 auto-answered, and every use still enforces current supervisor and execution
 authority. Restart clears grants. Explicit task ceilings, plan/dontAsk,
 revocation, parent ceilings and unknown-agent fail-closed policy remain intact.
+
+An explicit normal-chat Allow All also covers delegated tool requests within
+the same source native conversation/mode/workdir and existing outgoing bindings.
+Publish it only after the native permission response succeeds. Legacy approveAll
+state without this explicit provenance is not inherited. Questions still need
+answers. Durable review_audit and structured logs record actor, source project,
+conversation, request, decision and originating grant without tool arguments.
 
 Every native Claude spawn must explicitly pass the selected permission mode,
 including default, on fresh, resumed and wrapped invocations. Omitting the flag
