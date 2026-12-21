@@ -200,11 +200,11 @@ func (rm *RelayManager) runReview(t *relaytask.Task, a Agent, j *relayReviewJob,
 	if _, _, err := rm.supervisor(t.TargetNode, r); err != nil || !r.valid(v) || v.Decision == "escalate" || ctx.Err() != nil || automatic && !relayToolReviewAutomatic(a) {
 		v = relayVerdict{Decision: "deny"}
 	}
+	rm.reviews.mu.Lock()
+	defer rm.reviews.mu.Unlock()
 	if (sessionApproved || j.sessionGranted) && rm.reviewSessionScope(t, a) != j.sessionScope {
 		v = relayVerdict{Decision: "deny"}
 	}
-	rm.reviews.mu.Lock()
-	defer rm.reviews.mu.Unlock()
 	if err := rm.tasks.Update(t.ID, func(s *relaytask.Task) error {
 		if s.ReviewID != r.ID {
 			return errors.New("relay: stale review")
@@ -221,6 +221,12 @@ func (rm *RelayManager) runReview(t *relaytask.Task, a Agent, j *relayReviewJob,
 		return nil
 	}); err != nil {
 		v = relayVerdict{Decision: "deny"}
+	}
+	if j.sessionGranted && v.Decision == "allow" {
+		if rm.reviews.sessions == nil || len(rm.reviews.sessions) >= 256 {
+			rm.reviews.sessions = make(map[string]bool)
+		}
+		rm.reviews.sessions[j.sessionScope] = true
 	}
 	j.verdict = v
 	slog.Info("relay: supervisor decision", "task", t.ID, "review", r.ID, "decision", v.Decision)

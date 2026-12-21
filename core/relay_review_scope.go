@@ -10,6 +10,7 @@ func (rm *RelayManager) reviewSessionScope(t *relaytask.Task, a Agent) string {
 	if project == "" {
 		project = t.SourceProject
 	}
+	route.Project = project
 	rm.mu.RLock()
 	source, target := rm.engines[project], rm.engines[t.TargetProject]
 	rm.mu.RUnlock()
@@ -39,6 +40,7 @@ func (rm *RelayManager) reviewSessionScope(t *relaytask.Task, a Agent) string {
 		return ""
 	}
 	dst, targetMode, remoteTask := t.TargetRoute, "", ""
+	dst.Project = t.TargetProject
 	if t.TargetNode == rm.tasks.Node {
 		if target == nil {
 			return ""

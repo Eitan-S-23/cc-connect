@@ -144,10 +144,6 @@ func (rm *RelayManager) decideReview(owner relaypeer.Owner, args []string, form 
 		return err
 	}
 	if sessionGrant {
-		if rr.sessions == nil || len(rr.sessions) >= 256 {
-			rr.sessions = make(map[string]bool)
-		}
-		rr.sessions[j.sessionScope] = true
 		j.sessionGranted = true
 	}
 	j.human <- v
