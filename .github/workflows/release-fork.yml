@@ -163,6 +163,9 @@ jobs:
       - name: Verify live delegation and legacy relay contracts
         run: bash .github/ci-command.sh relay-contracts go test -json -race -tags goolm -count=1 -timeout 5m ./core ./platform/feishu ./config -run 'Test(Relay|CUJ_Relay|PrivateChat|ConfigRelay)'
 
+      - name: Prove selected Claude default mode is explicit
+        run: bash .github/claude-default-mode-regression.sh
+
       - name: Run critical user journeys and permission regression
         run: |
           set -euo pipefail

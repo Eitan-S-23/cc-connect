@@ -62,6 +62,8 @@ jobs:
         run: bash .github/ci-command.sh relay-contracts go test -race -tags 'goolm,no_web' -count=1 -timeout 5m ./core ./platform/feishu ./config ./internal/relaypeer ./internal/relaytask ./agent/codex ./agent/claudecode -run 'Test(Relay|CUJ_Relay|PrivateChat|ConfigRelay|Update|Rich|Display|Pairing)'
       - name: Prove non-YOLO Claude dispatch and selected workspace admission
         run: bash .github/relay-default-permissions-regression.sh
+      - name: Prove default Claude mode cannot inherit native auto mode
+        run: bash .github/claude-default-mode-regression.sh
       - name: Verify file review, stdout ranges and complete task messages
         run: bash .github/ci-command.sh relay-file-review go test -race -tags 'goolm,no_web' -count=1 -timeout 3m ./internal/relayfiles ./cmd/cc-connect -run 'Test(Review|RelayShare|RelayMessage)'
       - name: Prove trailing message text cannot be silently discarded

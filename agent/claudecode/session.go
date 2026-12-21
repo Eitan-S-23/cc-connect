@@ -220,9 +220,12 @@ func buildAppendSystemPrompt(agentPrompt, platformPrompt, userAppend string) str
 
 func newClaudeSession(ctx context.Context, workDir, cliBin string, cliExtraArgs []string, cmdArgsFlag string, model, effort, sessionID, mode, systemPrompt, appendSystemPrompt string, allowedTools, disallowedTools []string, pluginDirs []string, extraEnv []string, platformPrompt string, disableVerbose bool, spawnOpts core.SpawnOptions, maxContextTokens int, ccDataDir string, lang core.Language) (*claudeSession, error) {
 	sessionCtx, cancel := context.WithCancel(ctx)
+	if mode == "" {
+		mode = "default"
+	}
 
 	// Claude Code rejects bypassPermissions when running as root.
-	// Downgrade to "auto" which auto-approves internally in cc-connect.
+	// Keep the native auto classifier instead of bypassing its decisions.
 	var rootDowngradeWarning string
 	if mode == "bypassPermissions" && os.Geteuid() == 0 {
 		slog.Warn("claudeSession: bypassPermissions not allowed under root, downgrading to auto mode")
@@ -250,9 +253,8 @@ func newClaudeSession(ctx context.Context, workDir, cliBin string, cliExtraArgs 
 		innerArgs = append(innerArgs, "--verbose")
 	}
 
-	if mode != "" && mode != "default" {
-		innerArgs = append(innerArgs, "--permission-mode", mode)
-	}
+	// Omitting default lets native CLI preferences select auto instead.
+	innerArgs = append(innerArgs, "--permission-mode", mode)
 	switch sessionID {
 	case "", core.ContinueSession:
 		// Truly fresh session — no resume, no continue.

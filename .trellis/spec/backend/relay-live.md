@@ -80,6 +80,12 @@ model/repeated tool approval. Non-YOLO Claude supervisors escalate tool requests
 to the verified root-chat administrator. Explicit task ceilings, plan/dontAsk,
 revocation, parent ceilings and unknown-agent fail-closed policy remain intact.
 
+Every native Claude spawn must explicitly pass the selected permission mode,
+including default, on fresh, resumed and wrapped invocations. Omitting the flag
+can select native auto even while the bridge reports default. Never repair this
+mismatch by changing persisted settings, users or delegation grants. Root YOLO's
+existing explicit downgrade remains separate from a selected default mode.
+
 Local restricted task workspace selection resolves from the receiving context's
 actual agent/configured directory, never an empty path or daemon working dir.
 The selected real directory must remain inside that root. Failed selection leaves

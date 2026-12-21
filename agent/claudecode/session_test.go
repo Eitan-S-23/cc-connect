@@ -758,6 +758,69 @@ func helperCommand(ctx context.Context, mode string) *exec.Cmd {
 	return cmd
 }
 
+func TestNewClaudeSession_ExplicitDefaultModeOverridesNativeAuto(t *testing.T) {
+	cases := []struct {
+		name, mode, wrapper, resume string
+	}{
+		{name: "fresh", mode: "default"},
+		{name: "resumed", mode: "default", resume: "saved-session"},
+		{name: "wrapped", mode: "default", wrapper: "--claude-args"},
+		{name: "wrapped-resumed", mode: "default", wrapper: "--claude-args", resume: "saved-session"},
+		{name: "empty"},
+		{name: "auto", mode: "auto"},
+		{name: "accept-edits", mode: "acceptEdits"},
+		{name: "plan", mode: "plan"},
+		{name: "dont-ask", mode: "dontAsk"},
+		{name: "bypass", mode: "bypassPermissions"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			dir := t.TempDir()
+			cs, err := newClaudeSession(ctx, dir, os.Args[0],
+				[]string{"-test.run=TestHelperProcess", "--", "stdin-eof-exit"},
+				tc.wrapper, "", "", tc.resume, tc.mode, "", "", nil, nil, nil,
+				[]string{"GO_WANT_HELPER_PROCESS=1"}, "", false, core.SpawnOptions{}, 0, dir, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = cs.Close() })
+			args := cs.cmd.Args[1:]
+			if tc.wrapper != "" {
+				for i, arg := range args {
+					if arg == tc.wrapper && i+1 < len(args) {
+						args = strings.Fields(args[i+1])
+						break
+					}
+				}
+			}
+			want := tc.mode
+			if want == "" {
+				want = "default"
+			}
+			if want == "bypassPermissions" && os.Geteuid() == 0 {
+				want = "auto"
+			}
+			got, count := "", 0
+			for i, arg := range args {
+				if arg == "--permission-mode" && i+1 < len(args) {
+					got, count = args[i+1], count+1
+				}
+			}
+			if got != want || count != 1 {
+				t.Fatalf("native permission mode must be explicit: got %q (%d flags), want %q", got, count, want)
+			}
+			if cs.permissionModeValue() != want {
+				t.Fatalf("bridge/native mode mismatch: bridge=%q native=%q", cs.permissionModeValue(), got)
+			}
+			if tc.resume != "" && !strings.Contains(strings.Join(args, " "), "--resume "+tc.resume) {
+				t.Fatal("explicit mode dropped the saved conversation")
+			}
+		})
+	}
+}
+
 // TestHelperProcess lets this test binary act as a tiny external command for
 // cases that need a process with controlled lifetime semantics.
 func TestHelperProcess(t *testing.T) {
