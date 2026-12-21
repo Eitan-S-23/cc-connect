@@ -21,6 +21,16 @@ func TestRelayAsyncPreservesMessageAndTarget(t *testing.T) {
 	}
 }
 
+func TestRelayMessagePreservesTargetWorkspace(t *testing.T) {
+	req, err := parseRelayMessage([]string{"--to", "worker", "--workspace", ".worktrees/review", "--message", "inspect"}, strings.NewReader(""), func(string) string { return "source" })
+	if err != nil || req.Workspace != ".worktrees/review" || req.To != "worker" {
+		t.Fatal(err, req)
+	}
+	if _, err := parseRelayMessage([]string{"--to", "worker", "--workspace", "one", "--workspace", "two", "--message", "inspect"}, strings.NewReader(""), func(string) string { return "source" }); err == nil {
+		t.Fatal("duplicate target workspace was accepted")
+	}
+}
+
 func TestRelayMessageRejectsPreviouslyDiscardedTrailingArguments(t *testing.T) {
 	_, err := parseRelayMessage([]string{"--to", "claude2@huawei1", "--message", "partial text", "lost remainder"}, strings.NewReader(""), func(string) string { return "fixture" })
 	if err == nil || !strings.Contains(err.Error(), "nothing was sent") {

@@ -229,7 +229,7 @@ func (rm *RelayManager) sendLive(ctx context.Context, req RelayRequest) (*RelayR
 	if err != nil {
 		return nil, err
 	}
-	task, err := rm.tasks.Allocate(relaytask.Request{TargetNode: rm.tasks.Node, TargetProject: req.To, SourceProject: req.From, Generation: rm.tasks.Generation, Message: req.Message, Preset: link.Preset, BindingID: link.BindingID, Ceiling: ceiling}, route, 0)
+	task, err := rm.tasks.Allocate(relaytask.Request{TargetNode: rm.tasks.Node, TargetProject: req.To, SourceProject: req.From, Generation: rm.tasks.Generation, Message: req.Message, Workspace: req.Workspace, Preset: link.Preset, BindingID: link.BindingID, Ceiling: ceiling}, route, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -342,6 +342,24 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *rel
 		}
 		workspace, key = forced, forced+":"+inbox.SessionKey
 	}
+	if turn.request.Workspace != "" {
+		boundary, boundaryErr := relayBoundary(agent, turn.request)
+		if boundaryErr != nil {
+			return nil, boundaryErr
+		}
+		if boundary == RelayFullAccess {
+			return nil, fmt.Errorf("relay: target workspace selection requires readonly or workspace execution access")
+		}
+		selected, resolveErr := resolveRelayTaskWorkspace(workspace, turn.request.Workspace)
+		if resolveErr != nil {
+			return nil, resolveErr
+		}
+		agent, sessions, err = e.getOrCreateWorkspaceAgent(selected)
+		if err != nil {
+			return nil, err
+		}
+		workspace, key = selected, selected+":"+inbox.SessionKey
+	}
 	cleanupAgent := false
 	defer func() {
 		if cleanupAgent {
@@ -353,6 +371,9 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *rel
 	boundary, err := relayBoundary(agent, turn.request)
 	if err != nil {
 		return nil, err
+	}
+	if turn.request.Workspace != "" && boundary == RelayFullAccess {
+		return nil, fmt.Errorf("relay: target workspace selection requires readonly or workspace execution access")
 	}
 	turn.mu.Lock()
 	turn.boundary = boundary
@@ -481,6 +502,29 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *rel
 		e.processInteractiveMessageWith(p, msg, session, agent, sessions, key, workspace, ccKey, lockGen)
 	}()
 	return turn.done, nil
+}
+
+func resolveRelayTaskWorkspace(root, requested string) (string, error) {
+	if filepath.IsAbs(requested) || filepath.VolumeName(requested) != "" {
+		return "", fmt.Errorf("relay: target workspace must be relative to the configured project root")
+	}
+	base, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", fmt.Errorf("relay: resolve configured project workspace: %w", err)
+	}
+	selected, err := filepath.EvalSymlinks(filepath.Join(base, filepath.Clean(requested)))
+	if err != nil {
+		return "", fmt.Errorf("relay: resolve target workspace: %w", err)
+	}
+	rel, err := filepath.Rel(base, selected)
+	if err != nil || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("relay: target workspace escapes the configured project root")
+	}
+	info, err := os.Stat(selected)
+	if err != nil || !info.IsDir() {
+		return "", fmt.Errorf("relay: target workspace is not an accessible directory")
+	}
+	return selected, nil
 }
 
 func (rm *RelayManager) inboxGeneration(project string) string {

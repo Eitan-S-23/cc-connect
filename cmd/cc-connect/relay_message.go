@@ -12,6 +12,7 @@ import (
 
 type relayMessageRequest struct {
 	Limit      string   `json:"limit,omitempty"`
+	Workspace  string   `json:"workspace,omitempty"`
 	Async      bool     `json:"async,omitempty"`
 	From       string   `json:"from"`
 	To         string   `json:"to"`
@@ -61,6 +62,11 @@ func parseRelayMessage(args []string, stdin io.Reader, getenv func(string) strin
 				return req, errors.New("specify --limit readonly|workspace|full once")
 			}
 			req.Limit = value
+		case "--workspace":
+			if req.Workspace != "" {
+				return req, errors.New("specify --workspace once")
+			}
+			req.Workspace = value
 		case "--message", "-m":
 			if messageSet || fileSet {
 				return req, errors.New("use one message source")

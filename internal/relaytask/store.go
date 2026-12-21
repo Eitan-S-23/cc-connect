@@ -65,6 +65,7 @@ type Request struct {
 	Sequence        int64  `json:"seq"`
 	InboxGeneration string `json:"inbox_gen"`
 	Message         string `json:"message"`
+	Workspace       string `json:"workspace,omitempty"`
 	Inputs          []File `json:"inputs,omitempty"`
 	Preset          string `json:"execution_preset,omitempty"`
 	BindingID       string `json:"binding_id,omitempty"`

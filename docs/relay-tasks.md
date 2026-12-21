@@ -50,6 +50,10 @@ assistant output for their direct supervisor.
 Live dispatch intersects the source mode, inherited task ceiling, binding,
 requested limit and receiver policy. The task form defaults to inheritance.
 Use `--limit readonly` or `--limit workspace` to narrow an assignment.
+For a local target, `--workspace <relative-dir>` selects an existing directory
+under the target project's configured workspace. The target resolves symlinks
+and rejects paths outside that root. Workspace selection requires a readonly or
+workspace execution boundary; full-access tasks cannot select another directory.
 Unknown source modes default to read-only. A receiver unable to enforce the
 requested isolation rejects the task. Both peers need the supervision protocol.
 An adapter's own automatic actions remain subject to its native policy.

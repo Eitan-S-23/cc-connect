@@ -269,6 +269,7 @@ func (rm *RelayManager) ListBoundBots(chatID, selfProject string) map[string]str
 // RelayRequest is the payload for a relay send.
 type RelayRequest struct {
 	Limit           string `json:"limit,omitempty"`
+	Workspace       string `json:"workspace,omitempty"`
 	Async           bool   `json:"async,omitempty"`
 	composeID       string
 	queueWake       bool
@@ -299,6 +300,14 @@ func (rm *RelayManager) Send(ctx context.Context, req RelayRequest) (*RelayRespo
 	rm.mu.RUnlock()
 	if loadErr != nil {
 		return nil, fmt.Errorf("relay: live settings unavailable; refusing fallback: %w", loadErr)
+	}
+	if req.Workspace != "" {
+		if strings.Contains(req.To, "@") && !rm.HasEngine(req.To) {
+			return nil, fmt.Errorf("relay: target workspace selection is supported only for targets on this instance")
+		}
+		if !rm.LiveEnabled() {
+			return nil, fmt.Errorf("relay: target workspace selection requires live relay")
+		}
 	}
 	// Existing exact local names keep their meaning, including names with @.
 	if strings.Contains(req.To, "@") && !rm.HasEngine(req.To) {

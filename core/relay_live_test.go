@@ -291,6 +291,30 @@ func TestRelayLivePreservesUnavailableOriginalConversation(t *testing.T) {
 	}
 }
 
+func TestRelayTaskWorkspaceStaysWithinConfiguredProjectRoot(t *testing.T) {
+	root := t.TempDir()
+	selected := filepath.Join(root, ".worktrees", "review")
+	if err := os.MkdirAll(selected, 0700); err != nil {
+		t.Fatal(err)
+	}
+	got, err := resolveRelayTaskWorkspace(root, filepath.Join(".worktrees", "review"))
+	if err != nil || got != selected {
+		t.Fatalf("got %q, error %v; want %q", got, err, selected)
+	}
+	for _, requested := range []string{"..", filepath.Join("..", "outside"), filepath.Join(root, ".worktrees", "review"), "missing"} {
+		if _, err := resolveRelayTaskWorkspace(root, requested); err == nil {
+			t.Fatalf("unsafe or missing target workspace %q was accepted", requested)
+		}
+	}
+	outside := t.TempDir()
+	link := filepath.Join(root, "outside-link")
+	if err := os.Symlink(outside, link); err == nil {
+		if _, err := resolveRelayTaskWorkspace(root, "outside-link"); err == nil {
+			t.Fatal("symlink escaping the configured project root was accepted")
+		}
+	}
+}
+
 func TestRelayLiveRejectsBusyAcrossAllSessionManagers(t *testing.T) {
 	for _, kind := range []string{"normal", "workspace", "side", "closing", "legacy"} {
 		t.Run(kind, func(t *testing.T) {
