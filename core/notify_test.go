@@ -197,14 +197,16 @@ func TestNotifyOffSuppressesAllExtraAlerts(t *testing.T) {
 	e.SetAttentionNotify(cfg)
 	e.notifyCommandCard([]string{"off"}, "admin", true)
 	p := &attentionRecordingPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}}
-	e.notifyTurnComplete(p, "ctx", "user", "User", time.Minute, true)
+	state := &interactiveState{platform: p, currentUserID: "user", currentUserName: "User"}
+	turn := func() *attentionTurn { return e.newAttentionTurn(state, "ctx", time.Now().Add(-time.Minute)) }
+	turn().finish(true, false)
 	e.notifyBlocked(p, "ctx", "user", "User", "waiting", true)
-	e.notifyAttention(p, "ctx", "user", "User", "failure")
+	turn().finish(false, false)
 	if len(p.getNotifications()) != 0 || len(p.getSent()) != 0 {
 		t.Fatal("off must suppress all extra alerts, including unmentioned notices")
 	}
 	e.notifyCommandCard([]string{"on"}, "admin", true)
-	e.notifyTurnComplete(p, "ctx", "user", "User", time.Minute, true)
+	turn().finish(true, false)
 	if len(p.getNotifications()) != 1 {
 		t.Fatal("on did not immediately restore notifications")
 	}

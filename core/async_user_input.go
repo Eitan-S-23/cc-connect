@@ -41,7 +41,7 @@ func (e *Engine) showAsyncUserInput(state *interactiveState, p Platform, replyCt
 	state.mu.Unlock()
 	e.sendAskQuestionPrompt(p, replyCtx, pending.questions, 0, pending.id)
 	if len(attention) > 0 {
-		attention[0].notifyBlocked(event.RequestID, e.i18n.T(MsgAttentionBlockedQuestion))
+		attention[0].notifyQuestion(event.RequestID)
 	}
 }
 

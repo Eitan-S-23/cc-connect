@@ -634,6 +634,7 @@ type queuedMessage struct {
 	files             []FileAttachment
 	fromVoice         bool
 	fromHeartbeat     bool
+	schedule          *scheduledAttention
 	userID            string
 	userName          string // sender's display name for sender injection
 	msgPlatform       string // platform name for sender injection
@@ -708,6 +709,7 @@ type interactiveState struct {
 	currentUserID   string
 	currentUserName string
 	fromHeartbeat   bool
+	schedule        *scheduledAttention
 	// Explicit cancellation is distinct from a process failure. Recalled
 	// messages retain the existing silent-stop behavior.
 	attentionStopRequested bool
@@ -1764,6 +1766,7 @@ func (e *Engine) ExecuteCronJob(job *CronJob) error {
 		Platform:     platformName,
 		UserID:       "cron",
 		UserName:     "cron",
+		schedule:     &scheduledAttention{source: "cron", jobID: job.ID, muted: job.Mute},
 		Content:      content,
 		ReplyCtx:     replyCtx,
 		ModeOverride: job.Mode,
@@ -1969,6 +1972,7 @@ func (e *Engine) ExecuteTimerJob(job *TimerJob) error {
 		Platform:     platformName,
 		UserID:       "timer",
 		UserName:     "timer",
+		schedule:     &scheduledAttention{source: "timer", jobID: job.ID, muted: job.Mute},
 		Content:      content,
 		ReplyCtx:     replyCtx,
 		ModeOverride: job.Mode,
@@ -3661,6 +3665,7 @@ func (e *Engine) queueMessageForBusySession(p Platform, msg *Message, interactiv
 		files:             msg.Files,
 		fromVoice:         msg.FromVoice,
 		fromHeartbeat:     msg.FromHeartbeat,
+		schedule:          msg.schedule,
 		userID:            msg.UserID,
 		userName:          msg.UserName,
 		msgPlatform:       msg.Platform,
@@ -4285,6 +4290,7 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 	state.currentUserID = msg.UserID
 	state.currentUserName = msg.UserName
 	state.fromHeartbeat = msg.FromHeartbeat
+	state.schedule = msg.schedule
 	state.attentionStopRequested = false
 	state.attentionStopSilent = false
 	state.currentTurnUserMessageTimeMs = msg.UserMessageTimeMs
@@ -5577,7 +5583,7 @@ func (e *Engine) runUnsolicitedReader(ctx context.Context, cancel context.Cancel
 					state.mu.Unlock()
 					if !duplicate {
 						e.sendAskQuestionPrompt(p, replyCtx, event.Questions, 0)
-						attention.notifyBlocked(event.RequestID, e.i18n.T(MsgAttentionBlockedQuestion))
+						attention.notifyQuestion(event.RequestID)
 					}
 					continue
 				}
@@ -6545,7 +6551,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				// attention_notify. Sent after the prompt so the actionable card is
 				// already on screen if the alert fails.
 				if isAskQuestion {
-					attention.notifyBlocked(event.RequestID, e.i18n.T(MsgAttentionBlockedQuestion))
+					attention.notifyQuestion(event.RequestID)
 				} else {
 					attention.notifyBlocked(event.RequestID, e.attentionBlockedPermissionText(event.ToolName))
 				}
@@ -7106,6 +7112,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				state.currentUserID = queued.userID
 				state.currentUserName = queued.userName
 				state.fromHeartbeat = queued.fromHeartbeat
+				state.schedule = queued.schedule
 				state.attentionStopRequested = false
 				state.attentionStopSilent = false
 				state.fromVoice = queued.fromVoice
@@ -7517,6 +7524,7 @@ func (e *Engine) drainPendingMessages(state *interactiveState, session *Session,
 		state.currentUserID = queued.userID
 		state.currentUserName = queued.userName
 		state.fromHeartbeat = queued.fromHeartbeat
+		state.schedule = queued.schedule
 		state.attentionStopRequested = false
 		state.attentionStopSilent = false
 		state.fromVoice = queued.fromVoice

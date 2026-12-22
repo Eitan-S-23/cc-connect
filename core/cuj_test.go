@@ -3154,6 +3154,37 @@ func containsAny(list []string, needle string) bool {
 	return false
 }
 
+func TestCUJ_AN2_TimerQuestionThenQueuedUsersKeepTheirRecipients(t *testing.T) {
+	s := newAttentionControlledSession()
+	e, p := newHeartbeatAttentionEngine(t, &attentionControlledAgent{session: s})
+	const key = "test:attention"
+	done := make(chan error, 1)
+	go func() { done <- e.ExecuteTimerJob(&TimerJob{ID: "resume", SessionKey: key, Prompt: "Continue."}) }()
+	waitAttentionSend(t, s, "")
+	s.events <- Event{Type: EventPermissionRequest, RequestID: "color", ToolName: "AskUserQuestion",
+		Questions: []UserQuestion{{Question: "Which color?"}}}
+	waitForAttention(t, &p.attentionRecordingPlatform, 1)
+	e.ReceiveMessage(p, &Message{SessionKey: key, Platform: "test", UserID: "ou_owner", MessageID: "answer", ReplyCtx: "answer", Content: "Blue"})
+	sendAttentionMessage(e, p, "bob-request", "ou_bob")
+	s.events <- Event{Type: EventResult, Done: true, Content: "Used blue."}
+	waitAttentionSend(t, s, "bob-request")
+	s.events <- Event{Type: EventResult, Done: true, Content: "Bob's result."}
+	waitHeartbeatDone(t, done)
+	sendAttentionMessage(e, p, "carol-request", "ou_carol")
+	waitAttentionSend(t, s, "carol-request")
+	s.events <- Event{Type: EventResult, Done: true, Content: "Carol's result."}
+	waitAttentionIdle(t, e)
+	got := p.getNotifications()
+	if len(got) != 4 || got[0].text != e.i18n.T(MsgAttentionBlockedQuestion) || got[1].text != e.i18n.T(MsgAttentionTurnComplete) {
+		t.Fatalf("expected a question and three completions: %+v", got)
+	}
+	for i, want := range []string{"ou_owner", "ou_owner", "ou_bob", "ou_carol"} {
+		if got[i].userID != want {
+			t.Errorf("notice %d went to %q, want %q", i, got[i].userID, want)
+		}
+	}
+}
+
 func TestCUJ_AN1_QueuedFailureAndRecoveryMentionsEachSender(t *testing.T) {
 	s := newAttentionControlledSession()
 	e, p := newFailureAttentionEngine(t, &attentionControlledAgent{session: s})

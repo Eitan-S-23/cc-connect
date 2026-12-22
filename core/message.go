@@ -431,6 +431,7 @@ type Message struct {
 	OnAccepted    func()                  // called once when the engine accepts this message for an agent turn
 	relayFollowup func(ready bool) string // Recheck pending results after the source session starts.
 	relayDepth    int
+	schedule      *scheduledAttention // notification metadata only; never an execution identity
 	relayTurn     *relayTurn          // immutable delegated execution identity
 	relaySetup    *relaySetupDelivery // internal current-conversation instruction receipt
 	ChannelKey    string              // platform-provided channel identifier for workspace binding (optional)

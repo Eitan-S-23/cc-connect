@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -28,6 +29,14 @@ import (
 // gives up long before the user notices.
 const attentionNotifyTimeout = 10 * time.Second
 
+// Scheduled turns have a synthetic sender. Only the platform can identify the
+// owner of the reconstructed reply context; never substitute it for the actor.
+type scheduledAttention struct {
+	source string
+	jobID  string
+	muted  bool
+}
+
 // attentionTurn belongs to one event-loop turn. Snapshot routing before a
 // queued message can replace it, and allow only one terminal notification.
 type attentionTurn struct {
@@ -42,6 +51,7 @@ type attentionTurn struct {
 	finished  bool
 	blocked   map[string]bool
 	heartbeat *heartbeatAttention
+	schedule  *scheduledAttention
 	workCard  func(context.Context) (string, error)
 }
 
@@ -64,7 +74,7 @@ func (e *Engine) newAttentionTurn(state *interactiveState, replyCtx any, started
 	n := &attentionTurn{
 		engine: e, state: state, platform: state.platform, replyCtx: replyCtx,
 		userID: state.currentUserID, userName: state.currentUserName,
-		startedAt: startedAt, failure: MsgAttentionTurnFailed,
+		startedAt: startedAt, failure: MsgAttentionTurnFailed, schedule: state.schedule,
 	}
 	if state.fromHeartbeat {
 		n.heartbeat = &heartbeatAttention{}
@@ -88,37 +98,39 @@ func (n *attentionTurn) finish(success, silent bool) {
 		n.failure = MsgAttentionStopped
 	}
 	cfg := n.engine.effectiveAttentionNotify()
-	allowMention := n.heartbeat == nil
-	if n.heartbeat != nil && success {
-		if silent || !n.heartbeat.hasReply {
+	if success {
+		if silent || !cfg.OnTurnComplete || n.heartbeat != nil && !n.heartbeat.hasReply {
 			return
 		}
-		if cfg.Enabled && cfg.OnTurnComplete && cfg.MentionUser {
-			resolver, ok := n.platform.(AttentionRecipientResolver)
-			if !ok {
-				slog.Warn("heartbeat completion mention skipped: platform cannot resolve recipient")
-			} else if userID, userName, err := resolver.ResolveAttentionRecipient(n.replyCtx); err != nil || strings.TrimSpace(userID) == "" {
-				slog.Warn("heartbeat completion mention skipped: no unambiguous recipient", "platform", n.platform.Name())
-			} else {
-				n.userID, n.userName = userID, userName
-				allowMention = true
-			}
+		if cfg.MinDuration > 0 && time.Since(n.startedAt) < cfg.MinDuration {
+			return
 		}
-	}
-	if success {
-		if !silent {
-			n.engine.notifyTurnComplete(n.platform, n.replyCtx, n.userID, n.userName, time.Since(n.startedAt), allowMention, n.workCard)
+		text := strings.TrimSpace(cfg.Content)
+		if text == "" {
+			text = n.engine.i18n.T(MsgAttentionTurnComplete)
 		}
+		n.send(MsgAttentionTurnComplete, text, true)
 		return
 	}
 	if cfg.Enabled && cfg.OnError {
 		// Raw errors may contain provider URLs, headers or credentials. The
 		// normal error reply has the details; the alert only names the category.
-		n.engine.notifyAttentionForTurn(n.platform, n.replyCtx, n.userID, n.userName, n.engine.i18n.T(n.failure), allowMention, n.workCard)
+		n.send(n.failure, n.engine.i18n.T(n.failure), n.heartbeat == nil)
 	}
 }
 
+func (n *attentionTurn) notifyQuestion(requestID string) {
+	if n == nil {
+		return
+	}
+	n.notifyBlockedOnce(requestID, MsgAttentionBlockedQuestion, n.engine.i18n.T(MsgAttentionBlockedQuestion))
+}
+
 func (n *attentionTurn) notifyBlocked(requestID, text string) {
+	n.notifyBlockedOnce(requestID, MsgAttentionBlockedPermission, text)
+}
+
+func (n *attentionTurn) notifyBlockedOnce(requestID string, kind MsgKey, text string) {
 	if n == nil || n.finished {
 		return
 	}
@@ -131,7 +143,9 @@ func (n *attentionTurn) notifyBlocked(requestID, text string) {
 		}
 		n.blocked[requestID] = true
 	}
-	n.engine.notifyBlocked(n.platform, n.replyCtx, n.userID, n.userName, text, n.heartbeat == nil)
+	if n.engine.effectiveAttentionNotify().OnBlocked {
+		n.send(kind, text, n.heartbeat == nil)
+	}
 }
 
 // Some CLI transports report question tools without a separate input-request
@@ -164,114 +178,113 @@ func (n *attentionTurn) notifyQuestionTool(event Event) {
 		}
 		id = fmt.Sprintf("question-tool:%s:%x", name, sha256.Sum256([]byte(input)))
 	}
-	n.notifyBlocked(id, n.engine.i18n.T(MsgAttentionBlockedQuestion))
+	n.notifyQuestion(id)
 }
 
-// notifyTurnComplete alerts that the agent stopped working.
-//
-// turnDuration feeds the MinDuration threshold so short back-and-forth
-// exchanges stay quiet when the operator asked for that.
-func (e *Engine) notifyTurnComplete(p Platform, replyCtx any, userID, userName string, turnDuration time.Duration, allowMention bool, workCard ...func(context.Context) (string, error)) {
-	cfg := e.effectiveAttentionNotify()
-	if !cfg.Enabled || !cfg.OnTurnComplete {
-		return
-	}
-	if cfg.MinDuration > 0 && turnDuration < cfg.MinDuration {
-		return
-	}
-	text := strings.TrimSpace(cfg.Content)
-	if text == "" {
-		text = e.i18n.T(MsgAttentionTurnComplete)
-	}
-	var link func(context.Context) (string, error)
-	if len(workCard) > 0 {
-		link = workCard[0]
-	}
-	e.notifyAttentionForTurn(p, replyCtx, userID, userName, text, allowMention, link)
-}
-
-// notifyBlocked alerts that the agent stopped and waits for a human decision.
-//
-// text is the already-localized alert body (callers embed the reason, e.g. the
-// tool that needs permission), because only the call site knows why the agent
-// blocked.
+// Direct supervisor alerts are not synthetic scheduler turns.
 func (e *Engine) notifyBlocked(p Platform, replyCtx any, userID, userName, text string, allowMention bool) {
-	cfg := e.effectiveAttentionNotify()
-	if !cfg.Enabled || !cfg.OnBlocked {
-		return
+	if e.effectiveAttentionNotify().OnBlocked {
+		n := attentionTurn{engine: e, platform: p, replyCtx: replyCtx, userID: userID, userName: userName}
+		n.send(MsgAttentionBlockedPermission, text, allowMention)
 	}
-	e.notifyAttentionWithMention(p, replyCtx, userID, userName, text, allowMention)
 }
 
-// notifyAttention performs the actual send.
-//
-// The call is synchronous so ordering stays deterministic for tests, but every
-// call site is already either past the end of the turn or waiting on the user,
-// so the extra round-trip cannot delay any user-visible output. Failures are
-// logged and never propagate: a missing alert must not break the agent turn.
-func (e *Engine) notifyAttention(p Platform, replyCtx any, userID, userName, text string) {
-	e.notifyAttentionWithMention(p, replyCtx, userID, userName, text, true)
+func (n *attentionTurn) recipient() (userID, userName, result string) {
+	if n.schedule == nil && n.heartbeat == nil {
+		if strings.TrimSpace(n.userID) == "" {
+			return "", "", "missing_sender"
+		}
+		return n.userID, n.userName, "sender"
+	}
+	resolver, ok := n.platform.(AttentionRecipientResolver)
+	if !ok {
+		return "", "", "no_resolver"
+	}
+	id, name, err := resolver.ResolveAttentionRecipient(n.replyCtx)
+	if err != nil {
+		return "", "", "unresolved"
+	}
+	if strings.TrimSpace(id) == "" || id == n.userID {
+		return "", "", "invalid_recipient"
+	}
+	return id, name, "session_owner"
 }
 
-// A turn can suppress its mention without mutating shared configuration or
-// suppressing the notification itself.
-func (e *Engine) notifyAttentionWithMention(p Platform, replyCtx any, userID, userName, text string, allowMention bool) {
-	e.notifyAttentionForTurn(p, replyCtx, userID, userName, text, allowMention, nil)
+func (n *attentionTurn) logger(kind MsgKey) *slog.Logger {
+	log := slog.With("project", n.engine.name, "platform", n.platform.Name(), "kind", kind)
+	switch {
+	case n.schedule != nil:
+		return log.With("source", n.schedule.source, "job_id", n.schedule.jobID)
+	case n.heartbeat != nil:
+		return log.With("source", "heartbeat")
+	default:
+		return log.With("source", "interactive")
+	}
 }
 
-func (e *Engine) notifyAttentionForTurn(p Platform, replyCtx any, userID, userName, text string, allowMention bool, workCard func(context.Context) (string, error)) {
-	if p == nil || strings.TrimSpace(text) == "" {
+// Send exactly one independent alert. A failed mention may already have been
+// delivered, so only fall back to plain text before attempting delivery.
+func (n *attentionTurn) send(kind MsgKey, text string, allowMention bool) {
+	e, p := n.engine, n.platform
+	if p == nil || strings.TrimSpace(text) == "" || n.schedule != nil && n.schedule.muted || !e.effectiveAttentionNotify().Enabled {
 		return
-	}
-	cfg := e.effectiveAttentionNotify()
-	if !cfg.Enabled {
-		return
-	}
-	mentionUser := cfg.MentionUser && allowMention
-	if !mentionUser {
-		userID, userName = "", ""
 	}
 	ctx, cancel := context.WithTimeout(e.ctx, attentionNotifyTimeout)
 	defer cancel()
 	if ctx.Err() != nil {
 		return
 	}
+	log := n.logger(kind)
 	if e.outgoingRL != nil {
 		if err := e.outgoingRL.Wait(ctx, p.Name()); err != nil {
-			slog.Warn("attention notify: outgoing rate limit cancelled wait", "platform", p.Name(), "error", err)
+			log.Warn("attention notify failed", "reason", "rate_limit_wait", "mention_requested", false)
 			return
 		}
 	}
-	// A command can disable alerts while this send waits for a rate-limit slot.
-	if !e.effectiveAttentionNotify().Enabled {
-		return
-	}
-	if workCard != nil {
+	if n.workCard != nil && kind != MsgAttentionBlockedQuestion && kind != MsgAttentionBlockedPermission {
 		linkCtx, linkCancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-		link, linkErr := workCard(linkCtx)
+		link, err := n.workCard(linkCtx)
 		linkCancel()
-		if linkErr != nil {
-			slog.Debug("attention work card link unavailable", "platform", p.Name())
+		if err != nil {
+			log.Debug("attention work card link unavailable")
 		} else if link != "" {
 			text += "\n" + link
 		}
 	}
-
-	var err error
-	notifier, supportsMention := p.(AttentionNotifier)
-	if supportsMention && mentionUser {
-		err = notifier.NotifyAttention(ctx, replyCtx, userID, userName, text)
-	} else {
-		err = p.Send(ctx, replyCtx, text)
-	}
-	if err != nil {
-		slog.Warn("attention notify failed",
-			"platform", p.Name(),
-			"error", err,
-			"text_len", len(text))
+	// Settings may have changed while waiting for a send slot or a card link.
+	cfg := e.effectiveAttentionNotify()
+	if !cfg.Enabled {
 		return
 	}
-	slog.Info("attention notify sent", "platform", p.Name(), "mention_requested", supportsMention && mentionUser && userID != "")
+	notifier, supportsMention := p.(AttentionNotifier)
+	userID, userName, recipient := "", "", "disabled"
+	if cfg.MentionUser && allowMention {
+		if supportsMention {
+			userID, userName, recipient = n.recipient()
+		} else {
+			recipient = "unsupported"
+		}
+	}
+	log = log.With("recipient", recipient, "mention_requested", userID != "")
+	var err error
+	if userID != "" {
+		err = notifier.NotifyAttention(ctx, n.replyCtx, userID, userName, text)
+	} else {
+		err = p.Send(ctx, n.replyCtx, text)
+	}
+	if err != nil {
+		// Platform errors can include raw identifiers, URLs and message text.
+		reason := "send_failed"
+		switch {
+		case errors.Is(err, context.DeadlineExceeded):
+			reason = "timeout"
+		case errors.Is(err, context.Canceled):
+			reason = "canceled"
+		}
+		log.Warn("attention notify failed", "reason", reason, "error_type", fmt.Sprintf("%T", err))
+		return
+	}
+	log.Info("attention notify sent")
 }
 
 // attentionBlockedPermissionText renders the alert body for a permission

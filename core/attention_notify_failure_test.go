@@ -283,7 +283,8 @@ func TestAttentionNotifySilentSuccessAndShutdownStaySilent(t *testing.T) {
 	sendAttentionMessage(e, p, "silent", "ou_alice")
 	waitAttentionIdle(t, e)
 	e.cancel()
-	e.notifyAttention(p, "ctx", "ou_alice", "Alice", "must not send during shutdown")
+	state := &interactiveState{platform: p, currentUserID: "ou_alice", currentUserName: "Alice"}
+	e.newAttentionTurn(state, "ctx", time.Now()).finish(false, false)
 	if got := p.getNotifications(); len(got) != 0 {
 		t.Fatalf("silent path emitted alerts: %+v", got)
 	}
