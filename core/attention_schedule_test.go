@@ -120,7 +120,11 @@ func TestScheduledAttentionLogsAreScopedAndRedacted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer logFile.Close()
+	defer func() {
+		if err := logFile.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(logFile, nil)))
 	defer slog.SetDefault(old)

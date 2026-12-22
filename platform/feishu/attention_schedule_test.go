@@ -67,7 +67,11 @@ func TestScheduledAttentionCreatesSeparateFeishuMentions(t *testing.T) {
 	s := &readinessRelaySession{id: "schedule", events: make(chan core.Event, 4)}
 	a := &journeyAgent{&readinessRelayAgent{session: s}, &scheduledQuestionSession{s}}
 	e := core.NewEngine("scheduled", a, []core.Platform{p}, t.TempDir()+"/sessions.json", core.LangEnglish)
-	defer e.Stop()
+	defer func() {
+		if err := e.Stop(); err != nil {
+			t.Error(err)
+		}
+	}()
 	e.SetReplyFooterEnabled(false)
 	e.SetStreamPreviewCfg(core.StreamPreviewCfg{})
 	e.SetAttentionNotify(core.AttentionNotifyCfg{Enabled: true, OnBlocked: true, OnTurnComplete: true, MentionUser: true})
