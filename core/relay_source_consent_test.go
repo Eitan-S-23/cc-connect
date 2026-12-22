@@ -36,6 +36,11 @@ func startSourceConsentTask(t *testing.T) (*liveFixture, *sourceConsentSuperviso
 
 func startSourceConsentTaskWithGrant(t *testing.T, unattended bool) (*liveFixture, *sourceConsentSupervisor, *relaytask.Task) {
 	t.Helper()
+	return startSourceConsentTaskConfigured(t, unattended, nil)
+}
+
+func startSourceConsentTaskConfigured(t *testing.T, unattended bool, configure func(*liveFixture)) (*liveFixture, *sourceConsentSupervisor, *relaytask.Task) {
+	t.Helper()
 	f, original, source, gen := startConversationReview(t, true)
 	t.Cleanup(func() { source.UnlockWithoutUpdate(gen) })
 	a := &sourceConsentSupervisor{conversationReviewSupervisor: original}
@@ -49,6 +54,9 @@ func startSourceConsentTaskWithGrant(t *testing.T, unattended bool) (*liveFixtur
 	target := f.b.sessions.GetOrCreateActive(chainKey)
 	target.SetAgentSessionID("original-supervisor-thread", f.agent.Name())
 	f.agent.override = &conversationReviewSession{f.as}
+	if configure != nil {
+		configure(f)
+	}
 	r := f.request()
 	r.Async = true
 	response, err := f.rm.Send(t.Context(), r)
@@ -177,16 +185,17 @@ func TestRelaySourceModeConsentCannotBypassSensitiveRequestFilter(t *testing.T) 
 }
 
 func TestRelaySourceModeConsentIntermediateYOLOCannotMintAuthority(t *testing.T) {
-	f, _, parent := startSourceConsentTask(t)
+	f, _, parent := startSourceConsentTaskConfigured(t, true, func(f *liveFixture) {
+		middle := &sourceConsentSupervisor{conversationReviewSupervisor: &conversationReviewSupervisor{newSupervisor(f.b)}}
+		middle.unattended.Store(true)
+		f.b.agent = middle
+	})
 	if err := f.rm.tasks.Update(parent.ID, func(saved *relaytask.Task) error {
 		saved.ToolConsent = nil
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	middle := &sourceConsentSupervisor{conversationReviewSupervisor: &conversationReviewSupervisor{newSupervisor(f.b)}}
-	middle.unattended.Store(true)
-	f.b.agent = middle
 	worker := &liveTestSession{events: make(chan Event, 10), prompts: make(chan string, 10), permissions: make(chan PermissionResult, 4)}
 	agent := &liveTestAgent{session: worker, override: &conversationReviewSession{worker}}
 	c := NewEngine("c", agent, []Platform{f.pb}, "", LangEnglish)
