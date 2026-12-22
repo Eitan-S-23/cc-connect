@@ -5564,6 +5564,12 @@ func (e *Engine) runUnsolicitedReader(ctx context.Context, cancel context.Cancel
 				e.showAsyncUserInput(state, p, replyCtx, event, attention)
 
 			case EventPermissionRequest:
+				if result, handled := e.interceptRelayReview(sessionKey, event); handled {
+					if err := agentSession.RespondPermission(event.RequestID, result); err != nil {
+						slog.Warn("relay: background supervisor control response failed", "error", err)
+					}
+					continue
+				}
 				if len(event.Questions) > 0 {
 					state.mu.Lock()
 					duplicate := state.pending != nil && state.pending.RequestID == event.RequestID

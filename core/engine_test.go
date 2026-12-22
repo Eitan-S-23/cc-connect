@@ -14520,6 +14520,47 @@ func TestUnsolicitedReader_PermissionDeny(t *testing.T) {
 	e.stopUnsolicitedReader(state)
 }
 
+func TestUnsolicitedReader_InterceptsRelayReviewControl(t *testing.T) {
+	p := &stubPlatformEngine{n: "test"}
+	e := NewEngine("test", &stubAgent{}, []Platform{p}, "", LangEnglish)
+	defer e.Stop()
+	e.SetRelayManager(NewRelayManager(""))
+	defer func() { _ = e.relayManager.Close() }()
+
+	permRecorder := &permRecordingSession{
+		controllableAgentSession: controllableAgentSession{
+			sessionID: "unsol-review-control",
+			alive:     true,
+			events:    make(chan Event, 1),
+			closed:    make(chan struct{}),
+		},
+	}
+	const key = "test:review-control:u1"
+	session := e.sessions.GetOrCreateActive(key)
+	state := &interactiveState{agentSession: permRecorder, platform: p, replyCtx: "ctx"}
+	e.startUnsolicitedReader(state, session, e.sessions, key, "")
+	defer e.stopUnsolicitedReader(state)
+
+	permRecorder.events <- reviewTool(`"${CC_CONNECT_BIN:-cc-connect}" relay review ` + strings.Repeat("a", 48) + " " + strings.Repeat("b", 48) + ` '{"Decision":"allow"}'`)
+	deadline := time.After(5 * time.Second)
+	for {
+		permRecorder.mu.Lock()
+		calls, result := permRecorder.permCalls, permRecorder.lastPermResult
+		permRecorder.mu.Unlock()
+		if calls > 0 {
+			if result.Behavior != "deny" || result.Message == "denied: no active user turn" {
+				t.Fatalf("review control was not handled by the exact interceptor: %+v", result)
+			}
+			return
+		}
+		select {
+		case <-deadline:
+			t.Fatal("timed out waiting for review-control response")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
 // permRecordingSession wraps controllableAgentSession and records permission responses.
 type permRecordingSession struct {
 	controllableAgentSession
