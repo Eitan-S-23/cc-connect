@@ -115,6 +115,13 @@ an actual original-main answer. Audit source-mode versus user-session origins,
 including original project, conversation, mode and grant ID. Restart invalidates
 the snapshot even if an outgoing remote task is still awaiting its result.
 
+The review privacy filter must distinguish ordinary authorization prose in a
+delegated assignment from credential material. Bare authorization words and
+hyphenated authorization-inheritance headings remain reviewable. Authorization
+header/assignment values, including quoted/nested JSON forms, and actual token
+patterns stay blocked before either the original main or inherited consent can
+consume a request. Do not avoid this boundary by renaming acceptance prompts.
+
 Native permission replies must be explicit short decisions, optionally addressed
 with platform @mentions. Ordinary assignments, quoted command/JSON examples,
 negations and conflicting choices cannot select Allow or Allow All. Such normal

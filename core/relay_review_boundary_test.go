@@ -29,6 +29,11 @@ func TestRelayReviewTaskFilenameNotSecret(t *testing.T) {
 func TestRelayReviewCredentialTokenStillBlocked(t *testing.T) {
 	for _, command := range []string{
 		"export API_KEY=test",
+		"export AUTHORIZATION=opaque-value",
+		"export HTTP_AUTHORIZATION = opaque-value",
+		`curl -H 'Authorization: Basic opaque-value'`,
+		`send {"Authorization":"opaque-value"}`,
+		`send {"headers":{"Authorization":"opaque-value"}}`,
 		"echo sk-abcdefghijklmnop",
 		`echo "sk-proj-abcdefghijklmnop"`,
 		"echo value=sk-abcdefghijklmnop",
@@ -51,6 +56,29 @@ func TestRelayReviewCredentialTokenStillBlocked(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRelayReviewAuthorizationProseReachesInheritedConsent(t *testing.T) {
+	f, a, task := startSourceConsentTask(t)
+	command := "cc-connect relay send --to claude --async --message-file - <<'EOF'\n" +
+		"AUTHORIZATION-INHERITANCE ACCEPTANCE RULE\n" +
+		"Use existing source YOLO tool authorization, not per-tool model approvals.\n" +
+		"Only automatic inherited tool authorization within existing limits is allowed.\nEOF"
+	request, ok := workerReviewRequest(task.ID, reviewTool(command))
+	if !ok {
+		t.Fatal("ordinary authorization prose treated as credential")
+	}
+	encoded, err := json.Marshal(request)
+	if err != nil || sensitiveReview.Match(encoded) {
+		t.Fatal("authorization prose rejected after nested request encoding", err)
+	}
+	f.as.events <- reviewTool(command)
+	awaitDecision(t, f.as, "allow")
+	saved, err := f.rm.tasks.Get(task.ID)
+	if err != nil || len(saved.ReviewAudit) != 1 || saved.ReviewAudit[0].Actor != "source-mode" || len(a.reviews) != 0 {
+		t.Fatal("delegation prose lost existing original-source consent", err)
+	}
+	f.as.events <- Event{Type: EventResult, Done: true, Content: "delegation request accepted"}
 }
 
 func TestRelayReviewTaskFilenameReachesOriginalSupervisor(t *testing.T) {

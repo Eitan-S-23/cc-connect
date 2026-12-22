@@ -36,6 +36,10 @@ events, and assert actual target output before producing the final EventResult.
   sensitive inputs and an intermediate worker minting its own YOLO authority.
   Keep source provenance private on remote requests and deep-copy journal reads.
   CI must disable grant consumption and prove this lifecycle regression fails.
+- Review privacy: replay the real heredoc delegation prose containing
+  AUTHORIZATION-INHERITANCE and plain tool authorization; prove it reaches
+  source-mode consent. Keep native Authorization headers/assignments and nested
+  JSON credentials blocked. A blanket-word mutation must fail this regression.
 - `/new` archival journey: chat, new, list, fresh chat, restart, list, switch and
   history must preserve the original record without polluting either conversation.
   Cover native listings, empty/unavailable listings and agents without backend
