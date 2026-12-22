@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 mkdir -p .cache/verification/parent-review
-files=(agent/codex/relay.go core/relay_supervision.go agent/antigravity/permission_bridge.go core/engine.go cmd/cc-connect/main.go)
+files=(agent/codex/relay.go core/relay_supervision.go agent/antigravity/permission_bridge.go core/engine.go cmd/cc-connect/main.go core/relay_live.go)
 for file in "${files[@]}"; do
   cp "$file" ".cache/verification/parent-review/$(basename "$(dirname "$file")")-$(basename "$file")"
 done
@@ -81,8 +81,18 @@ assert s.count(old) == 1
 p.write_text(s.replace(old, 'if false && (opts.showVersion || len(opts.args) > 0) {'))
 PY
 expect_failure worker-cli ./cmd/cc-connect TestWorkerCLIIsNotASupervisedDaemon 'worker CLI incorrectly entered daemon startup'
+python3 -B - <<'PY'
+from pathlib import Path
+p = Path('core/relay_live.go')
+s = p.read_text()
+old = 'if capable, ok := agent.(RelayExecutionAgent); ok && !slices.Contains(capable.RelayExecutionPresets(), boundary) {'
+assert s.count(old) == 1
+p.write_text(s.replace(old, 'if capable, ok := agent.(RelayExecutionAgent); false && ok && !slices.Contains(capable.RelayExecutionPresets(), boundary) {'))
+PY
+expect_failure unsupported-workspace ./core TestRelayTaskWorkspaceRejectsUnsupportedPresetBeforeReconstruction 'unsupported preset reached workspace reconstruction'
 restore
 trap - EXIT
 bash .github/ci-command.sh parent-review-fixed go test -race -tags 'goolm,no_web' -count=1 -timeout 3m ./core ./agent/codex ./agent/claudecode ./agent/antigravity -run '^Test(Relay(OriginalSupervisor|BusyOriginal|ModelCannot|ReviewControl|Parent|CodeMode|ClaudeSupplement)|Agy(NativeQuestion|ManagedYoloQuestions|UnknownQuestion))'
 bash .github/ci-command.sh explicit-consent-fixed go test -race -tags 'goolm,no_web' -count=1 -timeout 1m ./core -run '^Test(ExplicitPermission|HandlePendingPermission_|CUJ_Relay6_)'
 bash .github/ci-command.sh windows-hook-fixed go test -race -tags 'goolm,no_web' -count=1 -timeout 1m ./agent/antigravity ./cmd/cc-connect -run '^Test(Agy(WindowsHook|UnixHook)|WorkerCLI|ActualDaemonStill)'
+bash .github/ci-command.sh unsupported-workspace-fixed go test -race -tags 'goolm,no_web' -count=1 -timeout 1m ./core -run '^TestRelayTaskWorkspace'

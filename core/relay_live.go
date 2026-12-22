@@ -358,6 +358,9 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *rel
 		if boundary == RelayFullAccess {
 			return nil, fmt.Errorf("relay: target workspace selection requires readonly or workspace execution access")
 		}
+		if capable, ok := agent.(RelayExecutionAgent); ok && !slices.Contains(capable.RelayExecutionPresets(), boundary) {
+			return nil, fmt.Errorf("relay: execution preset is not supported by this agent")
+		}
 		selected, resolveErr := resolveRelayTaskWorkspace(workspace, turn.request.Workspace)
 		if resolveErr != nil {
 			return nil, resolveErr

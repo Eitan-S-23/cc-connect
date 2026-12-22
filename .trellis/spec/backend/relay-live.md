@@ -121,6 +121,10 @@ The selected real directory must remain inside that root. Failed selection leave
 a failed-before-execution terminal record and releases the project reservation.
 Local receipts persist the effective execution directory and boundary, not only
 the directory requested in the prompt.
+If the receiver explicitly advertises that a requested restricted boundary is
+unsupported, reject before constructing a workspace adapter. Do not replace the
+capability error with missing CLI/configuration errors from an unnecessary clone.
+Keep the failed-before-execution task and release its reservation.
 
 ## Failure Matrix
 

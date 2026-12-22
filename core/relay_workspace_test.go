@@ -3,6 +3,7 @@ package core
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -19,6 +20,37 @@ func (*relayWorkspaceAgent) RelayExecutionPresets() []string {
 func (a *relayWorkspaceAgent) NewRelayExecutionAgent(string) (Agent, error) {
 	a.clones <- a.dir
 	return &relayWorkspaceAgent{liveTestAgent: &liveTestAgent{session: a.session}, dir: a.dir, clones: a.clones}, nil
+}
+
+type relayFullOnlyWorkspaceAgent struct{ *relayWorkspaceAgent }
+
+func (*relayFullOnlyWorkspaceAgent) RelayExecutionPresets() []string {
+	return []string{RelayFullAccess}
+}
+
+func TestRelayTaskWorkspaceRejectsUnsupportedPresetBeforeReconstruction(t *testing.T) {
+	f := newLiveFixture(t)
+	root := normalizeWorkspacePath(t.TempDir())
+	f.b.agent = &relayFullOnlyWorkspaceAgent{&relayWorkspaceAgent{liveTestAgent: f.agent, dir: root}}
+	f.b.SetBaseWorkDir(root)
+	f.setup()
+	r := f.request()
+	r.Async, r.Limit, r.Workspace = true, RelayWorkspace, "."
+	_, err := f.rm.Send(t.Context(), r)
+	if err == nil || !strings.Contains(err.Error(), "execution preset is not supported") {
+		t.Fatalf("unsupported preset reached workspace reconstruction: %v", err)
+	}
+	tasks, listErr := f.rm.tasks.List()
+	if listErr != nil || len(tasks) != 1 || tasks[0].State != "failed_before_exec" || tasks[0].Attempts != 0 {
+		t.Fatalf("unsupported task executed or remained active: tasks=%v err=%v", tasks, listErr)
+	}
+	if f.b.workspacePool != nil || f.agent.starts.Load() != 0 {
+		t.Fatal("unsupported preset reconstructed a workspace or started a native session")
+	}
+	if !f.b.relayActivity.reserve() {
+		t.Fatal("unsupported workspace retained the target reservation")
+	}
+	f.b.relayActivity.release()
 }
 
 func TestRelayTaskWorkspaceStartsAgentInSelectedDirectory(t *testing.T) {
