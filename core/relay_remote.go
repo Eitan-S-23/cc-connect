@@ -397,6 +397,9 @@ func (rm *RelayManager) sendRemote(ctx context.Context, req RelayRequest, before
 	if err != nil {
 		return nil, err
 	}
+	if err = rm.captureTaskToolConsent(task.ID); err != nil {
+		return nil, err
+	}
 	if err = rm.tasks.Update(task.ID, func(t *relaytask.Task) error { t.SendStarted = true; t.State = "submitting"; return nil }); err != nil {
 		return nil, err
 	}

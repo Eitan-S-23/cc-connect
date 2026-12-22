@@ -79,20 +79,34 @@ func (r Request) Digest() string {
 }
 
 type ReviewRecord struct {
-	ID           string    `json:"id"`
-	Decision     string    `json:"decision"`
-	Actor        string    `json:"actor"`
-	ActorID      string    `json:"actor_id,omitempty"`
-	Node         string    `json:"node,omitempty"`
-	Project      string    `json:"project,omitempty"`
-	Conversation string    `json:"conversation,omitempty"`
-	GrantID      string    `json:"grant_id,omitempty"`
-	Tool         string    `json:"tool,omitempty"`
-	Time         time.Time `json:"time"`
+	ID                string    `json:"id"`
+	Decision          string    `json:"decision"`
+	Actor             string    `json:"actor"`
+	ActorID           string    `json:"actor_id,omitempty"`
+	Node              string    `json:"node,omitempty"`
+	Project           string    `json:"project,omitempty"`
+	Conversation      string    `json:"conversation,omitempty"`
+	GrantID           string    `json:"grant_id,omitempty"`
+	GrantProject      string    `json:"grant_project,omitempty"`
+	GrantConversation string    `json:"grant_conversation,omitempty"`
+	GrantMode         string    `json:"grant_mode,omitempty"`
+	Tool              string    `json:"tool,omitempty"`
+	Time              time.Time `json:"time"`
+}
+
+// ToolConsent is private source-side provenance, never a worker-supplied grant.
+type ToolConsent struct {
+	ID           string `json:"id"`
+	Scope        string `json:"scope"`
+	Actor        string `json:"actor"`
+	Project      string `json:"project"`
+	Conversation string `json:"conversation"`
+	Mode         string `json:"mode,omitempty"`
 }
 
 type Task struct {
 	Request
+	ToolConsent        *ToolConsent    `json:"tool_consent,omitempty"`
 	ExecutionWorkDir   string          `json:"execution_work_dir,omitempty"`
 	ExecutionBoundary  string          `json:"execution_boundary,omitempty"`
 	Children           []string        `json:"children,omitempty"`
@@ -367,6 +381,10 @@ func (s *Store) Get(id string) (*Task, error) {
 
 func copyTask(task *Task) *Task {
 	copy := *task
+	if task.ToolConsent != nil {
+		grant := *task.ToolConsent
+		copy.ToolConsent = &grant
+	}
 	copy.Children = slices.Clone(task.Children)
 	copy.Inputs = slices.Clone(task.Inputs)
 	copy.ReviewLog = slices.Clone(task.ReviewLog)

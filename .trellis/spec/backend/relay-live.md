@@ -102,6 +102,19 @@ state without this explicit provenance is not inherited. Questions still need
 answers. Durable review_audit and structured logs record actor, source project,
 conversation, request, decision and originating grant without tool arguments.
 
+An adapter may explicitly advertise verifiable native unattended-tool consent.
+At admission, snapshot that existing source mode (not a mere full delegation
+ceiling) in private source-side task provenance. Do not transmit it in wire
+requests or synthesize a human Allow All. Before each use recheck the exact
+source/target native identities, workdirs, modes, binding, ceiling, execution
+boundary and daemon generation. A registered descendant may inherit only its
+active parent's still-valid provenance; its own saved YOLO mode cannot mint
+authority absent upstream consent. Restrictions and sensitive-input filters
+still win. Target Claude remains root/default. Native questions always require
+an actual original-main answer. Audit source-mode versus user-session origins,
+including original project, conversation, mode and grant ID. Restart invalidates
+the snapshot even if an outgoing remote task is still awaiting its result.
+
 Native permission replies must be explicit short decisions, optionally addressed
 with platform @mentions. Ordinary assignments, quoted command/JSON examples,
 negations and conflicting choices cannot select Allow or Allow All. Such normal

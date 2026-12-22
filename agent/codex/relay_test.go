@@ -30,6 +30,24 @@ func TestRelayDelegationCeilingAndReviewer(t *testing.T) {
 	}
 }
 
+func TestRelayCodexUnattendedConsentRequiresSupportedYOLO(t *testing.T) {
+	for _, mode := range []string{"yolo", "auto-edit", "suggest", "relay-readonly", "relay-workspace", "unknown"} {
+		a := &Agent{mode: mode, backend: "app_server"}
+		if a.RelayUnattendedToolConsent() != (mode == "yolo") {
+			t.Fatal("unexpected native consent", mode)
+		}
+	}
+	for _, a := range []*Agent{
+		{mode: "yolo", permissionProfile: "custom"},
+		{mode: "yolo", appServerURL: "ws://unverified"},
+		{mode: "yolo", backend: "app_server", cliExtraArgs: []string{"--yolo"}},
+	} {
+		if a.RelayUnattendedToolConsent() {
+			t.Fatal("unverifiable native policy granted unattended child tools")
+		}
+	}
+}
+
 func TestRelayExecutionCloneNeverChangesDailyModeOrProvider(t *testing.T) {
 	a := &Agent{workDir: t.TempDir(), codexHome: t.TempDir(), mode: "yolo", backend: "app_server", model: "fixture", activeIdx: 0, providers: []core.ProviderConfig{{Name: "fixture", Env: map[string]string{"X": "original"}}}}
 	clone, err := a.NewRelayExecutionAgent(core.RelayReadOnly)

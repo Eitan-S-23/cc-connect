@@ -430,6 +430,9 @@ func (e *Engine) startLiveRelay(from, prompt string, inbox relayInbox, turn *rel
 	if !created {
 		return nil, fmt.Errorf("relay: task already admitted; query its existing status")
 	}
+	if err := rm.captureTaskToolConsent(turn.id); err != nil {
+		return nil, err
+	}
 	turn.mu.Lock()
 	turn.key = key
 	turn.workspace = executionWorkDir

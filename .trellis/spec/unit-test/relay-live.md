@@ -28,6 +28,14 @@ events, and assert actual target output before producing the final EventResult.
 - Delayed inbox delivery: new user turns are rejected without queueing; both
   successful and failed delivery leave the next normal turn free of stale input.
 - Legacy relay tests continue to pass with default off.
+- Source-consent lifecycle: existing verified YOLO covers create/write/read/delete
+  without per-tool model reviews or fabricated human consent. Cover exact-chain
+  inheritance through a default-mode middle agent and explicit parent Allow All.
+  Questions still need a real original-main answer. Revoke on mode, conversation,
+  workdir, binding, ceiling, boundary or stop changes. Reject retroactive grants,
+  sensitive inputs and an intermediate worker minting its own YOLO authority.
+  Keep source provenance private on remote requests and deep-copy journal reads.
+  CI must disable grant consumption and prove this lifecycle regression fails.
 - `/new` archival journey: chat, new, list, fresh chat, restart, list, switch and
   history must preserve the original record without polluting either conversation.
   Cover native listings, empty/unavailable listings and agents without backend

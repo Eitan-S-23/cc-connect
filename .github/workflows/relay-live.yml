@@ -70,6 +70,8 @@ jobs:
         run: bash .github/parent-review-regression.sh
       - name: Prove task filenames reach review while credentials remain blocked
         run: bash .github/relay-secret-boundary-regression.sh
+      - name: Prove existing source consent avoids per-tool model reviews
+        run: bash .github/relay-source-consent-regression.sh
       - name: Verify file review, stdout ranges and complete task messages
         run: bash .github/ci-command.sh relay-file-review go test -race -tags 'goolm,no_web' -count=1 -timeout 3m ./internal/relayfiles ./cmd/cc-connect -run 'Test(Review|RelayShare|RelayMessage)'
       - name: Prove trailing message text cannot be silently discarded

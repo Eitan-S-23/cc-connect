@@ -8,6 +8,12 @@ import (
 	"github.com/chenhg5/cc-connect/core"
 )
 
+func (a *Agent) RelayUnattendedToolConsent() bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.mode == "yolo" && len(a.cliExtraArgs) == 0
+}
+
 func (a *Agent) RelayExecutionCeiling() string {
 	if a.GetMode() == "plan" {
 		return core.RelayReadOnly

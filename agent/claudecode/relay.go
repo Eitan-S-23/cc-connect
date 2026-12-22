@@ -3,6 +3,7 @@ package claudecode
 import (
 	"errors"
 	"maps"
+	"os"
 	"slices"
 
 	"github.com/chenhg5/cc-connect/core"
@@ -21,6 +22,12 @@ func (a *Agent) RelayExecutionCeiling() string {
 func (a *Agent) RelayDelegationCeiling() string { return a.RelayExecutionCeiling() }
 
 func (a *Agent) RelayReviewsInConversation() bool { return true }
+
+func (a *Agent) RelayUnattendedToolConsent() bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.mode == "bypassPermissions" && os.Geteuid() != 0 && len(a.cliExtraArgs) == 0 && a.cmdArgsFlag == ""
+}
 
 // Reviewing an exact delegated request does not change native permission mode.
 func (a *Agent) RelayToolReviewAutomatic() bool {

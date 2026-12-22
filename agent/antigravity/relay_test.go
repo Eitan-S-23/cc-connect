@@ -7,6 +7,18 @@ import (
 	"github.com/chenhg5/cc-connect/core"
 )
 
+func TestAgyRelayUnattendedConsentRequiresYOLO(t *testing.T) {
+	for _, mode := range []string{"yolo", "default", "plan", "unknown"} {
+		a := &Agent{mode: mode}
+		if a.RelayUnattendedToolConsent() != (mode == "yolo") {
+			t.Fatal("unexpected native consent", mode)
+		}
+	}
+	if (&Agent{mode: "yolo", cliExtraArgs: []string{"--mode", "default"}}).RelayUnattendedToolConsent() {
+		t.Fatal("wrapper override granted unattended tools")
+	}
+}
+
 func TestAgyRelayFullAccessUsesFreshConversationAndIndependentPolicy(t *testing.T) {
 	a := &Agent{mode: "plan", workDir: t.TempDir(), activeIdx: 0,
 		providers: []core.ProviderConfig{{Name: "fixture", Env: map[string]string{"X": "original"}}}}

@@ -12,6 +12,12 @@ func (a *Agent) RelayExecutionCeiling() string { return a.RelayDelegationCeiling
 
 func (a *Agent) RelayReviewsInConversation() bool { return true }
 
+func (a *Agent) RelayUnattendedToolConsent() bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.relayConfigSupportedLocked() && normalizeMode(a.mode) == "yolo"
+}
+
 // These App Server feature switches change tool presentation, not the sandbox.
 // Never carry daily arguments into an isolated execution adapter.
 func (a *Agent) relayConfigSupportedLocked() bool {

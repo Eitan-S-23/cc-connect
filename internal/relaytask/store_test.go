@@ -321,6 +321,7 @@ func testDurableResultReads(t *testing.T) {
 	if err := s.Update(r.ID, func(task *Task) error {
 		task.Artifacts = []File{{ID: "artifact"}}
 		task.DeliveredArtifacts = map[string]bool{"artifact": true}
+		task.ToolConsent = &ToolConsent{ID: "origin", Scope: "exact-scope", Actor: "source-mode", Project: "a", Conversation: "s1", Mode: "yolo"}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -336,8 +337,9 @@ func testDurableResultReads(t *testing.T) {
 	first.Inputs[0].ID = "wrong input"
 	first.Artifacts[0].ID = "wrong artifact"
 	first.DeliveredArtifacts["artifact"] = false
+	first.ToolConsent.Scope = "caller-modified"
 	next, err := s.Get(r.ID)
-	if err != nil || next.Text != "fixed result" || next.Inputs[0].ID != "input" || next.Artifacts[0].ID != "artifact" || !next.DeliveredArtifacts["artifact"] {
+	if err != nil || next.Text != "fixed result" || next.Inputs[0].ID != "input" || next.Artifacts[0].ID != "artifact" || !next.DeliveredArtifacts["artifact"] || next.ToolConsent == nil || next.ToolConsent.Scope != "exact-scope" {
 		t.Fatal("caller changed the durable result", next, err)
 	}
 	if err = s.Update(r.ID, func(task *Task) error { task.SourceChat = "delivered"; return nil }); err != nil {

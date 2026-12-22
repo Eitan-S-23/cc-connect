@@ -191,16 +191,24 @@ func (rm *RelayManager) runReview(t *relaytask.Task, a Agent, j *relayReviewJob,
 	v := relayVerdict{Decision: "allow"}
 	actor := "isolated-reviewer"
 	mainConsent, mainScope := "", ""
+	var sourceConsent *relaytask.ToolConsent
 	if len(r.Questions) == 0 && !sessionApproved {
 		mainConsent, mainScope = rm.inheritedMainConsent(t, a)
+		if mainConsent == "" {
+			sourceConsent = rm.inheritedTaskToolConsent(t, 0)
+		}
 	}
 	if sessionApproved || mainConsent != "" {
 		actor = "user-session"
 	} else if reuse {
 		actor = "task-repeat"
 	}
+	if sourceConsent != nil {
+		actor = sourceConsent.Actor
+		j.grantID = sourceConsent.ID
+	}
 	automatic := len(r.Questions) == 0 && !sessionApproved
-	if mainConsent != "" {
+	if mainConsent != "" || sourceConsent != nil {
 		automatic = false
 	} else if automatic && !relayToolReviewAutomatic(a) {
 		v = relayVerdict{Decision: "escalate"}
@@ -257,6 +265,12 @@ func (rm *RelayManager) runReview(t *relaytask.Task, a Agent, j *relayReviewJob,
 		}
 		j.grantID = mainConsent
 	}
+	if sourceConsent != nil {
+		current := rm.inheritedTaskToolConsent(t, 0)
+		if current == nil || *current != *sourceConsent {
+			v, actor = relayVerdict{Decision: "deny"}, "policy"
+		}
+	}
 	if err := rm.tasks.Update(t.ID, func(s *relaytask.Task) error {
 		if s.ReviewID != r.ID {
 			return errors.New("relay: stale review")
@@ -276,10 +290,17 @@ func (rm *RelayManager) runReview(t *relaytask.Task, a Agent, j *relayReviewJob,
 		if actor == "user" || actor == "user-session" {
 			actorID = t.SourceRoute.User
 		}
-		s.ReviewAudit = append(s.ReviewAudit, relaytask.ReviewRecord{ID: r.ID, Decision: decision, Actor: actor,
+		record := relaytask.ReviewRecord{ID: r.ID, Decision: decision, Actor: actor,
 			ActorID: actorID, Node: rm.tasks.Node,
 			Project: t.SourceProject, Conversation: t.SourceRoute.Conversation,
-			GrantID: j.grantID, Tool: r.Tool, Time: time.Now().UTC()})
+			GrantID: j.grantID, Tool: r.Tool, Time: time.Now().UTC()}
+		if sourceConsent != nil {
+			record.GrantProject, record.GrantConversation, record.GrantMode = sourceConsent.Project, sourceConsent.Conversation, sourceConsent.Mode
+			if actor == "source-mode" {
+				record.ActorID = sourceConsent.Project
+			}
+		}
+		s.ReviewAudit = append(s.ReviewAudit, record)
 		return nil
 	}); err != nil {
 		v = relayVerdict{Decision: "deny"}
@@ -295,6 +316,11 @@ func (rm *RelayManager) runReview(t *relaytask.Task, a Agent, j *relayReviewJob,
 	j.actor = actor
 	slog.Info("relay: supervisor decision", "task", t.ID, "review", r.ID, "decision", v.Decision,
 		"actor", actor, "reviewer_project", t.SourceProject, "conversation", t.SourceRoute.Conversation, "grant", j.grantID)
+	if sourceConsent != nil {
+		slog.Info("relay: inherited tool consent", "task", t.ID, "review", r.ID,
+			"actor", actor, "grant", sourceConsent.ID, "grant_project", sourceConsent.Project,
+			"grant_conversation", sourceConsent.Conversation, "grant_mode", sourceConsent.Mode)
+	}
 	rm.wakeTasks()
 }
 

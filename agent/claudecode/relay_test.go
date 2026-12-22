@@ -1,10 +1,23 @@
 package claudecode
 
 import (
+	"os"
 	"testing"
 
 	"github.com/chenhg5/cc-connect/core"
 )
+
+func TestRelayClaudeUnattendedConsentDoesNotElevateRootOrDefault(t *testing.T) {
+	for _, mode := range []string{"default", "auto", "acceptEdits", "plan", "dontAsk", "bypassPermissions"} {
+		a := &Agent{mode: mode}
+		if a.RelayUnattendedToolConsent() != (mode == "bypassPermissions" && os.Geteuid() != 0) || a.GetMode() != mode {
+			t.Fatal("native root/default policy changed", mode)
+		}
+	}
+	if (&Agent{mode: "bypassPermissions", cliExtraArgs: []string{"--permission-mode", "default"}}).RelayUnattendedToolConsent() {
+		t.Fatal("wrapper override granted unattended tools")
+	}
+}
 
 func TestRelayReviewerDoesNotInheritToolGrants(t *testing.T) {
 	a := &Agent{mode: "bypassPermissions", allowedTools: []string{"Bash"}, sessionEnv: []string{"CC_PROJECT=old"}}
