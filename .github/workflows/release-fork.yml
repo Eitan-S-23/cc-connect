@@ -170,6 +170,8 @@ jobs:
         run: bash .github/relay-supervisor-regression.sh
       - name: Prove original-parent approval, Code Mode and native question regressions
         run: bash .github/parent-review-regression.sh
+      - name: Prove task filenames reach review while credentials remain blocked
+        run: bash .github/relay-secret-boundary-regression.sh
 
       - name: Run critical user journeys and permission regression
         run: |

@@ -8,7 +8,8 @@ import (
 	"github.com/chenhg5/cc-connect/internal/relaytask"
 )
 
-var sensitiveReview = regexp.MustCompile(`(?i)(authorization|api[_-]?key|password|passphrase|private[_ -]?key|access[_-]?token|bearer |secret|cookie|sk-[a-z0-9_-]{12,}|gh[pousr]_[a-z0-9]{12,})`)
+// Preserve JSON-escaped control boundaries without matching "task-lifecycle".
+var sensitiveReview = regexp.MustCompile(`(?i)(authorization|api[_-]?key|password|passphrase|private[_ -]?key|access[_-]?token|bearer |secret|cookie|(?:\b|\\[bfnrt]|\\u00[01][0-9a-f])sk-[a-z0-9_-]{12,}|gh[pousr]_[a-z0-9]{12,})`)
 
 func workerReviewRequest(id string, ev Event) (relayReviewRequest, bool) {
 	r := relayReviewRequest{Task: id, ID: relaytask.NewID(), Tool: ev.ToolName, Questions: ev.Questions}
