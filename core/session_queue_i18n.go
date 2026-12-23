@@ -1,0 +1,133 @@
+package core
+
+const (
+	qSaveHeld     MsgKey = "session_queue_save_held"
+	qTitle        MsgKey = "queue"
+	qAdded        MsgKey = "session_queue_added"
+	qStale        MsgKey = "session_queue_stale"
+	qWriteError   MsgKey = "session_queue_writeerror"
+	qUnavailable  MsgKey = "session_queue_unavailable"
+	qUnknown      MsgKey = "session_queue_unknown"
+	qInvalid      MsgKey = "session_queue_invalid"
+	qTextOnly     MsgKey = "session_queue_textonly"
+	qClearWarn    MsgKey = "session_queue_clearwarn"
+	qDeleteWarn   MsgKey = "session_queue_deletewarn"
+	qRetryWarn    MsgKey = "session_queue_retrywarn"
+	qSteerWarn    MsgKey = "session_queue_steerwarn"
+	qSaved        MsgKey = "session_queue_saved"
+	qRemoved      MsgKey = "session_queue_removed"
+	qSearch       MsgKey = "session_queue_search"
+	qDelete       MsgKey = "session_queue_delete"
+	qEdit         MsgKey = "session_queue_edit"
+	qTime         MsgKey = "session_queue_time"
+	qCount        MsgKey = "session_queue_count"
+	qPS           MsgKey = "session_queue_ps"
+	qSending      MsgKey = "session_queue_sending"
+	qStopping     MsgKey = "session_queue_stopping"
+	qRunning      MsgKey = "session_queue_running"
+	qEditing      MsgKey = "session_queue_editing"
+	qPaused       MsgKey = "session_queue_paused"
+	qLater        MsgKey = "session_queue_later"
+	qWaiting      MsgKey = "session_queue_waiting"
+	qPick         MsgKey = "session_queue_pick"
+	qEmpty        MsgKey = "session_queue_empty"
+	qRefresh      MsgKey = "session_queue_refresh"
+	qMedia        MsgKey = "session_queue_media"
+	qProgress     MsgKey = "session_queue_progress"
+	qInterval     MsgKey = "session_queue_interval"
+	qResolve      MsgKey = "session_queue_resolve"
+	qFirst        MsgKey = "session_queue_first"
+	qUp           MsgKey = "session_queue_up"
+	qDown         MsgKey = "session_queue_down"
+	qLast         MsgKey = "session_queue_last"
+	qMove         MsgKey = "session_queue_move"
+	qCancelRest   MsgKey = "session_queue_cancelrest"
+	qResume       MsgKey = "session_queue_resume"
+	qPause        MsgKey = "session_queue_pause"
+	qHoldAll      MsgKey = "session_queue_holdall"
+	qResumeAll    MsgKey = "session_queue_resumeall"
+	qClear        MsgKey = "session_queue_clear"
+	qConfirm      MsgKey = "session_queue_confirm"
+	qBack         MsgKey = "session_queue_back"
+	qSave         MsgKey = "session_queue_save"
+	qEditHint     MsgKey = "session_queue_edithint"
+	qSegment      MsgKey = "session_queue_segment"
+	qCountHint    MsgKey = "session_queue_counthint"
+	qIntervalHint MsgKey = "session_queue_intervalhint"
+	qFailure      MsgKey = "session_queue_failure"
+	qContinue     MsgKey = "session_queue_continue"
+	qDelay        MsgKey = "session_queue_delay"
+	qIdle         MsgKey = "session_queue_idle"
+	qPickTime     MsgKey = "session_queue_picktime"
+	qPosition     MsgKey = "session_queue_position"
+	qTarget       MsgKey = "session_queue_target"
+	qSide         MsgKey = "session_queue_side"
+	qBefore       MsgKey = "session_queue_before"
+	qAfter        MsgKey = "session_queue_after"
+)
+
+var queueMessages = map[MsgKey]map[Language]string{
+	qSaveHeld:     relayWords("Save & keep editing", "保存并继续编辑", "儲存並繼續編輯", "保存して編集を継続", "Guardar y seguir editando"),
+	qTitle:        relayWords("Session queue", "任务队列", "工作佇列", "タスクキュー", "Cola de tareas"),
+	qAdded:        relayWords("Queued · #%d", "已排队 · 第 %d 位", "已排隊 · 第 %d 位", "待機中 · %d 番", "En cola · nº %d"),
+	qStale:        relayWords("Queue changed. Open /queue again.", "队列已变化，请重新打开 /queue。", "佇列已變更，請重新開啟 /queue。", "キューが変わりました。/queue を開き直してください。", "La cola cambió. Abre /queue de nuevo."),
+	qWriteError:   relayWords("Queue save failed. Check /queue before retrying.", "保存失败，请先用 /queue 核对再重试。", "儲存失敗，請先用 /queue 核對再重試。", "保存失敗。再試行の前に /queue を確認してください。", "No se pudo guardar. Comprueba /queue antes de reintentar."),
+	qUnavailable:  relayWords("Queue controls unavailable", "队列操作不可用", "佇列操作無法使用", "キュー操作を利用できません", "Controles no disponibles"),
+	qUnknown:      relayWords("Outcome unknown. Paused. Check history before retrying.", "结果不明，已暂停。重试前请核对历史。", "結果不明，已暫停。重試前請核對歷史。", "結果不明で停止中。再試行前に履歴を確認してください。", "Resultado desconocido. En pausa. Revisa el historial."),
+	qInvalid:      relayWords("Check position, time, or count (1–999).", "请核对位置、时间或次数（1 至 999）。", "請核對位置、時間或次數（1 至 999）。", "位置・時刻・回数（1〜999）を確認してください。", "Revisa posición, hora o repeticiones (1 a 999)."),
+	qTextOnly:     relayWords("Only unedited, pending text without attachments can be sent.", "仅支持未在编辑的纯文本排队任务。", "僅支援未在編輯的純文字排隊工作。", "編集中ではないテキストのみ対応。", "Solo texto sin adjuntos y fuera de edición."),
+	qClearWarn:    relayWords("Remove all your queued tasks and remaining repeats here? The running turn continues.", "清空本会话中你的任务和剩余次数？正在运行的这一轮不会中断。", "清空此對話中你的工作和剩餘次數？執行中的回合不會中斷。", "自分の待機分と残りの反復を削除しますか？実行中の処理は続きます。", "¿Eliminar tus tareas pendientes y repeticiones? La actual continúa."),
+	qDeleteWarn:   relayWords("Cancel this task and all remaining runs? A started run will finish.", "取消这项任务和全部剩余次数？已开始的一轮会继续。", "取消這項工作和全部剩餘次數？已開始的回合會繼續。", "このタスクの残りを削除しますか？実行中の処理は続きます。", "¿Eliminar todas las repeticiones pendientes? La actual continúa."),
+	qRetryWarn:    relayWords("This may repeat work. Confirm you checked the prior attempt and want to retry.", "可能重复执行。已核对上次记录，确认重新执行？", "可能重複執行。已核對上次記錄，確認重新執行？", "重複の可能性があります。履歴を確認して再試行しますか？", "Puede duplicarse. ¿Revisaste el historial y quieres reintentar?"),
+	qSteerWarn:    relayWords("Send once to the current turn via /ps and cancel remaining runs on success?", "通过 /ps 向当前任务追加一次，成功后取消全部剩余次数？", "透過 /ps 向目前工作追加一次，成功後取消全部剩餘次數？", "/ps で今回だけ送信し、成功後に残りを取り消しますか？", "¿Enviar una vez con /ps y cancelar las repeticiones si tiene éxito?"),
+	qSaved:        relayWords("Queue updated", "队列已更新", "佇列已更新", "更新済み", "Cola actualizada"),
+	qRemoved:      relayWords("Removed from queue", "已移出队列", "已移出佇列", "削除済み", "Eliminada"),
+	qSearch:       relayWords("Search full prompts", "搜索完整提示词", "搜尋完整提示詞", "全文検索", "Buscar texto"),
+	qDelete:       relayWords("Delete", "删除", "刪除", "削除", "Eliminar"),
+	qEdit:         relayWords("Edit prompt", "编辑提示词", "編輯提示詞", "編集", "Editar texto"),
+	qTime:         relayWords("Schedule", "定时", "定時", "予約", "Programar"),
+	qCount:        relayWords("Runs", "执行次数", "執行次數", "回数", "Ejecuciones"),
+	qPS:           relayWords("Send as /ps", "转为 /ps", "轉為 /ps", "/ps で送信", "Enviar con /ps"),
+	qSending:      relayWords("Sending", "发送中", "傳送中", "送信中", "Enviando"),
+	qStopping:     relayWords("Pauses after this run", "本轮后暂停", "本輪後暫停", "完了後に一時停止", "Pausa al terminar"),
+	qRunning:      relayWords("Running", "执行中", "執行中", "実行中", "En curso"),
+	qEditing:      relayWords("Editing · on hold", "编辑中，暂不执行", "編輯中，暫不執行", "編集中・保留", "En edición"),
+	qPaused:       relayWords("Paused", "已暂停", "已暫停", "一時停止中", "En pausa"),
+	qLater:        relayWords("Scheduled", "已定时", "已定時", "予約済み", "Programada"),
+	qWaiting:      relayWords("Waiting", "等待执行", "等待執行", "待機中", "En espera"),
+	qPick:         relayWords("Choose a task", "选择任务", "選擇工作", "タスクを選択", "Elegir tarea"),
+	qEmpty:        relayWords("No matching tasks", "暂无匹配的任务", "暫無符合的工作", "該当なし", "Sin tareas"),
+	qRefresh:      relayWords("Show all", "刷新全部", "重新整理全部", "すべて表示", "Ver todo"),
+	qMedia:        relayWords("Attachments: %d", "附件：%d", "附件：%d", "添付：%d", "Adjuntos: %d"),
+	qProgress:     relayWords("Runs: %d/%d · Failures: %d", "已执行 %d/%d 次 · 失败 %d 次", "已執行 %d/%d 次 · 失敗 %d 次", "実行 %d/%d · 失敗 %d", "Ejecuciones: %d/%d · Fallos: %d"),
+	qInterval:     relayWords("Interval", "间隔", "間隔", "間隔", "Intervalo"),
+	qResolve:      relayWords("Review retry", "核对后重试", "核對後重試", "再試行を確認", "Revisar reintento"),
+	qFirst:        relayWords("First", "置顶", "置頂", "先頭", "Inicio"),
+	qUp:           relayWords("Up", "上移", "上移", "上へ", "Subir"),
+	qDown:         relayWords("Down", "下移", "下移", "下へ", "Bajar"),
+	qLast:         relayWords("Last", "置底", "置底", "末尾", "Final"),
+	qMove:         relayWords("Move to…", "移动到指定位置", "移動到指定位置", "位置指定", "Mover a…"),
+	qCancelRest:   relayWords("Cancel repeats", "取消剩余", "取消剩餘", "残りを削除", "Cancelar resto"),
+	qResume:       relayWords("Resume", "恢复", "恢復", "再開", "Reanudar"),
+	qPause:        relayWords("Pause", "暂停", "暫停", "一時停止", "Pausar"),
+	qHoldAll:      relayWords("Pause all", "全部暂停", "全部暫停", "全停止", "Pausar todo"),
+	qResumeAll:    relayWords("Resume all", "全部恢复", "全部恢復", "全再開", "Reanudar todo"),
+	qClear:        relayWords("Clear", "清空", "清空", "全削除", "Vaciar"),
+	qConfirm:      relayWords("Confirm", "确认", "確認", "確認", "Confirmar"),
+	qBack:         relayWords("Cancel", "取消", "取消", "キャンセル", "Cancelar"),
+	qSave:         relayWords("Save", "保存", "儲存", "保存", "Guardar"),
+	qEditHint:     relayWords("On hold. Save this section before switching. Reopen after 15 min.", "编辑期间暂停。切换段落前请保存当前段，超过 15 分钟请重新打开。", "編輯中暫停。切換段落前請儲存，超過 15 分鐘請重新開啟。", "編集中は保留。切り替え前に保存し、15 分後は開き直してください。", "En espera. Guarda antes de cambiar de sección. Reabre tras 15 min."),
+	qSegment:      relayWords("Section", "选择段落", "選擇段落", "セクション", "Sección"),
+	qCountHint:    relayWords("Total 1–999 (already run: %d)", "总次数 1 至 999（已执行 %d 次）", "總次數 1 至 999（已執行 %d 次）", "合計 1〜999（実行済み %d）", "Total 1 a 999 (ya ejecutadas: %d)"),
+	qIntervalHint: relayWords("Time between runs: 0, 5m, 1h", "执行间隔：0 连续执行，或填 5m、1h", "執行間隔：0 連續執行，或填 5m、1h", "間隔：0 連続、5m、1h", "Intervalo: 0 continuo, 5m, 1h"),
+	qFailure:      relayWords("On error", "发生错误时", "發生錯誤時", "エラー時", "Si falla"),
+	qContinue:     relayWords("Continue", "继续执行", "繼續執行", "続行", "Continuar"),
+	qDelay:        relayWords("Delay", "延迟执行", "延遲執行", "遅延", "Demora"),
+	qIdle:         relayWords("Next available slot (clear schedule)", "空闲后执行（取消定时）", "空閒後執行（取消定時）", "空き次第（予約解除）", "Al quedar libre (quitar horario)"),
+	qPickTime:     relayWords("Specific time (UTC+8) overrides delay", "指定北京时间（优先于延迟）", "指定北京時間（優先於延遲）", "時刻指定（UTC+8、優先）", "Hora (UTC+8) prioritaria"),
+	qPosition:     relayWords("Position 1–%d or choose below", "指定第 1 至 %d 位，或在下方选任务", "指定第 1 至 %d 位，或在下方選工作", "1〜%d または下から選択", "Posición 1 a %d o elige abajo"),
+	qTarget:       relayWords("Or choose a target", "或选择目标任务", "或選擇目標工作", "または対象を選択", "O elige destino"),
+	qSide:         relayWords("Insert", "插入位置", "插入位置", "挿入", "Insertar"),
+	qBefore:       relayWords("Before", "之前", "之前", "前", "Antes"),
+	qAfter:        relayWords("After", "之后", "之後", "後", "Después"),
+}

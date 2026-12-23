@@ -31,7 +31,7 @@ import (
 
 const maxPlatformMessageLen = 4000
 const telegramBotCommandLimit = 100
-const defaultMaxQueuedMessages = 5 // default cap for queued messages per session
+const defaultMaxQueuedMessages = 100 // default cap for queued messages per session
 
 // defaultPendingRestartTimeout is how long the post-restart notify
 // dispatcher waits for the target platform to reach ready before
@@ -523,6 +523,7 @@ type Engine struct {
 	agentSessionIdleTimeoutNanos atomic.Int64
 	agentSessionIdleSeq          atomic.Uint64
 	maxQueuedMessages            int
+	queue                        sessionQueue
 	dirHistory                   *DirHistory
 	baseWorkDirMu                sync.RWMutex
 	baseWorkDir                  string
@@ -701,6 +702,7 @@ type interactiveState struct {
 	// currentTurnUserMessageTimeMs is the UserMessageTimeMs for the in-flight
 	// foreground turn (including a queued turn after EventResult).
 	currentTurnUserMessageTimeMs int64
+	queueReceipt                 *sessionQueueReceipt
 
 	// currentUserID / currentUserName identify the sender of the message that
 	// started the in-flight turn. They feed the attention-notify @mention and
@@ -2515,6 +2517,9 @@ func (e *Engine) ExecuteHeartbeat(sessionKey, prompt string, silent bool) error 
 }
 
 func (e *Engine) Start() error {
+	if err := e.loadSessionQueue(); err != nil {
+		return fmt.Errorf("load session queue: %w", err)
+	}
 	var startErrs []error
 	readyCount := 0
 	pendingCount := 0
@@ -2555,6 +2560,7 @@ func (e *Engine) Start() error {
 	}
 
 	e.startObserver()
+	e.startQueueWorker()
 	return nil
 }
 
@@ -2741,6 +2747,7 @@ func (e *Engine) handleMessageRecall(p Platform, msg *Message) {
 		return
 	}
 
+	e.recallQueueItem(p.Name(), messageID)
 	if sessionKey, ok := e.findCurrentMessageSession(messageID); ok {
 		if e.stopInteractiveSessionSilently(sessionKey) {
 			slog.Info("active message recalled; session stopped",
@@ -3409,6 +3416,11 @@ func (e *Engine) handleMessage(p Platform, msg *Message) {
 
 	session := sessions.GetOrCreateActive(msg.SessionKey)
 	sessions.UpdateUserMeta(msg.SessionKey, msg.UserName, msg.ChatName)
+	managed := supportsSessionQueue(p, msg)
+	if managed && e.queue.hasReady(interactiveKey, session.ID) {
+		e.enqueueSessionMessage(p, msg, session, agent, interactiveKey)
+		return
+	}
 	// Ensure an interactiveState entry exists before taking the session lock.
 	// Without this, concurrent messages can observe the session as busy during
 	// startup but still find no state to queue into.
@@ -3471,6 +3483,10 @@ func (e *Engine) handleMessage(p Platform, msg *Message) {
 			}
 		}
 		// ── end self-heal; queueing path below is unchanged ────────────────
+		if managed {
+			e.enqueueSessionMessage(p, msg, session, agent, interactiveKey)
+			return
+		}
 		// Session is busy — try to queue the message for the running turn
 		// so the agent processes it immediately after the current turn ends.
 		if e.queueMessageForBusySession(p, msg, interactiveKey) {
@@ -4245,7 +4261,7 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 		}
 	}()
 
-	if e.ctx.Err() != nil || (turn != nil && !turn.active()) {
+	if e.ctx.Err() != nil || (turn != nil && !turn.active()) || !e.queueDispatchAllowed(msg, session, sessions, lockGen) {
 		return
 	}
 
@@ -4295,6 +4311,7 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 	state.attentionStopSilent = false
 	state.currentTurnUserMessageTimeMs = msg.UserMessageTimeMs
 	state.activeRelayTurn = turn
+	state.queueReceipt = msg.queueReceipt
 	state.relayDepth = msg.relayDepth
 	state.activeSetup = msg.relaySetup
 	state.mu.Unlock()
@@ -4410,6 +4427,9 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 		return
 	}
 	if msg.relaySetup != nil && !msg.relaySetup.valid(session, sessions) {
+		return
+	}
+	if !e.queueDispatchAllowed(msg, session, sessions, lockGen) {
 		return
 	}
 	sendDone := make(chan error, 1)
@@ -6873,6 +6893,9 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			}
 
 			e.noteUserTurnCompleted(state)
+			if !event.Synthetic {
+				state.recordQueueResult(true)
+			}
 
 			normalizedBaseResponse := strings.TrimSpace(baseResponse)
 			state.mu.Lock()
@@ -7109,6 +7132,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				state.platform = queued.platform
 				state.replyCtx = queued.replyCtx
 				state.currentMessageID = queued.messageID
+				state.queueReceipt = nil
 				state.currentUserID = queued.userID
 				state.currentUserName = queued.userName
 				state.fromHeartbeat = queued.fromHeartbeat
@@ -7271,6 +7295,9 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			return
 
 		case EventError:
+			if event.Error != nil && !errors.Is(event.Error, context.Canceled) {
+				state.recordQueueResult(false)
+			}
 			turn.rememberFailure(textParts)
 			cp.Finalize(ProgressCardStateFailed)
 			sp.discard()
@@ -7521,6 +7548,7 @@ func (e *Engine) drainPendingMessages(state *interactiveState, session *Session,
 		state.platform = queued.platform
 		state.replyCtx = queued.replyCtx
 		state.currentMessageID = queued.messageID
+		state.queueReceipt = nil
 		state.currentUserID = queued.userID
 		state.currentUserName = queued.userName
 		state.fromHeartbeat = queued.fromHeartbeat
@@ -7604,6 +7632,7 @@ var builtinCommands = []struct {
 	{[]string{"memory"}, "memory"},
 	{[]string{"cron"}, "cron"},
 	{[]string{"timer", "at", "remind"}, "timer"},
+	{[]string{"queue"}, "queue"},
 	{[]string{"heartbeat", "hb"}, "heartbeat"},
 	{[]string{"notify"}, "notify"},
 	{[]string{"autoretry"}, "autoretry"},
@@ -7669,17 +7698,10 @@ func (e *Engine) cmdPs(p Platform, msg *Message, args []string) {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgPsNoSession))
 		return
 	}
-	var err error
-	if live, ok := as.(UserInputSteerer); ok {
-		// The agent may have finished before the engine releases its busy lock.
-		var steered bool
-		steered, err = live.SteerUserInput(text)
-		if !steered && err == nil {
-			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgPsNoSession))
-			return
-		}
-	} else {
-		err = as.Send(text, "", nil, nil)
+	steered, err := steerInput(as, text)
+	if !steered && err == nil {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgPsNoSession))
+		return
 	}
 	if err != nil {
 		slog.Error("ps: send failed", "error", err)
@@ -7873,6 +7895,8 @@ func (e *Engine) handleCommand(p Platform, msg *Message, raw string) bool {
 		e.cmdCron(p, msg, args)
 	case "timer":
 		e.cmdTimer(p, msg, args)
+	case "queue":
+		e.cmdQueue(p, msg, args)
 	case "heartbeat":
 		e.cmdHeartbeat(p, msg, args)
 	case "notify":
@@ -10705,6 +10729,7 @@ func helpCardGroups() []helpCardGroup {
 				{command: "/show", action: "cmd:/show"},
 				{command: "/cron", action: "nav:/cron"},
 				{command: "/timer", action: "nav:/timer"},
+				{command: "/queue", action: "cmd:/queue"},
 				{command: "/heartbeat", action: "nav:/heartbeat"},
 				{command: "/commands", action: "nav:/commands"},
 				{command: "/alias", action: "nav:/alias"},
@@ -11467,6 +11492,7 @@ func (e *Engine) cmdTTS(p Platform, msg *Message, args []string) {
 }
 
 func (e *Engine) cmdStop(p Platform, msg *Message) {
+	e.pauseQueueForStop(msg.SessionKey, msg.UserID)
 	e.cancelRelayFollowups(msg.SessionKey)
 	// The inbox is the user's control surface, including tasks with an isolated
 	// execution key. Resolve the exact admitted task, never another chat's work.
@@ -11508,6 +11534,7 @@ func (e *Engine) cmdStop(p Platform, msg *Message) {
 // Unlike /stop which only halts execution, /cancel also resets the session
 // so the user can immediately continue with new instructions.
 func (e *Engine) cmdCancel(p Platform, msg *Message) {
+	e.pauseQueueForStop(msg.SessionKey, msg.UserID)
 	e.cancelRelayFollowups(msg.SessionKey)
 	_, sessions, interactiveKey, err := e.commandContext(p, msg)
 	if err != nil {

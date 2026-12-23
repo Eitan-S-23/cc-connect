@@ -129,7 +129,7 @@ func (e *Engine) retryStillCurrent(r *autoRetryRun, state *interactiveState, ses
 	state.mu.Lock()
 	ok := !state.stopped && !state.attentionStopRequested && state.agentSession == as && len(state.pendingMessages) == 0
 	state.mu.Unlock()
-	if !ok || sessions.ActiveSessionID(r.userKey) != session.ID {
+	if !ok || sessions.ActiveSessionID(r.userKey) != session.ID || e.queue.hasReady(r.userKey, session.ID) {
 		return false
 	}
 	id := session.GetAgentSessionID()

@@ -42,6 +42,85 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func TestCUJ_Q1_QueueEditMoveAndRepeat(t *testing.T) {
+	p := &queueTestPlatform{stubPlatformEngine: &stubPlatformEngine{n: "test"}, cards: make(chan *Card, 16)}
+	as := newCUJAgentSession()
+	e := NewEngine("queue", &controllableAgent{nextSession: as}, []Platform{p}, "", LangEnglish)
+	if err := e.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer e.Stop()
+	key := "test:user"
+	session := e.sessions.GetOrCreateActive(key)
+	gen, ok := session.TryLock()
+	if !ok {
+		t.Fatal("initial lock")
+	}
+	send := func(text, id string, form *CardFormSubmission) *Card {
+		t.Helper()
+		e.ReceiveMessage(p, &Message{SessionKey: key, Platform: "test", UserID: "user", MessageID: id, Content: strings.TrimPrefix(text, "cmd:"), ReplyCtx: "ctx", Form: form})
+		select {
+		case c := <-p.cards:
+			return c
+		case <-time.After(2 * time.Second):
+			t.Fatalf("no card: %s, replies: %v", text, p.getSent())
+			return nil
+		}
+	}
+	click := func(c *Card, op string) *Card {
+		t.Helper()
+		for _, elem := range c.Elements {
+			if row, ok := elem.(CardActions); ok {
+				for _, btn := range row.Buttons {
+					if strings.HasPrefix(btn.Value, "cmd:/queue "+op+" ") {
+						return send(btn.Value, "", &CardFormSubmission{})
+					}
+				}
+			}
+		}
+		t.Fatalf("missing action %s", op)
+		return nil
+	}
+	submit := func(c *Card, fields map[string]string) *Card {
+		f := c.Elements[len(c.Elements)-1].(CardForm)
+		return send(f.Submit.Value, "", &CardFormSubmission{ID: f.ID, Values: fields})
+	}
+	send("first", "a", nil)
+	second := send("second", "b", nil)
+	edit := click(second, "edit")
+	if edit.Elements[len(edit.Elements)-1].(CardForm).Fields[0].DefaultValue != "second" {
+		t.Fatal("missing original prompt")
+	}
+	updated := submit(edit, map[string]string{"prompt": "revised"})
+	front := click(updated, "first")
+	var choices []CardSelectOption
+	for _, elem := range front.Elements {
+		if menu, ok := elem.(CardSelect); ok {
+			choices = menu.Options
+		}
+	}
+	if len(choices) != 2 || !strings.Contains(choices[0].Text, "revised") {
+		t.Fatal("new order not visible")
+	}
+	repeated := submit(click(front, "count"), map[string]string{"count": "2", "failure": "pause"})
+	if !strings.Contains(repeated.RenderText(), "0/2") {
+		t.Fatal(repeated.RenderText())
+	}
+	session.Unlock(gen)
+	liveWait(t, func() bool {
+		return len(e.queue.candidates(time.Now())) == 0 && !session.Busy() && len(e.queue.view(queueScope{"test", key, key, session.ID, "user"})) == 0
+	})
+	as.mu.Lock()
+	prompts := append([]string(nil), as.sentPrompts...)
+	as.mu.Unlock()
+	if len(prompts) != 3 || !strings.Contains(prompts[0], "revised") || !strings.Contains(prompts[1], "revised") || !strings.Contains(prompts[2], "first") {
+		t.Fatalf("prompts: %v", prompts)
+	}
+	if !strings.Contains(send("/queue", "menu", nil).RenderText(), "No matching tasks") {
+		t.Fatal("completed tasks remain")
+	}
+}
+
 func TestCUJ_Relay1_PrivateBindingStreamsInTargetAndReturnsResult(t *testing.T) {
 	runLivePrivateJourney(t)
 }

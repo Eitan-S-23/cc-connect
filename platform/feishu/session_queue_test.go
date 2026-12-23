@@ -1,0 +1,96 @@
+package feishu
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/chenhg5/cc-connect/core"
+	"github.com/larksuite/oapi-sdk-go/v3/event/dispatcher/callback"
+	"github.com/stretchr/testify/require"
+)
+
+func TestSessionQueueNativeDropdownAndEdit(t *testing.T) {
+	f := newNativeFormFixture(t)
+	s := f.engine.GetSessions().GetOrCreateActive(f.key)
+	gen, ok := s.TryLock()
+	require.True(t, ok)
+	defer s.Unlock(gen)
+	for i := 1; i <= 100; i++ {
+		id := fmt.Sprintf("msg-%03d", i)
+		done := make(chan cardFormResult, 1)
+		f.engine.ReceiveMessage(f.p, &core.Message{Platform: "feishu", UserID: "admin-a", SessionKey: f.key, MessageID: id, Content: fmt.Sprintf("%s-%d", strings.Repeat("测试任务", 28), i), ReplyCtx: replyContext{messageID: id, sessionKey: f.key, chatID: "chat-a", privateChat: true, formResult: done}})
+		select {
+		case receipt := <-done:
+			require.NotNil(t, receipt.card, receipt.message)
+		case <-time.After(time.Second):
+			t.Fatal("no admission card")
+		}
+	}
+	card := f.command(t, "/queue")
+	selectBox := nativeFormFind(card, func(m map[string]any) bool { return m["tag"] == "select_static" })
+	require.NotNil(t, selectBox)
+	opts := selectBox["options"].([]any)
+	require.Len(t, opts, 100)
+	checkSize := func(card map[string]any) {
+		raw, err := json.Marshal(card)
+		require.NoError(t, err)
+		body, err := json.Marshal(map[string]string{"msg_type": "interactive", "content": string(raw)})
+		require.NoError(t, err)
+		t.Logf("100-option request: %d bytes", len(body))
+		require.Less(t, len(body), 30000)
+	}
+	checkSize(card)
+	pick := opts[85].(map[string]any)["value"].(string)
+	event := &callback.CardActionTriggerEvent{Event: &callback.CardActionTriggerRequest{Operator: &callback.Operator{OpenID: "admin-a"}, Action: &callback.CallBackAction{Tag: "select_static", Value: selectBox["value"].(map[string]any), Option: pick}, Context: &callback.Context{OpenChatID: "chat-a", OpenMessageID: "queue-card"}}}
+	response, err := f.p.onCardAction(event)
+	require.NoError(t, err)
+	require.NotNil(t, response)
+	require.NotNil(t, response.Card)
+	card = nativeFormJSON(t, response.Card.Data)
+	checkSize(card)
+	event.Event.Operator.OpenID = "other"
+	response, err = f.p.onCardAction(event)
+	require.NoError(t, err)
+	require.Nil(t, response)
+	event.Event.Operator.OpenID = "admin-a"
+	event.Event.Context.OpenChatID = "chat-b"
+	response, err = f.p.onCardAction(event)
+	require.NoError(t, err)
+	require.Nil(t, response)
+	action := func(c map[string]any, op string) string {
+		t.Helper()
+		found := nativeFormFind(c, func(m map[string]any) bool {
+			v, _ := m["action"].(string)
+			return strings.HasPrefix(v, "cmd:/queue "+op+" ")
+		})
+		require.NotNil(t, found, op)
+		return strings.TrimPrefix(found["action"].(string), "cmd:")
+	}
+	click := func(c map[string]any, op string, values map[string]any) map[string]any {
+		t.Helper()
+		resp := f.click(t, c, action(c, op), values)
+		require.NotNil(t, resp.Card, "%+v", resp.Toast)
+		return nativeFormJSON(t, resp.Card.Data)
+	}
+	edit := click(card, "edit", nil)
+	field := nativeFormFind(edit, func(m map[string]any) bool { return m["name"] == "prompt" })
+	require.Equal(t, "multiline_text", field["input_type"])
+	require.True(t, strings.HasSuffix(field["default_value"].(string), "-86"))
+	edited := click(edit, "save", map[string]any{"prompt": "new text\nsecond line"})
+	stale := f.click(t, edit, action(edit, "save"), map[string]any{"prompt": "wrong"})
+	require.Nil(t, stale.Card)
+	require.NotNil(t, stale.Toast)
+	moved := click(click(edited, "move", nil), "place", map[string]any{"pos": "3"})
+	selectBox = nativeFormFind(moved, func(m map[string]any) bool { return m["tag"] == "select_static" })
+	opt := selectBox["options"].([]any)[2].(map[string]any)
+	require.Contains(t, opt["text"].(map[string]any)["content"], "new text")
+	schedule := click(moved, "time", nil)
+	require.NotNil(t, nativeFormFind(schedule, func(m map[string]any) bool { return m["tag"] == "picker_datetime" }))
+	scheduled := click(schedule, "schedule", map[string]any{"at": "2099-01-01 12:34", "delay": "idle"})
+	removed := click(click(scheduled, "delete", nil), "remove", nil)
+	selectBox = nativeFormFind(removed, func(m map[string]any) bool { return m["tag"] == "select_static" })
+	require.Len(t, selectBox["options"], 99)
+}

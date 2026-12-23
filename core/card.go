@@ -115,6 +115,8 @@ type CardFormField struct {
 	DefaultValue string // Non-secret initial input; renderers must never prefill secrets.
 	Required     bool
 	Secret       bool
+	Multiline    bool
+	DateTime     bool
 	MaxLength    int
 	Options      []CardSelectOption
 	Multi        bool

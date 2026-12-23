@@ -6194,6 +6194,9 @@ func (i *I18n) T(key MsgKey) string {
 	i.mu.RUnlock()
 	msg, ok := messages[key]
 	if !ok {
+		msg, ok = queueMessages[key]
+	}
+	if !ok {
 		msg, ok = nativeFormMessages[key]
 	}
 	if !ok {

@@ -40,6 +40,7 @@ Each user gets an independent session with full conversation context. Manage ses
 | `/list` | List all agent sessions for this project |
 | `/switch <id>` | Switch to a different session |
 | `/current` | Show current session info |
+| `/queue` | Manage your pending chat messages in Feishu and Lark cards |
 | `/history [n]` | Show last n messages (default 10; each entry follows `[display].history_max_len`, default 1000) |
 | `/usage` | Show account/model quota usage (if supported) |
 | `/sum [7d]` | View usage charts as an administrator. Defaults to today. |
@@ -56,6 +57,20 @@ Each user gets an independent session with full conversation context. Manage ses
 | `/help` | Show available commands |
 
 During a session, the agent may request tool permissions. Reply **allow** / **deny** / **allow all**.
+
+### Session queue
+
+When interactive cards are enabled, ordinary messages sent during a turn get a queue receipt.
+Open it or send `/queue`. Select a task, search the full prompt, or move it by rank or relative to another task.
+The default is 100 tasks per conversation; override it with `max_depth` in `[queue]`. Each selector shows up to 100 options.
+Editing holds that task. Save long prompts in sections; reopen or resume expired edits after 15 minutes.
+Choose a delay or a specific time (UTC+8). Due tasks wait for an idle session. Paused and future tasks do not block the queue.
+Set 1–999 total runs including prior attempts, with an optional interval after each completion. Errors pause the remaining runs by default.
+Canceling repeats does not stop a running turn. Confirming a text-only `/ps` sends once and removes remaining runs on success.
+
+Only the original sender manages their tasks. Protect the data directory: prompts, attachments and progress are stored under `queues`.
+Unconfirmed sends are held for review across restarts. A session switch never transfers pending work to another conversation.
+This is separate from `/relay queue`, `/timer` and `/cron`.
 
 ### Recover a session (all agents)
 

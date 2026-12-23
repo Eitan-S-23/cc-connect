@@ -9780,7 +9780,7 @@ func TestExecuteCardAction_SwitchPreservesHistory(t *testing.T) {
 
 // --- 1. Message queue overflow ---
 
-func TestQueueMessageOverflow_DropsOldestAndReturnsfalse(t *testing.T) {
+func TestQueueMessageOverflow_PreservesFIFOAndRejectsNewMessage(t *testing.T) {
 	p := &stubPlatformEngine{n: "test"}
 	sess := newQueuingSession("qs-overflow")
 	agent := &controllableAgent{nextSession: sess}
@@ -9797,7 +9797,7 @@ func TestQueueMessageOverflow_DropsOldestAndReturnsfalse(t *testing.T) {
 	e.interactiveStates[key] = state
 	e.interactiveMu.Unlock()
 
-	// Fill the queue to defaultMaxQueuedMessages (5).
+	// Fill the queue to its configured default.
 	for i := 0; i < defaultMaxQueuedMessages; i++ {
 		msg := &Message{SessionKey: key, Content: fmt.Sprintf("msg-%d", i), ReplyCtx: fmt.Sprintf("ctx-%d", i)}
 		ok := e.queueMessageForBusySession(p, msg, key)
@@ -9812,14 +9812,14 @@ func TestQueueMessageOverflow_DropsOldestAndReturnsfalse(t *testing.T) {
 	}
 	state.mu.Unlock()
 
-	// The 6th message should be handled (returns true) but not queued — MsgQueueFull sent.
+	// The overflow message must be handled without displacing accepted work.
 	overflow := &Message{SessionKey: key, Content: "msg-overflow", ReplyCtx: "ctx-overflow"}
 	ok := e.queueMessageForBusySession(p, overflow, key)
 	if !ok {
-		t.Fatal("expected 6th message to be handled (queue-full reply), got false")
+		t.Fatal("expected overflow to be handled (queue-full reply), got false")
 	}
 
-	// Queue should still have exactly defaultMaxQueuedMessages items (the original 5).
+	// All original messages are retained.
 	state.mu.Lock()
 	if len(state.pendingMessages) != defaultMaxQueuedMessages {
 		t.Fatalf("queue depth after overflow = %d, want %d", len(state.pendingMessages), defaultMaxQueuedMessages)
@@ -9830,7 +9830,7 @@ func TestQueueMessageOverflow_DropsOldestAndReturnsfalse(t *testing.T) {
 	}
 	state.mu.Unlock()
 
-	// Platform should have received MsgMessageQueued for 5 accepted + MsgQueueFull for the overflow.
+	// One receipt per accepted message and one overflow warning.
 	sent := p.getSent()
 	if len(sent) != defaultMaxQueuedMessages+1 {
 		t.Fatalf("platform replies = %d, want %d (queued + queue-full)", len(sent), defaultMaxQueuedMessages+1)

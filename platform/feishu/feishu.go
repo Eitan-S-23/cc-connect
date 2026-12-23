@@ -941,7 +941,8 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 	}
 	relayCard := actionVal == "cmd:/relay" || strings.HasPrefix(actionVal, "cmd:/relay ") || actionVal == "cmd:/bind" || strings.HasPrefix(actionVal, "cmd:/bind ")
 	providerTransfer := relayCard || isProviderTransferCardCommand(actionVal) || isProviderNewCardCommand(actionVal) || strings.HasPrefix(actionVal, "cmd:/provider manage") || strings.HasPrefix(actionVal, "cmd:/upgrade auth") || actionVal == "cmd:/project" || strings.HasPrefix(actionVal, "cmd:/project ")
-	requiresActor := providerTransfer || strings.HasPrefix(actionVal, "act:/sum ") || strings.HasPrefix(actionVal, "act:/notify") || strings.HasPrefix(actionVal, "nav:/notify") ||
+	queueCard := actionVal == "cmd:/queue" || strings.HasPrefix(actionVal, "cmd:/queue ")
+	requiresActor := queueCard || actionVal == "act:/stop" || providerTransfer || strings.HasPrefix(actionVal, "act:/sum ") || strings.HasPrefix(actionVal, "act:/notify") || strings.HasPrefix(actionVal, "nav:/notify") ||
 		strings.HasPrefix(actionVal, "act:/reasoning") || strings.HasPrefix(actionVal, "nav:/reasoning") ||
 		strings.HasPrefix(actionVal, "act:/lang") || strings.HasPrefix(actionVal, "nav:/lang") || strings.HasPrefix(actionVal, "cmd:/lang ") ||
 		strings.HasPrefix(actionVal, "act:/speed") || strings.HasPrefix(actionVal, "nav:/speed") ||
@@ -964,6 +965,11 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 		chatID = userID
 	}
 	sessionKey := p.sessionKeyFromCardAction(chatID, userID, event.Event.Action.Value)
+	if queueCard || actionVal == "act:/stop" {
+		if event.Event.Context == nil || event.Event.Context.OpenChatID == "" || messageID == "" || !p.validQueueRoute(sessionKey, chatID, userID) {
+			return nil, nil
+		}
+	}
 	if providerTransfer {
 		// Transfer authorization belongs to the clicker in this chat. Preserve
 		// the thread scope when present, but never inherit another user's key.
@@ -4402,6 +4408,28 @@ func stringValue(v *string) string {
 func (p *Platform) IsPrivateChat(replyCtx any) bool {
 	rc, ok := replyCtx.(replyContext)
 	return ok && rc.privateChat
+}
+
+func (p *Platform) validQueueRoute(key, chat, actor string) bool {
+	return key == p.makeSessionKey(nil, chat, actor) ||
+		(p.threadIsolation && strings.HasPrefix(key, p.tag()+":"+chat+":root:") && isThreadSessionKey(key))
+}
+
+// Keep delayed replies attached to the original message and recheck access after restart.
+func (p *interactivePlatform) QueueReplyContext(key, actor, message string) (any, error) {
+	v, err := p.ReconstructReplyCtx(key)
+	if err != nil {
+		return nil, err
+	}
+	rc := v.(replyContext)
+	if actor == "" || !core.AllowList(p.allowFrom, actor) || !core.AllowList(p.allowChat, rc.chatID) || !p.validQueueRoute(key, rc.chatID, actor) || p.isMessageRecalled(message) {
+		return nil, fmt.Errorf("queue route no longer available")
+	}
+	if message != "" {
+		rc.messageID = message
+	}
+	rc.privateChat = p.trustedPrivateChat(rc.chatID)
+	return rc, nil
 }
 
 func (p *Platform) ReconstructReplyCtx(sessionKey string) (any, error) {

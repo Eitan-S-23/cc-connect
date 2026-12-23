@@ -17,6 +17,10 @@
 # Global Settings / 全局设置
 # =============================================================================
 
+# Pending jobs per conversation. Existing explicit limits take precedence.
+# 每个会话默认最多 100 条排队任务；重复执行只占一个位置。
+# queue.max_depth = 100
+
 # Language for bot messages / 机器人消息语言
 # - "en": English
 # - "zh": 中文

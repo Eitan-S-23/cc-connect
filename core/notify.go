@@ -97,6 +97,12 @@ func (e *Engine) handleAuthenticatedCardNav(action, sessionKey, userID string) *
 		return nil
 	}
 	parts := strings.Fields(body)
+	if action == "act:/stop" {
+		if userID == "" || e.relayCommandDisabled("stop", userID) {
+			return nil
+		}
+		e.pauseQueueForStop(sessionKey, userID)
+	}
 	if len(parts) > 0 && (parts[0] == "/speed" || parts[0] == "/lang") {
 		if userID == "" || (prefix != "act" && prefix != "nav") {
 			return nil

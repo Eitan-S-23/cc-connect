@@ -34,6 +34,10 @@ func renderInputForm(form core.CardForm, sessionKey string, languages ...core.La
 	}
 	var elements []map[string]any
 	for _, field := range form.Fields {
+		if field.DateTime {
+			elements = append(elements, map[string]any{"tag": "picker_datetime", "name": field.Name, "required": field.Required, "width": "fill", "placeholder": plainText(field.Label), "value": map[string]string{"field": field.Name}})
+			continue
+		}
 		if len(field.Options) > 0 || field.Multi {
 			options := make([]map[string]any, 0, len(field.Options))
 			for _, option := range field.Options {
@@ -58,6 +62,8 @@ func renderInputForm(form core.CardForm, sessionKey string, languages ...core.La
 		inputType := "text"
 		if field.Secret {
 			inputType = "password"
+		} else if field.Multiline {
+			inputType = "multiline_text"
 		}
 		// The Feishu v1 input schema only accepts max_length in [1, 1000].
 		maxLength := field.MaxLength
@@ -120,6 +126,15 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 		return cardFormResponse(cardFormResult{message: translate(core.MsgNativeFormInvalid)}, sessionKey), nil
 	}
 	values := make(map[string]string)
+	if strings.HasPrefix(action, "cmd:/queue ") {
+		for k, v := range event.Event.Action.FormValue {
+			s, ok := v.(string)
+			if !ok {
+				return invalid()
+			}
+			values[k] = s
+		}
+	}
 	if action == "cmd:/upgrade auth submit" {
 		values["token"], _ = event.Event.Action.FormValue["token"].(string)
 	}
