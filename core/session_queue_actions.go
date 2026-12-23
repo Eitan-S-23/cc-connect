@@ -16,7 +16,9 @@ var queueZone = time.FixedZone("UTC+8", 8*60*60)
 func queueStamp(view []queueItem) string {
 	h := sha256.New()
 	for _, v := range view {
-		fmt.Fprintf(h, "%s:%s;", v.ID, v.Revision)
+		if _, err := fmt.Fprintf(h, "%s:%s;", v.ID, v.Revision); err != nil {
+			panic(err)
+		}
 	}
 	return fmt.Sprintf("%x", h.Sum(nil)[:10])
 }

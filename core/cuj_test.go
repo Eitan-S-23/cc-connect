@@ -49,7 +49,11 @@ func TestCUJ_Q1_QueueEditMoveAndRepeat(t *testing.T) {
 	if err := e.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer e.Stop()
+	defer func() {
+		if err := e.Stop(); err != nil {
+			t.Errorf("stop queue engine: %v", err)
+		}
+	}()
 	key := "test:user"
 	session := e.sessions.GetOrCreateActive(key)
 	gen, ok := session.TryLock()
