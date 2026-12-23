@@ -569,6 +569,7 @@ const (
 	MsgPermCardNote    MsgKey = "perm_card_note"
 
 	MsgAskQuestionTitle     MsgKey = "ask_question_title"
+	MsgAskQuestionSelect    MsgKey = "ask_question_select"
 	MsgAskQuestionNote      MsgKey = "ask_question_note"
 	MsgAskQuestionNoteMulti MsgKey = "ask_question_note_multi"
 	MsgAskQuestionMulti     MsgKey = "ask_question_multi"
@@ -4306,6 +4307,13 @@ var messages = map[MsgKey]map[Language]string{
 		LangTraditionalChinese: "Agent 提問",
 		LangJapanese:           "エージェントの質問",
 		LangSpanish:            "Pregunta del agente",
+	},
+	MsgAskQuestionSelect: {
+		LangEnglish:            "Choose %s",
+		LangChinese:            "选择 %s",
+		LangTraditionalChinese: "選擇 %s",
+		LangJapanese:           "%s を選択",
+		LangSpanish:            "Elegir %s",
 	},
 	MsgAskQuestionNote: {
 		LangEnglish:            "If buttons are unresponsive, reply with the option number (e.g. 1) or type your answer",

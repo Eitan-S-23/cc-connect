@@ -18,6 +18,65 @@ func decodeRenderedCard(t *testing.T, card *core.Card) map[string]any {
 	return got
 }
 
+func TestRenderCardAskQuestionStacksOptionsOnNarrowScreens(t *testing.T) {
+	const question = "要如何处理尚未提交的本地更改？"
+	const session = "feishu:oc_test:ou_test"
+	const longLabel = "保留本地更改并在独立目录中验证新版本"
+	options := []struct{ number, label, text string }{
+		{"1", longLabel, longLabel + " — 不覆盖未提交的工作，验证完成后再决定是否切换。"},
+		{"2", "稍后处理", "稍后处理"},
+	}
+	for _, prefix := range []string{"askq:1:", "askq:cTE:1:"} {
+		cb := core.NewCard().Markdown(question)
+		for _, opt := range options {
+			cb.ListItemBtnExtra(opt.text, opt.label, "default", prefix+opt.number, map[string]string{
+				"askq_label": opt.label, "askq_question": question,
+			})
+		}
+		card := cb.Note("Reply with a number").Build()
+		card.Language = core.LangChinese
+		var got struct {
+			Elements []struct {
+				Tag, Content string
+				Actions      []struct {
+					Tag   string
+					Text  struct{ Content string }
+					Value map[string]string
+				}
+			}
+		}
+		if err := json.Unmarshal([]byte(renderCard(card, session)), &got); err != nil {
+			t.Fatal(err)
+		}
+		rows := got.Elements
+		if len(rows) != 2+2*len(options) || rows[0].Content != question || rows[len(rows)-1].Tag != "note" {
+			t.Fatalf("%q: expected question, separate text/button pairs and note, got %d rows", prefix, len(rows))
+		}
+		for i, opt := range options {
+			text, controls := rows[1+2*i], rows[2+2*i]
+			if text.Tag != "markdown" || text.Content != "**"+opt.number+".** "+opt.text {
+				t.Fatalf("option %d missing full-width text: %+v", i+1, text)
+			}
+			if controls.Tag != "action" || len(controls.Actions) != 1 {
+				t.Fatalf("option %d needs a separate button row: %+v", i+1, controls)
+			}
+			btn := controls.Actions[0]
+			if btn.Tag != "button" || btn.Text.Content != "选择 "+opt.number || btn.Value["action"] != prefix+opt.number ||
+				btn.Value["askq_label"] != opt.label || btn.Value["askq_question"] != question || btn.Value["session_key"] != session {
+				t.Fatalf("option %d lost its label or callback: %+v", i+1, btn)
+			}
+		}
+	}
+}
+
+func TestRenderCardOrdinaryListItemKeepsInlineButton(t *testing.T) {
+	card := core.NewCard().ListItem("Project", "Open", "cmd:/help").Build()
+	rows := decodeRenderedCard(t, card)["elements"].([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["tag"] != "column_set" {
+		t.Fatalf("ordinary list item should stay on one row: %+v", rows)
+	}
+}
+
 func TestRenderCardMap_EqualColumnsActionsUseColumnSet(t *testing.T) {
 	buttons := []core.CardButton{
 		core.PrimaryBtn("Session Management", "nav:/help session"),

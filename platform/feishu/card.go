@@ -250,6 +250,23 @@ func renderCardMap(card *core.Card, sessionKey string) map[string]any {
 			for k, v := range e.Extra {
 				valMap[k] = v
 			}
+			button := map[string]any{
+				"tag":   "button",
+				"text":  plainText(e.BtnText),
+				"type":  btnType,
+				"value": valMap,
+			}
+			if strings.HasPrefix(e.BtnValue, "askq:") {
+				// Both callback formats end in the one-based option number. Keep
+				// long labels out of the auto-width column on narrow screens.
+				number := e.BtnValue[strings.LastIndexByte(e.BtnValue, ':')+1:]
+				button["text"] = plainText(core.NewI18n(card.Language).Tf(core.MsgAskQuestionSelect, number))
+				elements = append(elements,
+					map[string]any{"tag": "markdown", "content": fmt.Sprintf("**%s.** %s", number, e.Text)},
+					map[string]any{"tag": "action", "actions": []map[string]any{button}},
+				)
+				continue
+			}
 			elements = append(elements, map[string]any{
 				"tag":       "column_set",
 				"flex_mode": "none",
@@ -270,14 +287,7 @@ func renderCardMap(card *core.Card, sessionKey string) map[string]any {
 						"tag":            "column",
 						"width":          "auto",
 						"vertical_align": "center",
-						"elements": []map[string]any{
-							{
-								"tag":   "button",
-								"text":  plainText(e.BtnText),
-								"type":  btnType,
-								"value": valMap,
-							},
-						},
+						"elements":       []map[string]any{button},
 					},
 				},
 			})
