@@ -9,6 +9,7 @@ import (
 
 	"github.com/chenhg5/cc-connect/core"
 	"github.com/larksuite/oapi-sdk-go/v3/event/dispatcher/callback"
+	"github.com/rivo/uniseg"
 	"github.com/stretchr/testify/require"
 )
 
@@ -18,6 +19,22 @@ func TestSessionQueueNativeDropdownAndEdit(t *testing.T) {
 	gen, ok := s.TryLock()
 	require.True(t, ok)
 	defer s.Unlock(gen)
+	// checkFit 检查渲染后的每个按钮行：最多两列，并排时每个标签不超过 10 个显示单元。
+	checkFit := func(card map[string]any) {
+		t.Helper()
+		cramped := nativeFormFind(card, func(m map[string]any) bool {
+			columns, _ := m["columns"].([]any)
+			if m["tag"] != "column_set" || len(columns) < 2 {
+				return false
+			}
+			return len(columns) > 2 || nativeFormFind(columns, func(b map[string]any) bool {
+				text, _ := b["text"].(map[string]any)
+				label, _ := text["content"].(string)
+				return b["tag"] == "button" && uniseg.StringWidth(label) > 10
+			}) != nil
+		})
+		require.Nil(t, cramped, "queue controls must fit narrow screens")
+	}
 	for i := 1; i <= 100; i++ {
 		id := fmt.Sprintf("msg-%03d", i)
 		done := make(chan cardFormResult, 1)
@@ -25,6 +42,7 @@ func TestSessionQueueNativeDropdownAndEdit(t *testing.T) {
 		select {
 		case receipt := <-done:
 			require.NotNil(t, receipt.card, receipt.message)
+			checkFit(nativeFormJSON(t, renderCardMap(receipt.card, f.key)))
 		case <-time.After(time.Second):
 			t.Fatal("no admission card")
 		}
@@ -36,11 +54,7 @@ func TestSessionQueueNativeDropdownAndEdit(t *testing.T) {
 	require.Len(t, opts, 100)
 	checkMenu := func(card map[string]any) {
 		t.Helper()
-		wide := nativeFormFind(card, func(m map[string]any) bool {
-			columns, _ := m["columns"].([]any)
-			return m["tag"] == "column_set" && len(columns) > 2
-		})
-		require.Nil(t, wide, "queue controls must fit narrow screens")
+		checkFit(card)
 		raw, err := json.Marshal(card)
 		require.NoError(t, err)
 		body, err := json.Marshal(map[string]string{"msg_type": "interactive", "content": string(raw)})
@@ -79,7 +93,9 @@ func TestSessionQueueNativeDropdownAndEdit(t *testing.T) {
 		t.Helper()
 		resp := f.click(t, c, action(c, op), values)
 		require.NotNil(t, resp.Card, "%+v", resp.Toast)
-		return nativeFormJSON(t, resp.Card.Data)
+		next := nativeFormJSON(t, resp.Card.Data)
+		checkFit(next)
+		return next
 	}
 	edit := click(card, "edit", nil)
 	field := nativeFormFind(edit, func(m map[string]any) bool { return m["name"] == "prompt" })

@@ -38,34 +38,86 @@ func testQueueItem(n int) queueItem {
 }
 
 func TestSessionQueueNarrowScreenButtons(t *testing.T) {
+	// 并排的两个按钮各占半宽，约容纳 5 个汉字；独占一行时按 320 宽的屏幕约容纳 28 个显示单元。
+	const halfWidth, fullWidth = 10, 28
 	for _, lang := range []Language{LangChinese, LangTraditionalChinese, LangEnglish, LangJapanese, LangSpanish} {
 		t.Run(string(lang), func(t *testing.T) {
 			e := &Engine{i18n: NewI18n(lang), maxQueuedMessages: defaultMaxQueuedMessages}
 			items := []queueItem{testQueueItem(1), testQueueItem(2), testQueueItem(3)}
-			check := func(card *Card, want int) {
+			fit := func(view string, row []CardButton) int {
+				t.Helper()
+				require.LessOrEqual(t, len(row), 2, view)
+				for _, btn := range row {
+					width := uniseg.StringWidth(btn.Text)
+					require.LessOrEqual(t, width, fullWidth, "%s: %q", view, btn.Text)
+					if len(row) == 2 {
+						require.LessOrEqual(t, width, halfWidth, "%s: %q needs a full row", view, btn.Text)
+					}
+				}
+				return len(row)
+			}
+			// check 返回卡片的按钮总数；表单按钮由平台每行排两个，StackButtons 时每行一个。
+			check := func(view string, card *Card) int {
 				t.Helper()
 				count := 0
 				for _, elem := range card.Elements {
-					row, ok := elem.(CardActions)
-					if !ok {
-						continue
-					}
-					require.Equal(t, CardActionLayoutEqualColumns, row.Layout)
-					require.LessOrEqual(t, len(row.Buttons), 2)
-					for _, btn := range row.Buttons {
-						if uniseg.StringWidth(btn.Text) > 10 {
-							require.Len(t, row.Buttons, 1, "%q needs a full row", btn.Text)
+					switch el := elem.(type) {
+					case CardActions:
+						require.Equal(t, CardActionLayoutEqualColumns, el.Layout, view)
+						count += fit(view, el.Buttons)
+					case CardForm:
+						per := 2
+						if el.StackButtons {
+							per = 1
 						}
-						count++
+						buttons := append(append([]CardButton{el.Submit}, el.ExtraSubmits...), el.Cancel)
+						for len(buttons) > 0 {
+							n := min(per, len(buttons))
+							count += fit(view, buttons[:n])
+							buttons = buttons[n:]
+						}
 					}
 				}
-				require.Equal(t, want, count)
+				require.Positive(t, count, view)
+				return count
 			}
 			// A middle task exposes all four movement actions.
-			check(e.queueCard(items, items[1].ID, "", ""), 16)
-			check(e.queueAdmission(items[1], 2), 6)
+			require.Equal(t, 16, check("middle", e.queueCard(items, items[1].ID, "", "")))
+			require.Equal(t, 6, check("admission", e.queueAdmission(items[1], 2)))
+			check("first", e.queueCard(items, items[0].ID, "", qSaved))
+			check("last", e.queueCard(items, items[2].ID, "", ""))
+			check("single", e.queueCard(items[:1], items[0].ID, "", ""))
+			check("no match", e.queueCard(items, "", "no such task", ""))
+			states := map[string]func(*queueItem){
+				"stopping":  func(v *queueItem) { v.Claim, v.Paused = "run", true },
+				"steer":     func(v *queueItem) { v.Claim = "steer" },
+				"paused":    func(v *queueItem) { v.Paused = true },
+				"editing":   func(v *queueItem) { v.EditingUntil = time.Now().Add(time.Minute) },
+				"uncertain": func(v *queueItem) { v.Uncertain = true },
+				"scheduled": func(v *queueItem) { v.Due, v.Interval = time.Now().Add(time.Hour), 5*time.Minute },
+				"media":     func(v *queueItem) { v.Files = []FileAttachment{{FileName: "a.txt"}} },
+			}
+			for view, set := range states {
+				changed := append([]queueItem(nil), items...)
+				set(&changed[1])
+				check(view, e.queueCard(changed, changed[1].ID, "", ""))
+				check(view+" admission", e.queueAdmission(changed[1], 2))
+			}
+			for _, warn := range []MsgKey{qDeleteWarn, qRetryWarn, qSteerWarn} {
+				check(string(warn), e.queueConfirm(warn, "remove "+items[1].ref(), items[1].ID))
+			}
+			check(string(qClearWarn), e.queueConfirm(qClearWarn, "clearok "+queueStamp(items), ""))
+			check("search", e.queueForm(qSearch, queueToken(), "filter", "", []CardFormField{{Name: "keyword", Label: e.i18n.T(qSearch), MaxLength: 120}}))
+			check("count", e.queueCountCard(items[1]))
+			check("time", e.queueTimeCard(items[1]))
+			check("move", e.queueMoveCard(items, 1))
+			check("move single", e.queueMoveCard(items[:1], 0))
+			check("edit", e.editQueueCard(items[1], 0))
+			long := items[1]
+			long.Prompt = strings.Repeat("长", 2000)
+			require.Equal(t, 3, check("edit sections", e.editQueueCard(long, 1)))
 			items[1].Claim = "run"
-			check(e.queueCard(items, items[1].ID, "", ""), 8)
+			require.Equal(t, 8, check("running", e.queueCard(items, items[1].ID, "", "")))
 		})
 	}
 }

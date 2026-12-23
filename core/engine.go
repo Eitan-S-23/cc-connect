@@ -6088,7 +6088,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 					})
 				}
 				if cardMessageID == nil {
-					card := buildResolvedRichCard(CardStatusThinking, "", toolSteps, partialText, true, richStatus.live())
+					card := buildResolvedRichCard(CardStatusThinking, "", toolSteps, partialText, true, richStatus.contentChanged())
 					if starter, ok := p.(PreviewStarter); ok {
 						handle, err := starter.SendPreviewStart(e.ctx, replyCtx, card)
 						if err != nil {
@@ -6098,7 +6098,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 						}
 					}
 				} else if updater, ok := p.(MessageUpdater); ok {
-					card := buildResolvedRichCard(CardStatusThinking, "", toolSteps, partialText, true, richStatus.live())
+					card := buildResolvedRichCard(CardStatusThinking, "", toolSteps, partialText, true, richStatus.contentChanged())
 					if err := updater.UpdateMessage(e.ctx, cardMessageID, card); err != nil {
 						slog.Debug("rich card: failed to update thinking card", "platform", p.Name(), "error", err)
 					}
@@ -6176,7 +6176,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 					Summary: truncateIf(event.ToolInput, display.ToolMaxLen),
 				})
 				if cardMessageID == nil {
-					card := buildResolvedRichCard(CardStatusWorking, "", toolSteps, partialText, true, richStatus.live())
+					card := buildResolvedRichCard(CardStatusWorking, "", toolSteps, partialText, true, richStatus.contentChanged())
 					if starter, ok := p.(PreviewStarter); ok {
 						handle, err := starter.SendPreviewStart(e.ctx, replyCtx, card)
 						if err != nil {
@@ -6186,7 +6186,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 						}
 					}
 				} else if updater, ok := p.(MessageUpdater); ok {
-					card := buildResolvedRichCard(CardStatusWorking, "", toolSteps, partialText, true, richStatus.live())
+					card := buildResolvedRichCard(CardStatusWorking, "", toolSteps, partialText, true, richStatus.contentChanged())
 					if err := updater.UpdateMessage(e.ctx, cardMessageID, card); err != nil {
 						slog.Debug("rich card: failed to update tool card", "platform", p.Name(), "error", err)
 					}
@@ -6306,7 +6306,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 					if hasRichCard {
 						toolSteps = mergeRichToolResult(toolSteps, event, result, display.ToolMaxLen)
 						if cardMessageID == nil {
-							card := buildResolvedRichCard(CardStatusWorking, "", toolSteps, partialText, true, richStatus.live())
+							card := buildResolvedRichCard(CardStatusWorking, "", toolSteps, partialText, true, richStatus.contentChanged())
 							if starter, ok := p.(PreviewStarter); ok {
 								handle, err := starter.SendPreviewStart(e.ctx, replyCtx, card)
 								if err != nil {
@@ -6316,7 +6316,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 								}
 							}
 						} else if updater, ok := p.(MessageUpdater); ok {
-							card := buildResolvedRichCard(CardStatusWorking, "", toolSteps, partialText, true, richStatus.live())
+							card := buildResolvedRichCard(CardStatusWorking, "", toolSteps, partialText, true, richStatus.contentChanged())
 							if err := updater.UpdateMessage(e.ctx, cardMessageID, card); err != nil {
 								slog.Debug("rich card: failed to update tool-result card", "platform", p.Name(), "error", err)
 							}
@@ -6375,7 +6375,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 					if len(textParts) == 0 {
 						if hasRichCard {
 							if cardMessageID == nil && !silentHold {
-								card := buildResolvedRichCard(CardStatusWorking, "", toolSteps, partialText, true, richStatus.live())
+								card := buildResolvedRichCard(CardStatusWorking, "", toolSteps, partialText, true, richStatus.contentChanged())
 								if starter, ok := p.(PreviewStarter); ok {
 									handle, err := starter.SendPreviewStart(e.ctx, replyCtx, card)
 									if err != nil {
@@ -6399,7 +6399,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 							// here using the accumulated partialText so the card emerges
 							// with the post-prefix content already in body.
 							if cardMessageID == nil {
-								card := buildResolvedRichCard(CardStatusWorking, "", toolSteps, partialText, true, richStatus.live())
+								card := buildResolvedRichCard(CardStatusWorking, "", toolSteps, partialText, true, richStatus.contentChanged())
 								if starter, ok := p.(PreviewStarter); ok {
 									handle, err := starter.SendPreviewStart(e.ctx, replyCtx, card)
 									if err != nil {
@@ -6431,6 +6431,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 										lastRichCardUpdate = time.Now()
 										lastRichCardLen = len(partialText)
 										streamed = true
+										richStatus.markContent(lastRichCardUpdate)
 									} else if errors.Is(streamErr, ErrPreviewUpdateSkipped) {
 										streamed = true // Suppress fallback; retain the previous successful time and length.
 									} else if !errors.Is(streamErr, ErrNotSupported) {
@@ -6438,7 +6439,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 									}
 								}
 								if !streamed {
-									card := buildResolvedRichCard(CardStatusWorking, "", toolSteps, partialText, true, richStatus.live())
+									card := buildResolvedRichCard(CardStatusWorking, "", toolSteps, partialText, true, richStatus.contentChanged())
 									if updater, ok := p.(MessageUpdater); ok {
 										if err := updater.UpdateMessage(e.ctx, cardMessageID, card); err == nil {
 											lastRichCardUpdate = time.Now()

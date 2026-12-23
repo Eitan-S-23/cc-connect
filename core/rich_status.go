@@ -17,10 +17,13 @@ type richStatusStreamer interface {
 
 // Only the foreground event loop owns this snapshot. Never re-read mutable
 // project defaults after a provider/model switch or a queued message.
+// updated 只记录卡片正文最近一次变化的时间，运行计时的定时刷新不会改变它；
+// pending 表示这次变化还没有渲染进状态栏，此时不能复用 3 秒缓存。
 type richTurnStatus struct {
 	engine                       *Engine
 	session                      AgentSession
-	start, refreshed             time.Time
+	start, refreshed, updated    time.Time
+	pending                      bool
 	provider, model, effort, dir string
 	usage                        *ContextUsage
 	cached                       string
@@ -166,7 +169,7 @@ func (r *richTurnStatus) render(now time.Time, live bool, failure MsgKey, output
 		return ""
 	}
 	e := r.engine
-	if live && !r.refreshed.IsZero() && now.Sub(r.refreshed) < richRefreshInterval {
+	if live && !r.refreshed.IsZero() && now.Sub(r.refreshed) < richRefreshInterval && !r.pending {
 		return r.cached
 	}
 	lines := []string{formatElapsed(now.Sub(r.start), live, e.i18n.CurrentLang())}
@@ -186,8 +189,12 @@ func (r *richTurnStatus) render(now time.Time, live bool, failure MsgKey, output
 		lines = append(lines, r.dir)
 	}
 	if live {
-		lines = append(lines, e.updatedTimeFooter(r.start, now))
-		r.refreshed, r.cached = now, strings.Join(lines, "\n")
+		updated := r.updated
+		if updated.IsZero() {
+			updated = r.start
+		}
+		lines = append(lines, e.updatedTimeFooter(r.start, updated))
+		r.refreshed, r.cached, r.pending = now, strings.Join(lines, "\n"), false
 		return r.cached
 	}
 	if failure != "" {
@@ -200,9 +207,26 @@ func (r *richTurnStatus) render(now time.Time, live bool, failure MsgKey, output
 
 func (r *richTurnStatus) live() string { return r.render(time.Now(), true, "", 0) }
 
+// contentChanged 在创建卡片或整卡更新正文时调用，返回带新“最近更新”时间的状态栏。
+func (r *richTurnStatus) contentChanged() string {
+	if r == nil {
+		return ""
+	}
+	now := time.Now()
+	r.markContent(now)
+	return r.render(now, true, "", 0)
+}
+
+// markContent 只记录正文变化时间，用于仅更新正文元素的流式输出；状态栏由下一次刷新推送。
+func (r *richTurnStatus) markContent(at time.Time) {
+	if r != nil {
+		r.updated, r.pending = at, true
+	}
+}
+
 func (r *richTurnStatus) refresh(p Platform, handle any) {
 	streamer, ok := p.(richStatusStreamer)
-	if !ok || handle == nil || time.Since(r.refreshed) < richRefreshInterval {
+	if !ok || handle == nil || (time.Since(r.refreshed) < richRefreshInterval && !r.pending) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.engine.ctx, time.Second)

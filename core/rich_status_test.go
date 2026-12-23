@@ -166,3 +166,119 @@ func TestRichFailureFooter(t *testing.T) {
 		})
 	}
 }
+
+// richStatusTicks 收集定时刷新推送的状态栏；事件循环在另一个 goroutine 中写入。
+type richStatusTicks struct {
+	stubCompactProgressPlatform
+	ticks chan string
+}
+
+func (p *richStatusTicks) StreamRichStatus(_ context.Context, _ any, text string) error {
+	select {
+	case p.ticks <- text:
+	default:
+	}
+	return nil
+}
+
+func richFooterLine(text, prefix string) string {
+	for _, line := range strings.Split(text, "\n") {
+		if i := strings.Index(line, prefix); i >= 0 {
+			return line[i:]
+		}
+	}
+	return ""
+}
+
+// 运行计时每 3 秒刷新状态栏，但“最近更新”必须停在正文最后一次变化的时间。
+func TestRichLastUpdatedIgnoresElapsedRefresh(t *testing.T) {
+	p := &richStatusTicks{
+		stubCompactProgressPlatform: stubCompactProgressPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}, style: "card", supportPayload: true},
+		ticks:                       make(chan string, 1),
+	}
+	e := NewEngine("test", &stubAgent{}, []Platform{p}, t.TempDir()+"/sessions.json", LangEnglish)
+	t.Cleanup(func() { _ = e.Stop() })
+	e.SetDisplayConfig(DisplayCfg{CardMode: "rich"})
+	e.SetReplyFooterEnabled(true)
+	s := newControllableSession("test")
+	state := &interactiveState{agentSession: s, platform: p, replyCtx: "ctx"}
+	key := "test:owner"
+	e.interactiveStates[key] = state
+	s.events <- Event{Type: EventText, Content: "partial answer"}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.processInteractiveEvents(state, e.sessions.GetOrCreateActive(key), e.sessions, key, "msg", time.Now(), nil, make(chan error), "ctx", 0)
+	}()
+	var tick string
+	select {
+	case tick = <-p.ticks:
+	case <-time.After(10 * time.Second):
+		t.Fatal("没有收到运行计时刷新")
+	}
+	s.events <- Event{Type: EventError, Error: errors.New("bad response")}
+	<-done
+
+	starts := p.getPreviewStarts()
+	if len(starts) == 0 {
+		t.Fatal("没有创建富文本卡片")
+	}
+	if richFooterLine(tick, "Running for") == richFooterLine(starts[0], "Running for") {
+		t.Fatalf("计时刷新没有推进运行时间：%q", tick)
+	}
+	shown := richFooterLine(tick, "Last updated:")
+	var content []string
+	for _, card := range append(starts, p.getPreviewEdits()...) {
+		if line := richFooterLine(card, "Last updated:"); line != "" {
+			content = append(content, line)
+		}
+	}
+	for _, line := range content {
+		if line == shown {
+			return
+		}
+	}
+	t.Fatalf("计时刷新改写了最近更新：%q，正文更新时为 %q", shown, content)
+}
+
+func TestRichLastUpdatedTracksContentChanges(t *testing.T) {
+	e := newNotifyTestEngine(t, "bot")
+	e.SetReplyFooterEnabled(true)
+	start := time.Now().Add(-time.Minute)
+	r := e.newRichStatus("rich", start, nil, nil, nil, "")
+	if got := r.render(start, true, "", 0); !strings.Contains(got, e.updatedTimeFooter(start, start)) {
+		t.Fatalf("尚无正文时应显示开始时间：%s", got)
+	}
+	created := start.Add(time.Second)
+	r.markContent(created)
+	if got := r.render(created, true, "", 0); !strings.Contains(got, e.updatedTimeFooter(start, created)) {
+		t.Fatalf("正文变化应立即体现，不受 3 秒缓存影响：%s", got)
+	}
+	tickAt := created.Add(2 * richRefreshInterval)
+	tick := r.render(tickAt, true, "", 0)
+	if !strings.Contains(tick, e.updatedTimeFooter(start, created)) || !strings.Contains(tick, formatElapsed(tickAt.Sub(start), true, e.i18n.CurrentLang())) {
+		t.Fatalf("计时刷新只应推进运行时间：%s", tick)
+	}
+	streamed := tickAt.Add(time.Second)
+	r.markContent(streamed)
+	if got := r.render(streamed, true, "", 0); !strings.Contains(got, e.updatedTimeFooter(start, streamed)) {
+		t.Fatalf("流式正文更新后应显示新的时间：%s", got)
+	}
+}
+
+func TestRichRefreshPushesStreamedContent(t *testing.T) {
+	e := newNotifyTestEngine(t, "bot")
+	e.SetReplyFooterEnabled(true)
+	r := e.newRichStatus("rich", time.Now().Add(-time.Minute), nil, nil, nil, "")
+	p := &richStatusProbe{}
+	r.refresh(p, "active")
+	r.refresh(p, "active")
+	if len(p.updates) != 1 {
+		t.Fatalf("3 秒内正文未变时不应重复推送：%q", p.updates)
+	}
+	r.markContent(time.Now())
+	r.refresh(p, "active")
+	if len(p.updates) != 2 {
+		t.Fatalf("正文流式更新后应立即推送新的最近更新：%q", p.updates)
+	}
+}
