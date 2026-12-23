@@ -7590,7 +7590,9 @@ func TestProcessInteractiveMessage_SchedulesAgentSessionIdleCloseAfterCleanTurn(
 	e.SetAgentSessionIdleTimeout(20 * time.Millisecond)
 	session := e.sessions.GetOrCreateActive("test:chat:user1")
 
-	go e.processInteractiveMessageWith(p, &Message{
+	// The session ID is available before the drain loop arms the idle timer.
+	// Finish the turn before starting the cleanup deadline.
+	e.processInteractiveMessageWith(p, &Message{
 		Platform:   "test",
 		SessionKey: "test:chat:user1",
 		UserID:     "user1",
