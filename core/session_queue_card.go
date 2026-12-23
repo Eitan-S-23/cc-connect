@@ -27,8 +27,8 @@ func queueSummary(v queueItem, limit int) string {
 func (e *Engine) queueAdmission(v queueItem, pos int) *Card {
 	t := e.i18n.T
 	cb := NewCard().Title(e.i18n.Tf(qAdded, pos), "blue").Note(queueSummary(v, 110))
-	cb.ButtonsEqual(DangerBtn(t(qDelete), queueActionValue("delete "+v.ref())), DefaultBtn(t(qEdit), queueActionValue("edit "+v.ref())))
-	cb.ButtonsEqual(DefaultBtn(t(qTime), queueActionValue("time "+v.ref())), DefaultBtn(t(qCount), queueActionValue("count "+v.ref())))
+	cb.ButtonsCompact(DangerBtn(t(qDelete), queueActionValue("delete "+v.ref())), DefaultBtn(t(qEdit), queueActionValue("edit "+v.ref())))
+	cb.ButtonsCompact(DefaultBtn(t(qTime), queueActionValue("time "+v.ref())), DefaultBtn(t(qCount), queueActionValue("count "+v.ref())))
 	if len(v.Files)+len(v.Images) == 0 {
 		cb.ButtonsEqual(DefaultBtn(t(qPS), queueActionValue("ps "+v.ref())))
 	}
@@ -86,7 +86,7 @@ func (e *Engine) queueCard(items []queueItem, selected, filter string, notice Ms
 	} else {
 		cb.Note(t(qEmpty))
 	}
-	cb.ButtonsEqual(DefaultBtn(t(qSearch), queueActionValue("search")), DefaultBtn(t(qRefresh), queueCmd))
+	cb.ButtonsCompact(DefaultBtn(t(qSearch), queueActionValue("search")), DefaultBtn(t(qRefresh), queueCmd))
 	if idx < 0 {
 		return cb.Build()
 	}
@@ -111,25 +111,24 @@ func (e *Engine) queueCard(items []queueItem, selected, filter string, notice Ms
 		case v.Claim == "run":
 			cb.ButtonsEqual(action(qCount, "count"))
 		default:
-			cb.ButtonsEqual(action(qEdit, "edit"), action(qTime, "time"), action(qCount, "count"))
+			cb.ButtonsEqual(action(qEdit, "edit"))
+			cb.ButtonsCompact(action(qTime, "time"), action(qCount, "count"))
 			if len(items) > 1 {
 				move := func(key MsgKey, op string) CardButton {
 					return DefaultBtn(t(key), queueActionValue(op+" "+v.ref()+" "+stamp))
 				}
-				var row []CardButton
 				if idx > 0 {
-					row = append(row, move(qFirst, "first"), move(qUp, "up"))
+					cb.ButtonsCompact(move(qFirst, "first"), move(qUp, "up"))
 				}
 				if idx < len(items)-1 {
-					row = append(row, move(qDown, "down"), move(qLast, "last"))
+					cb.ButtonsCompact(move(qDown, "down"), move(qLast, "last"))
 				}
-				cb.ButtonsEqual(row...)
 			}
 			row := []CardButton{action(qMove, "move")}
 			if len(v.Files)+len(v.Images) == 0 {
 				row = append(row, action(qPS, "ps"))
 			}
-			cb.ButtonsEqual(row...)
+			cb.ButtonsCompact(row...)
 		}
 		remove := DangerBtn(t(qDelete), queueActionValue("delete "+v.ref()))
 		if v.Claim == "run" {
@@ -139,12 +138,13 @@ func (e *Engine) queueCard(items []queueItem, selected, filter string, notice Ms
 		case v.Uncertain:
 			cb.ButtonsEqual(remove)
 		case v.Paused || !v.EditingUntil.IsZero():
-			cb.ButtonsEqual(action(qResume, "resume"), remove)
+			cb.ButtonsCompact(action(qResume, "resume"), remove)
 		default:
-			cb.ButtonsEqual(action(qPause, "pause"), remove)
+			cb.ButtonsCompact(action(qPause, "pause"), remove)
 		}
 	}
-	cb.Divider().ButtonsEqual(DefaultBtn(t(qHoldAll), queueActionValue("holdall "+stamp)), DefaultBtn(t(qResumeAll), queueActionValue("resumeall "+stamp)), DangerBtn(t(qClear), queueActionValue("clear "+stamp)))
+	cb.Divider().ButtonsCompact(DefaultBtn(t(qHoldAll), queueActionValue("holdall "+stamp)), DefaultBtn(t(qResumeAll), queueActionValue("resumeall "+stamp)))
+	cb.ButtonsEqual(DangerBtn(t(qClear), queueActionValue("clear "+stamp)))
 	return cb.Build()
 }
 
@@ -153,7 +153,7 @@ func (e *Engine) queueConfirm(label MsgKey, action, id string) *Card {
 	if id != "" {
 		back = queueActionValue("show " + id)
 	}
-	return NewCard().Title(e.i18n.T(qTitle), "orange").Markdown(e.i18n.T(label)).ButtonsEqual(DangerBtn(e.i18n.T(qConfirm), queueActionValue(action)), DefaultBtn(e.i18n.T(qBack), back)).Build()
+	return NewCard().Title(e.i18n.T(qTitle), "orange").Markdown(e.i18n.T(label)).ButtonsCompact(DangerBtn(e.i18n.T(qConfirm), queueActionValue(action)), DefaultBtn(e.i18n.T(qBack), back)).Build()
 }
 
 func (e *Engine) queueForm(title MsgKey, id, action, cancel string, fields []CardFormField) *Card {
@@ -193,6 +193,7 @@ func (e *Engine) editQueueCard(v queueItem, part int) *Card {
 		Cancel: DefaultBtn(t(qBack), queueActionValue("discard "+v.ref())),
 	}
 	if len(chunks) > 1 {
+		form.StackButtons = true
 		form.ExtraSubmits = []CardButton{DefaultBtn(t(qSaveHeld), queueActionValue(fmt.Sprintf("saveheld %s %d", v.ref(), part)))}
 	}
 	return cb.Form(form).Build()

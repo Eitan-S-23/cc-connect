@@ -67,7 +67,7 @@ func TestSumMobile(t *testing.T) {
 		for _, name := range append(l.dims[:], "一段特别长的按钮文字", l.detail, l.refresh) {
 			buttons = append(buttons, DefaultBtn(name, "act:/sum today"))
 		}
-		sumButtons(b, buttons...)
+		b.ButtonsCompact(buttons...)
 		n := 0
 		for _, el := range b.Build().Elements {
 			row := el.(CardActions)

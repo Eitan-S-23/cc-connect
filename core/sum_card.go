@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/chenhg5/cc-connect/internal/sumstore"
-	"github.com/rivo/uniseg"
 )
 
 var sumPeriods = []string{"today", "yesterday", "7d", "30d", "month", "all"}
@@ -93,17 +92,6 @@ func (v sumView) days(today string) (string, string) {
 		return "", today
 	}
 	return today, today
-}
-
-func sumButtons(b *CardBuilder, buttons ...CardButton) {
-	for len(buttons) > 0 {
-		n := 1
-		if len(buttons) > 1 && uniseg.StringWidth(buttons[0].Text) <= 10 && uniseg.StringWidth(buttons[1].Text) <= 10 {
-			n = 2
-		}
-		b.ButtonsEqual(buttons[:n]...)
-		buttons = buttons[n:]
-	}
 }
 
 func (e *Engine) sumCard(platform, user string, args []string, interactive bool) *Card {
@@ -218,7 +206,7 @@ func (e *Engine) sumCard(platform, user string, args []string, interactive bool)
 		next.page++
 		nav = append(nav, DefaultBtn(l.next, next.action()))
 	}
-	sumButtons(b, nav...)
+	b.ButtonsCompact(nav...)
 	toggle := v
 	toggle.detail = !v.detail
 	toggle.page = 0
@@ -226,7 +214,7 @@ func (e *Engine) sumCard(platform, user string, args []string, interactive bool)
 	if v.detail {
 		label = l.overview
 	}
-	sumButtons(b, DefaultBtn(label, toggle.action()), DefaultBtn(l.refresh, v.action()))
+	b.ButtonsCompact(DefaultBtn(label, toggle.action()), DefaultBtn(l.refresh, v.action()))
 	for i, labels := range [][]string{l.dims[:], l.periods[:]} {
 		var row []CardButton
 		for j, text := range labels {
@@ -246,7 +234,7 @@ func (e *Engine) sumCard(platform, user string, args []string, interactive bool)
 			}
 			row = append(row, btn)
 		}
-		sumButtons(b, row...)
+		b.ButtonsCompact(row...)
 	}
 	return b.Build()
 }

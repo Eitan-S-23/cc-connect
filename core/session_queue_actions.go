@@ -216,7 +216,13 @@ func (e *Engine) queueAction(s queueScope, items []queueItem, args []string, for
 	case "time":
 		return e.queueTimeCard(v), ""
 	case "times", "schedule":
-		if form.ID != v.Revision || !applyQueueSettings(&v, op, form.Values, time.Now()) {
+		if form.ID != v.Revision {
+			return nil, qStale
+		}
+		if !applyQueueSettings(&v, op, form.Values, time.Now()) {
+			if op == "schedule" && strings.TrimSpace(form.Values["at"]) != "" {
+				return nil, qInvalidTime
+			}
 			return nil, qInvalid
 		}
 	case "move":
@@ -298,12 +304,21 @@ func applyQueueSettings(v *queueItem, op string, f map[string]string, now time.T
 	}
 	at := strings.TrimSpace(f["at"])
 	if at != "" {
-		for _, layout := range []string{"2006-01-02 15:04", "2006-01-02 15:04:05"} {
+		// Honor the picker's numeric offset. Older cards supply a bare UTC+8 time.
+		for _, layout := range []string{
+			"2006-01-02 15:04 -0700", "2006-01-02 15:04:05 -0700",
+			"2006-01-02 15:04 -07:00", "2006-01-02 15:04:05 -07:00",
+			"2006-01-02 15:04", time.DateTime,
+		} {
 			t, err := time.ParseInLocation(layout, at, queueZone)
-			if err == nil && t.After(now) {
-				v.Due = t
-				return true
+			if err != nil {
+				continue
 			}
+			if !t.After(now) {
+				return false
+			}
+			v.Due = t.In(queueZone)
+			return true
 		}
 		return false
 	}

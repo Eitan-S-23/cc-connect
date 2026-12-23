@@ -3,6 +3,8 @@ package core
 import (
 	"fmt"
 	"strings"
+
+	"github.com/rivo/uniseg"
 )
 
 // Card represents a structured rich message that can be rendered as
@@ -227,6 +229,21 @@ func (b *CardBuilder) Buttons(buttons ...CardButton) *CardBuilder {
 func (b *CardBuilder) ButtonsEqual(buttons ...CardButton) *CardBuilder {
 	if len(buttons) > 0 {
 		b.card.Elements = append(b.card.Elements, CardActions{Buttons: buttons, Layout: CardActionLayoutEqualColumns})
+	}
+	return b
+}
+
+// ButtonsCompact pairs short labels and gives longer translations a full row.
+// Ten display cells allow roughly five CJK characters per half-width button.
+func (b *CardBuilder) ButtonsCompact(buttons ...CardButton) *CardBuilder {
+	const halfWidth = 10
+	for len(buttons) > 0 {
+		n := 1
+		if len(buttons) > 1 && uniseg.StringWidth(buttons[0].Text) <= halfWidth && uniseg.StringWidth(buttons[1].Text) <= halfWidth {
+			n = 2
+		}
+		b.ButtonsEqual(buttons[:n:n]...)
+		buttons = buttons[n:]
 	}
 	return b
 }

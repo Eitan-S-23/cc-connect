@@ -34,7 +34,13 @@ func TestSessionQueueNativeDropdownAndEdit(t *testing.T) {
 	require.NotNil(t, selectBox)
 	opts := selectBox["options"].([]any)
 	require.Len(t, opts, 100)
-	checkSize := func(card map[string]any) {
+	checkMenu := func(card map[string]any) {
+		t.Helper()
+		wide := nativeFormFind(card, func(m map[string]any) bool {
+			columns, _ := m["columns"].([]any)
+			return m["tag"] == "column_set" && len(columns) > 2
+		})
+		require.Nil(t, wide, "queue controls must fit narrow screens")
 		raw, err := json.Marshal(card)
 		require.NoError(t, err)
 		body, err := json.Marshal(map[string]string{"msg_type": "interactive", "content": string(raw)})
@@ -42,7 +48,7 @@ func TestSessionQueueNativeDropdownAndEdit(t *testing.T) {
 		t.Logf("100-option request: %d bytes", len(body))
 		require.Less(t, len(body), 30000)
 	}
-	checkSize(card)
+	checkMenu(card)
 	pick := opts[85].(map[string]any)["value"].(string)
 	event := &callback.CardActionTriggerEvent{Event: &callback.CardActionTriggerRequest{Operator: &callback.Operator{OpenID: "admin-a"}, Action: &callback.CallBackAction{Tag: "select_static", Value: selectBox["value"].(map[string]any), Option: pick}, Context: &callback.Context{OpenChatID: "chat-a", OpenMessageID: "queue-card"}}}
 	response, err := f.p.onCardAction(event)
@@ -50,7 +56,7 @@ func TestSessionQueueNativeDropdownAndEdit(t *testing.T) {
 	require.NotNil(t, response)
 	require.NotNil(t, response.Card)
 	card = nativeFormJSON(t, response.Card.Data)
-	checkSize(card)
+	checkMenu(card)
 	event.Event.Operator.OpenID = "other"
 	response, err = f.p.onCardAction(event)
 	require.NoError(t, err)
@@ -89,7 +95,17 @@ func TestSessionQueueNativeDropdownAndEdit(t *testing.T) {
 	require.Contains(t, opt["text"].(map[string]any)["content"], "new text")
 	schedule := click(moved, "time", nil)
 	require.NotNil(t, nativeFormFind(schedule, func(m map[string]any) bool { return m["tag"] == "picker_datetime" }))
-	scheduled := click(schedule, "schedule", map[string]any{"at": "2099-01-01 12:34", "delay": "idle"})
+	// The native picker includes the UTC offset in form_value, unlike text input.
+	scheduled := click(schedule, "schedule", map[string]any{"at": "2099-01-01 12:34 +0800", "delay": "10m"})
+	require.NotNil(t, nativeFormFind(scheduled, func(m map[string]any) bool {
+		return m["content"] == "2099-01-01 12:34 UTC+8"
+	}))
+	reschedule := click(scheduled, "time", nil)
+	past := f.click(t, reschedule, action(reschedule, "schedule"), map[string]any{"at": "2000-01-01 12:34 +0800", "delay": "idle"})
+	require.Nil(t, past.Card)
+	require.NotNil(t, past.Toast)
+	require.Contains(t, past.Toast.Content, "future")
+	scheduled = click(reschedule, "schedule", map[string]any{"delay": "30m"})
 	removed := click(click(scheduled, "delete", nil), "remove", nil)
 	selectBox = nativeFormFind(removed, func(m map[string]any) bool { return m["tag"] == "select_static" })
 	require.Len(t, selectBox["options"], 99)

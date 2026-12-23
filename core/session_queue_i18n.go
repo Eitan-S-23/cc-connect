@@ -9,6 +9,7 @@ const (
 	qUnavailable  MsgKey = "session_queue_unavailable"
 	qUnknown      MsgKey = "session_queue_unknown"
 	qInvalid      MsgKey = "session_queue_invalid"
+	qInvalidTime  MsgKey = "session_queue_invalid_time"
 	qTextOnly     MsgKey = "session_queue_textonly"
 	qClearWarn    MsgKey = "session_queue_clearwarn"
 	qDeleteWarn   MsgKey = "session_queue_deletewarn"
@@ -75,6 +76,7 @@ var queueMessages = map[MsgKey]map[Language]string{
 	qUnavailable:  relayWords("Queue controls unavailable", "队列操作不可用", "佇列操作無法使用", "キュー操作を利用できません", "Controles no disponibles"),
 	qUnknown:      relayWords("Outcome unknown. Paused. Check history before retrying.", "结果不明，已暂停。重试前请核对历史。", "結果不明，已暫停。重試前請核對歷史。", "結果不明で停止中。再試行前に履歴を確認してください。", "Resultado desconocido. En pausa. Revisa el historial."),
 	qInvalid:      relayWords("Check position, time, or count (1–999).", "请核对位置、时间或次数（1 至 999）。", "請核對位置、時間或次數（1 至 999）。", "位置・時刻・回数（1〜999）を確認してください。", "Revisa posición, hora o repeticiones (1 a 999)."),
+	qInvalidTime:  relayWords("Choose a valid time in the future. The schedule was not changed.", "请选择晚于当前时间的有效日期和时间，原定时设置未更改。", "請選擇晚於目前時間的有效日期和時間，原排程未變更。", "現在より後の有効な日時を選んでください。予約は変更されていません。", "Elige una fecha y hora futuras válidas. No se cambió la programación."),
 	qTextOnly:     relayWords("Only unedited, pending text without attachments can be sent.", "仅支持未在编辑的纯文本排队任务。", "僅支援未在編輯的純文字排隊工作。", "編集中ではないテキストのみ対応。", "Solo texto sin adjuntos y fuera de edición."),
 	qClearWarn:    relayWords("Remove all your queued tasks and remaining repeats here? The running turn continues.", "清空本会话中你的任务和剩余次数？正在运行的这一轮不会中断。", "清空此對話中你的工作和剩餘次數？執行中的回合不會中斷。", "自分の待機分と残りの反復を削除しますか？実行中の処理は続きます。", "¿Eliminar tus tareas pendientes y repeticiones? La actual continúa."),
 	qDeleteWarn:   relayWords("Cancel this task and all remaining runs? A started run will finish.", "取消这项任务和全部剩余次数？已开始的一轮会继续。", "取消這項工作和全部剩餘次數？已開始的回合會繼續。", "このタスクの残りを削除しますか？実行中の処理は続きます。", "¿Eliminar todas las repeticiones pendientes? La actual continúa."),

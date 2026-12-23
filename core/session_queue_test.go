@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rivo/uniseg"
 	"github.com/stretchr/testify/require"
 )
 
@@ -34,6 +35,39 @@ func (p *queueTestPlatform) SendCard(_ context.Context, _ any, c *Card) error {
 func testQueueItem(n int) queueItem {
 	id := fmt.Sprint(n)
 	return queueItem{queueScope: queueScope{"test", "test:user", "test:user", "s1", "user"}, ID: id, Revision: queueToken(), Message: "msg" + id, Prompt: "task " + id, Total: 1}
+}
+
+func TestSessionQueueNarrowScreenButtons(t *testing.T) {
+	for _, lang := range []Language{LangChinese, LangTraditionalChinese, LangEnglish, LangJapanese, LangSpanish} {
+		t.Run(string(lang), func(t *testing.T) {
+			e := &Engine{i18n: NewI18n(lang), maxQueuedMessages: defaultMaxQueuedMessages}
+			items := []queueItem{testQueueItem(1), testQueueItem(2), testQueueItem(3)}
+			check := func(card *Card, want int) {
+				t.Helper()
+				count := 0
+				for _, elem := range card.Elements {
+					row, ok := elem.(CardActions)
+					if !ok {
+						continue
+					}
+					require.Equal(t, CardActionLayoutEqualColumns, row.Layout)
+					require.LessOrEqual(t, len(row.Buttons), 2)
+					for _, btn := range row.Buttons {
+						if uniseg.StringWidth(btn.Text) > 10 {
+							require.Len(t, row.Buttons, 1, "%q needs a full row", btn.Text)
+						}
+						count++
+					}
+				}
+				require.Equal(t, want, count)
+			}
+			// A middle task exposes all four movement actions.
+			check(e.queueCard(items, items[1].ID, "", ""), 16)
+			check(e.queueAdmission(items[1], 2), 6)
+			items[1].Claim = "run"
+			check(e.queueCard(items, items[1].ID, "", ""), 8)
+		})
+	}
 }
 
 func TestSessionQueueBoundsTimeAndMovement(t *testing.T) {
@@ -72,6 +106,32 @@ func TestSessionQueueBoundsTimeAndMovement(t *testing.T) {
 	q.items[0].Due = time.Now().Add(time.Hour)
 	q.items[1].Paused = true
 	require.Equal(t, "3", q.candidates(time.Now())[0].ID)
+}
+
+func TestSessionQueueSchedulePicker(t *testing.T) {
+	now := time.Date(2026, 12, 24, 8, 0, 0, 0, queueZone)
+	want := now.Add(90 * time.Minute)
+	for _, at := range []string{
+		"2026-12-24 09:30 +0800", "2026-12-24 09:30:00 +0800",
+		"2026-12-23 20:30 -0500", "2026-12-24 01:30 +00:00",
+		"2026-12-24 09:30", "2026-12-24 09:30:00",
+	} {
+		v := testQueueItem(1)
+		require.True(t, applyQueueSettings(&v, "schedule", map[string]string{"at": at, "delay": "10m"}, now), at)
+		require.Equal(t, want, v.Due, at)
+		require.False(t, v.ready(want.Add(-time.Second)))
+		require.True(t, v.ready(want))
+	}
+	v := testQueueItem(1)
+	v.Due = want
+	for _, at := range []string{"2026-12-24 08:00 +0800", "2026-12-24 09:30 +1000", "2026-12-24 09:30 bad", "2026-12-32 09:30 +0800"} {
+		require.False(t, applyQueueSettings(&v, "schedule", map[string]string{"at": at, "delay": "30m"}, now), at)
+		require.Equal(t, want, v.Due)
+	}
+	for delay, d := range map[string]time.Duration{"10m": 10 * time.Minute, "30m": 30 * time.Minute} {
+		require.True(t, applyQueueSettings(&v, "schedule", map[string]string{"at": "", "delay": delay}, now))
+		require.Equal(t, now.Add(d), v.Due)
+	}
 }
 
 func TestSessionQueueRestartAndAmbiguity(t *testing.T) {
@@ -163,8 +223,11 @@ func TestSessionQueueEditHoldLongInputAndSearch(t *testing.T) {
 	card, reason := run("filter", &CardFormSubmission{Values: map[string]string{"keyword": "NeEdLe"}})
 	require.Empty(t, reason)
 	require.Len(t, card.Elements[0].(CardSelect).Options, 1)
-	_, reason = run("edit "+v.ref(), &CardFormSubmission{})
+	edit, reason := run("edit "+v.ref(), &CardFormSubmission{})
 	require.Empty(t, reason)
+	form := edit.Elements[len(edit.Elements)-1].(CardForm)
+	require.True(t, form.StackButtons, "save and keep editing needs a full row")
+	require.Len(t, form.ExtraSubmits, 1)
 	require.Equal(t, "2", e.queue.candidates(time.Now())[0].ID)
 	held := e.queue.items[0]
 	f := &CardFormSubmission{ID: held.Revision, Values: map[string]string{"prompt": "updated"}}
