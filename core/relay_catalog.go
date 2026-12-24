@@ -234,8 +234,18 @@ func (rm *RelayManager) saveSelection(owner relaypeer.Owner, submission *CardFor
 				return errors.New("relay: project was not offered on this page")
 			}
 		}
-		if len(selected) >= relayBatchProjectLimit {
-			return errors.New("relay: select at most eleven other projects")
+		// 已勾选的旧绑定会原样保留，只有本次新勾选的项目占用每批的新增名额。
+		added := 0
+		for _, ref := range selected {
+			if !slices.ContainsFunc(d.Initial, func(old relayBindingRemoval) bool { return old.Target == ref }) {
+				added++
+			}
+		}
+		if added >= relayBatchProjectLimit {
+			return errors.New("relay: add at most eleven projects at a time")
+		}
+		if len(selected) >= relayBindingMemberLimit {
+			return errors.New("relay: select 1-100 other projects")
 		}
 		d.Selected = selected
 		if value := submission.Values["existing"]; value != "" {

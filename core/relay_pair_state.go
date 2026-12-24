@@ -332,8 +332,12 @@ func (e *Engine) relayPairError(err error) string {
 	switch err.Error() {
 	case "relay: peer already paired; change permissions explicitly":
 		return e.i18n.T(MsgRelayAlreadyPaired)
-	case "relay: select 2-12 projects including the current project", "relay: select at most eleven other projects":
+	case "relay: select 1-100 other projects":
 		return e.i18n.T(MsgRelaySelectProjects)
+	case "relay: add at most eleven projects at a time":
+		return e.i18n.T(MsgRelayAddProjectsLimit)
+	case "relay: too many new directions in one batch":
+		return e.i18n.T(MsgRelayBatchDirectionsLimit)
 	case "relay: select between 1 and 32 sharing projects":
 		return e.i18n.T(MsgRelaySharingCount)
 	case "relay: select at least one project", "relay: no binding changes selected", "relay: no selected bindings":

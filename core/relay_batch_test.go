@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,21 @@ func TestRelayBatchAllToAllHasSixIndependentDirections(t *testing.T) {
 	}
 	if _, err := relayBindingEdges([]relayProjectRef{members[0], members[0]}, "all"); err == nil {
 		t.Fatal("duplicate stable identity accepted")
+	}
+}
+
+func TestRelayBindingEdgesAcceptHundredOtherProjectsInEveryDirection(t *testing.T) {
+	var members []relayProjectRef
+	for n := 0; n <= 101; n++ {
+		members = append(members, relayProjectRef{Node: "one", Project: fmt.Sprintf("p%03d", n)})
+	}
+	for _, mode := range []string{"forward", "reverse", "both", "all"} {
+		if _, err := relayBindingEdges(members[:101], mode); err != nil {
+			t.Fatal(mode, "rejected a current project with 100 others:", err)
+		}
+		if _, err := relayBindingEdges(members, mode); err == nil {
+			t.Fatal(mode, "accepted more than 100 other projects")
+		}
 	}
 }
 

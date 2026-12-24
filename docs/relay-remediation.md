@@ -93,7 +93,8 @@ click or visual acceptance.
 
 ## Recovery and bounded work
 
-At most 12 projects (132 directed edges) are accepted per batch. Each poll handles
+每批最多新增 11 个项目，实际新申请的方向（有向边）最多 132 个；已勾选的旧绑定原样保留，
+不占新增名额。每个会话最多绑定 100 个其他项目。Each poll handles
 at most 16 edges within an eight-second budget. Cancellations synchronize at most
 four times per connection/retry round; authenticated reconnect, explicit resume
 or the owner's retry action starts another bounded round. Exhaustion stays

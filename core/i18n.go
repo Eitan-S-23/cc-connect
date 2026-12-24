@@ -960,6 +960,8 @@ const (
 	MsgRelayCheckStatus              MsgKey = "relay_check_status"
 	MsgRelayAlreadyPaired            MsgKey = "relay_error_already_paired"
 	MsgRelaySelectProjects           MsgKey = "relay_select_projects"
+	MsgRelayAddProjectsLimit         MsgKey = "relay_add_projects_limit"
+	MsgRelayBatchDirectionsLimit     MsgKey = "relay_batch_directions_limit"
 	MsgRelaySharingCount             MsgKey = "relay_sharing_count"
 	MsgRelayNoBindingChanges         MsgKey = "relay_no_binding_changes"
 	MsgRelayRequestBusy              MsgKey = "relay_request_busy"
@@ -4083,11 +4085,25 @@ var messages = map[MsgKey]map[Language]string{
 		LangSpanish:            "Estas instancias ya están vinculadas. Gestiona los permisos en /relay.",
 	},
 	MsgRelaySelectProjects: {
-		LangEnglish:            "Select 1 to 11 other projects.",
-		LangChinese:            "请选择 1 至 11 个其他项目。",
-		LangTraditionalChinese: "請選取 1 至 11 個其他專案。",
-		LangJapanese:           "他のプロジェクトを 1～11 件選択してください。",
-		LangSpanish:            "Selecciona entre 1 y 11 proyectos adicionales.",
+		LangEnglish:            "Select 1 to 100 other projects.",
+		LangChinese:            "请选择 1 至 100 个其他项目。",
+		LangTraditionalChinese: "請選取 1 至 100 個其他專案。",
+		LangJapanese:           "他のプロジェクトを 1～100 件選択してください。",
+		LangSpanish:            "Selecciona entre 1 y 100 proyectos adicionales.",
+	},
+	MsgRelayAddProjectsLimit: {
+		LangEnglish:            "Add at most 11 new projects at a time. Selected existing bindings do not count.",
+		LangChinese:            "每次最多新增 11 个项目，已勾选的旧绑定不占名额。",
+		LangTraditionalChinese: "每次最多新增 11 個專案，已勾選的舊綁定不占名額。",
+		LangJapanese:           "一度に追加できる新しいプロジェクトは 11 件までです。選択済みの既存バインドは数えません。",
+		LangSpanish:            "Añade como máximo 11 proyectos nuevos a la vez. Las vinculaciones existentes seleccionadas no cuentan.",
+	},
+	MsgRelayBatchDirectionsLimit: {
+		LangEnglish:            "This change would request more than 132 new directions. Add fewer projects at a time or choose fewer directions.",
+		LangChinese:            "这次要新申请的方向超过 132 个，请分批添加项目或减少方向。",
+		LangTraditionalChinese: "這次要新申請的方向超過 132 個，請分批新增專案或減少方向。",
+		LangJapanese:           "今回申請する新しい方向が 132 を超えます。プロジェクトを分けて追加するか、方向を減らしてください。",
+		LangSpanish:            "Este cambio solicitaría más de 132 direcciones nuevas. Añade menos proyectos a la vez o elige menos direcciones.",
 	},
 	MsgRelaySharingCount: {
 		LangEnglish:            "Select 1 to 32 projects for sharing.",

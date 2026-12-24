@@ -17,7 +17,13 @@ import (
 	"github.com/chenhg5/cc-connect/internal/relaytask"
 )
 
-const relayBatchProjectLimit = 12
+// 每批最多新增 11 个项目（连同当前项目 12 个，全部互通时恰好 132 个方向），并按
+// 实际新申请的方向计数；已勾选的旧绑定原样保留，不占名额。每个会话最多绑定 100 个其他项目。
+const (
+	relayBatchProjectLimit  = 12
+	relayBatchEdgeLimit     = relayBatchProjectLimit * (relayBatchProjectLimit - 1)
+	relayBindingMemberLimit = 101
+)
 
 type relayProjectRef struct {
 	Node    string `json:"node"`
@@ -227,12 +233,8 @@ func bindingIntentID(i relayBindingIntent) string {
 }
 
 func relayBindingEdges(members []relayProjectRef, mode string) ([][2]relayProjectRef, error) {
-	limit := relayBatchProjectLimit
-	if mode == "forward" {
-		limit = 101
-	}
-	if len(members) < 2 || len(members) > limit {
-		return nil, errors.New("relay: select 2-12 projects including the current project")
+	if len(members) < 2 || len(members) > relayBindingMemberLimit {
+		return nil, errors.New("relay: select 1-100 other projects")
 	}
 	seen := map[string]bool{}
 	for _, m := range members {
@@ -292,6 +294,9 @@ func (rm *RelayManager) createBindingBatchRetaining(owner relaypeer.Owner, selec
 		edges = selectionRequestedEdges(*draft, members[0], edges)
 	}
 	edges = selectionNewEdges(edges, members[0], retained)
+	if len(edges) > relayBatchEdgeLimit {
+		return relayBindingBatch{}, errors.New("relay: too many new directions in one batch")
+	}
 	if len(edges) > 0 && preset != RelayReadOnly && preset != RelayWorkspace && preset != RelayFullAccess {
 		return relayBindingBatch{}, errors.New("relay: choose an execution preset")
 	}

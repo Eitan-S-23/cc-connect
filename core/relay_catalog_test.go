@@ -59,6 +59,101 @@ func TestRelaySelectionKeepsLegacyBindingWhileAddingSupportedTarget(t *testing.T
 	}
 }
 
+// relayBindExtraTargets 注册 count 个本机项目，并让 owner 所在会话预先绑定其中前 bound 个。
+func relayBindExtraTargets(t *testing.T, f *liveFixture, owner relaypeer.Owner, count, bound int) []relayProjectRef {
+	t.Helper()
+	var refs []relayProjectRef
+	for n := 0; n < count; n++ {
+		name := fmt.Sprintf("extra-%02d", n)
+		e := NewEngine(name, &stubAgent{}, []Platform{f.pa}, "", LangEnglish)
+		e.SetAdminFrom("admin")
+		f.rm.RegisterEngine(name, e)
+		t.Cleanup(e.cancel)
+		refs = append(refs, relayProjectRef{Node: f.rm.tasks.Node, Project: name})
+		if n >= bound {
+			continue
+		}
+		if err := f.rm.registerInbox(name, relayInbox{Platform: "test", SessionKey: "test:" + name + "-chat:admin", UserID: "admin"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.rm.bindLive(owner.Project, relayInbox{Platform: owner.Platform, SessionKey: owner.Session, UserID: owner.User}, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return refs
+}
+
+// relaySelectionSubmit 打开新的选择卡片，在预先勾选的旧绑定之外再勾选 added，并按 values 保存。
+func relaySelectionSubmit(t *testing.T, f *liveFixture, owner relaypeer.Owner, added []relayProjectRef, values map[string]string) (relaySelectionDraft, error) {
+	t.Helper()
+	d, err := f.rm.selectionDraft(owner, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, err := f.a.selectionCard(context.Background(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := providerFormFromCard(t, card)
+	projects := form.Fields[0].DefaultValue
+	for _, ref := range added {
+		projects += "," + projectChoiceID(ref)
+	}
+	sub := &CardFormSubmission{ID: form.ID, Values: map[string]string{"projects": strings.TrimPrefix(projects, ",")}}
+	for key, value := range values {
+		sub.Values[key] = value
+	}
+	return f.rm.saveSelection(owner, sub, "select-preview")
+}
+
+func TestRelaySelectionAddsTwelfthProjectWithoutUncheckingExisting(t *testing.T) {
+	f := newLiveFixture(t)
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	owner := relaypeer.Owner{Project: "a", Platform: "test", Session: "test:a-chat:admin", User: "admin"}
+	f.a.sessions.GetOrCreateActive(owner.Session)
+	refs := relayBindExtraTargets(t, f, owner, 12, 11)
+	for mode, want := range map[string]int{"forward": 1, "both": 2, "all": 24} {
+		d, err := relaySelectionSubmit(t, f, owner, refs[11:], map[string]string{"direction": mode})
+		if err != nil || len(d.Initial) != 11 || len(d.Selected) != 12 {
+			t.Fatalf("%s: adding a twelfth project required unchecking an existing binding: initial=%d selected=%d %v", mode, len(d.Initial), len(d.Selected), err)
+		}
+		batch, err := f.rm.createSelectionBatch(d)
+		if err != nil {
+			t.Fatal(mode, err)
+		}
+		if len(batch.Retained) != 11 || len(batch.Removals) != 0 || len(batch.Edges) != want {
+			t.Fatalf("%s: existing bindings changed: retained=%d removals=%d edges=%d", mode, len(batch.Retained), len(batch.Removals), len(batch.Edges))
+		}
+	}
+}
+
+func TestRelaySelectionLimitsOnlyNewProjectsPerBatch(t *testing.T) {
+	f := newLiveFixture(t)
+	if err := f.rm.ensurePeers(); err != nil {
+		t.Fatal(err)
+	}
+	owner := relaypeer.Owner{Project: "a", Platform: "test", Session: "test:a-chat:admin", User: "admin"}
+	f.a.sessions.GetOrCreateActive(owner.Session)
+	refs := relayBindExtraTargets(t, f, owner, 23, 11)
+	d, err := relaySelectionSubmit(t, f, owner, refs[11:22], nil)
+	if err != nil || len(d.Selected) != 22 {
+		t.Fatalf("existing bindings consumed the new-project allowance: selected=%d %v", len(d.Selected), err)
+	}
+	_, err = relaySelectionSubmit(t, f, owner, refs[11:], nil)
+	if err == nil || f.a.relayPairError(err) != f.a.i18n.T(MsgRelayAddProjectsLimit) {
+		t.Fatal("twelve new projects were accepted in one batch", err)
+	}
+	// 全部互通并补齐已有成员之间的方向：12 个旧成员加 1 个新项目会申请 145 个方向。
+	if d, err = relaySelectionSubmit(t, f, owner, refs[11:12], map[string]string{"direction": "all", "existing": "complete"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.rm.createSelectionBatch(d); err == nil || f.a.relayPairError(err) != f.a.i18n.T(MsgRelayBatchDirectionsLimit) {
+		t.Fatal("a mesh completion over 132 new directions was accepted", err)
+	}
+}
+
 func TestRelaySelectionRetainsOnlyOwnersForwardEdgesInEveryDirection(t *testing.T) {
 	self := relayProjectRef{Node: "one", Project: "a"}
 	b := relayProjectRef{Node: "two", Project: "b"}
