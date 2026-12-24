@@ -26,6 +26,19 @@ asserting only the original in-memory selector.
 - Cover canonical mixed-case aliases, concurrent selectors matching the disk
   snapshot, live mode updates retaining history, and failed updates retaining
   previously saved values through the next successful write.
+- `TestCUJ_F1_ReasoningKeepsSessionAndRestartsProcess` 与
+  `TestCUJ_F1_ReasoningQueuesRestartWhileTurnInFlight` 覆盖进程启动型推理强度
+  适配器：空闲时保留会话 ID/历史并重启进程，回复进行中时保留会话与当前轮次
+  并延迟重启。
+- `TestCUJ_F1_ProviderResumeFallbackStartsFreshSession` 与
+  `TestCUJ_F1_StrictPinnedProviderResumeFailureKeepsThread` 分别覆盖允许回退
+  与严格 fail-closed 两类线程 provider 适配器；各适配器的
+  `provider_session_test.go` / `provider_thread_test.go` 断言
+  `StartProviderSession` 使用指定 provider 的 env、模型、续接 ID 且不改变
+  active provider，并覆盖未知 provider 报错、Claude Code 按 provider 缓存代理
+  与 Antigravity 固定会话的推理强度快照。
+- `TestRemoveProviderRebindsActiveAndUnpinsSessions` 覆盖删除 provider 后按
+  名称重新绑定 active provider 并解除会话固定。
 
 ## User Journey
 

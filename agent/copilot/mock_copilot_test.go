@@ -20,6 +20,9 @@ func TestMain(m *testing.M) {
 	case "delete_session":
 		runMockCopilot(handleDeleteSession)
 		os.Exit(0)
+	case "provider_session":
+		runMockCopilot(handleProviderSession)
+		os.Exit(0)
 	default:
 		os.Exit(m.Run())
 	}
@@ -100,6 +103,35 @@ func handleListSessions(method string, id json.RawMessage, _ json.RawMessage, w 
 				},
 			},
 		})
+	default:
+		writeError(w, id, -32601, fmt.Sprintf("method not found: %s", method))
+	}
+}
+
+// handleProviderSession 校验 StartProviderSession 传入的会话配置与环境变量。
+func handleProviderSession(method string, id json.RawMessage, params json.RawMessage, w *lspWriter) {
+	switch method {
+	case "ping":
+		writeResponse(w, id, map[string]any{"pong": true})
+	case "session.resume":
+		var envelope struct {
+			Params copilotSessionConfig `json:"params"`
+		}
+		if err := json.Unmarshal(params, &envelope); err != nil {
+			writeError(w, id, -32602, err.Error())
+			return
+		}
+		cfg := envelope.Params
+		if cfg.SessionID != os.Getenv("CC_MOCK_EXPECT_SESSION") ||
+			cfg.Model != os.Getenv("CC_MOCK_EXPECT_MODEL") ||
+			cfg.Provider == nil ||
+			cfg.Provider.BaseURL != os.Getenv("CC_MOCK_EXPECT_BASE_URL") ||
+			cfg.Provider.APIKey != os.Getenv("CC_MOCK_EXPECT_API_KEY") ||
+			os.Getenv("COPILOT_PROVIDER_API_KEY") != os.Getenv("CC_MOCK_EXPECT_API_KEY") {
+			writeError(w, id, -32000, fmt.Sprintf("provider session mismatch: %+v", cfg))
+			return
+		}
+		writeResponse(w, id, map[string]any{"success": true})
 	default:
 		writeError(w, id, -32601, fmt.Sprintf("method not found: %s", method))
 	}

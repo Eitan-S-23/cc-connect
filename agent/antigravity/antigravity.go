@@ -143,12 +143,16 @@ func (a *Agent) GetModel() string {
 }
 
 func (a *Agent) effectiveModelLocked() string {
-	model := core.GetProviderModel(a.providers, a.activeIdx, a.model)
-	if a.activeIdx >= 0 && a.activeIdx < len(a.providers) && a.modelOverride != "" && a.providers[a.activeIdx].Name == a.modelProvider {
+	return a.effectiveModelForLocked(a.activeIdx)
+}
+
+func (a *Agent) effectiveModelForLocked(providerIdx int) string {
+	model := core.GetProviderModel(a.providers, providerIdx, a.model)
+	if providerIdx >= 0 && providerIdx < len(a.providers) && a.modelOverride != "" && a.providers[providerIdx].Name == a.modelProvider {
 		model = a.modelOverride
 	}
 	model = strings.TrimSpace(model)
-	for _, option := range core.GetProviderModels(a.providers, a.activeIdx) {
+	for _, option := range core.GetProviderModels(a.providers, providerIdx) {
 		if option.Alias != "" && strings.EqualFold(model, option.Alias) {
 			return option.Name
 		}
@@ -233,17 +237,34 @@ func (a *Agent) SetSessionEnv(env []string) {
 }
 
 func (a *Agent) StartSession(ctx context.Context, sessionID string) (core.AgentSession, error) {
+	return a.startSession(ctx, sessionID, nil)
+}
+
+// StartProviderSession 按指定 provider 快照启动会话，不修改全局 active provider。
+func (a *Agent) StartProviderSession(ctx context.Context, sessionID, provider string) (core.AgentSession, error) {
+	return a.startSession(ctx, sessionID, &provider)
+}
+
+func (a *Agent) startSession(ctx context.Context, sessionID string, providerName *string) (core.AgentSession, error) {
 	a.mu.Lock()
 	if a.relayClone {
 		sessionID = ""
 	}
-	model := a.effectiveModelLocked()
+	idx := a.activeIdx
+	if providerName != nil {
+		idx = a.providerIndexLocked(*providerName)
+		if idx < 0 {
+			a.mu.Unlock()
+			return nil, fmt.Errorf("antigravity: provider %q not found", *providerName)
+		}
+	}
+	model := a.effectiveModelForLocked(idx)
 	mode := a.mode
 	cmd := a.cmd
 	extraArgs := append([]string{}, a.cliExtraArgs...)
 	workDir := a.workDir
 	timeout := a.timeout
-	extraEnv := a.commandEnvLocked()
+	extraEnv := a.commandEnvForLocked(idx)
 	a.mu.Unlock()
 
 	routedModel, err := a.routeModel(ctx, model, core.ModelCatalogCommand{Command: cmd, Arguments: extraArgs, WorkDir: workDir, Env: extraEnv})
@@ -254,7 +275,7 @@ func (a *Agent) StartSession(ctx context.Context, sessionID string) (core.AgentS
 	if err != nil {
 		return nil, err
 	}
-	session.resolveEffort = func(ctx context.Context) string { return a.turnEffort(ctx, model) }
+	session.resolveEffort = func(ctx context.Context) string { return a.turnEffortFor(ctx, model, idx) }
 	return session, nil
 }
 
@@ -404,8 +425,14 @@ func (a *Agent) homeDirLocked() (string, error) {
 }
 
 func (a *Agent) commandEnvLocked() []string {
+	return a.commandEnvForLocked(a.activeIdx)
+}
+
+func (a *Agent) commandEnvForLocked(providerIdx int) []string {
 	env := append([]string(nil), a.configEnv...)
-	env = append(env, a.providerEnvLocked()...)
+	if providerIdx >= 0 && providerIdx < len(a.providers) {
+		env = append(env, a.providerEnvForLocked(a.providers[providerIdx])...)
+	}
 	return append(env, a.sessionEnv...)
 }
 
@@ -455,7 +482,10 @@ func (a *Agent) providerEnvLocked() []string {
 	if a.activeIdx < 0 || a.activeIdx >= len(a.providers) {
 		return nil
 	}
-	p := a.providers[a.activeIdx]
+	return a.providerEnvForLocked(a.providers[a.activeIdx])
+}
+
+func (a *Agent) providerEnvForLocked(p core.ProviderConfig) []string {
 	var env []string
 	if p.APIKey != "" {
 		env = append(env, "GEMINI_API_KEY="+p.APIKey)
@@ -468,6 +498,21 @@ func (a *Agent) providerEnvLocked() []string {
 	}
 	return env
 }
+
+func (a *Agent) providerIndexLocked(name string) int {
+	for i, p := range a.providers {
+		if p.Name == name {
+			return i
+		}
+	}
+	return -1
+}
+
+// ValidateThreadProvider 会话由 Antigravity CLI 本地保存，按会话 ID 恢复即可切换端点。
+func (a *Agent) ValidateThreadProvider(string, core.ProviderConfig) error { return nil }
+
+// AllowThreadResumeFallback 跨 provider 续接失败时回退到新会话。
+func (a *Agent) AllowThreadResumeFallback() bool { return true }
 
 func antigravityProjectSlug(workDir, homeDir string) string {
 	abs, err := filepath.Abs(workDir)

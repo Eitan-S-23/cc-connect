@@ -537,6 +537,21 @@ type ThreadProviderSwitcher interface {
 	StartProviderSession(ctx context.Context, thread, provider string) (AgentSession, error)
 }
 
+// ThreadResumeFallback 由无法在切换前完整校验跨 provider 续接的适配器实现。
+// 返回 true 时，续接失败会清空旧会话 ID 并回退到新会话；未实现或返回 false
+// 的适配器（如 Codex）保持严格失败语义，不自动丢弃原会话。
+type ThreadResumeFallback interface {
+	AllowThreadResumeFallback() bool
+}
+
+// threadResumeFallbackAllowed 判断线程 provider 适配器是否允许续接失败回退。
+func threadResumeFallbackAllowed(agent Agent) bool {
+	if fallback, ok := agent.(ThreadResumeFallback); ok {
+		return fallback.AllowThreadResumeFallback()
+	}
+	return false
+}
+
 // ProviderSwitcher is an optional interface for agents that support multiple API providers.
 type ProviderSwitcher interface {
 	SetProviders(providers []ProviderConfig)
@@ -595,6 +610,13 @@ type ReasoningEffortRefresher interface {
 // next turn of an existing session without touching the running turn.
 type PerTurnReasoningEffort interface {
 	ReasoningEffortAppliesPerTurn() bool
+}
+
+// SessionPreservingReasoningEffort 由推理强度需在进程重启后生效、但重启时可
+// 沿用原会话（resume）的适配器实现。引擎保留 Agent session ID 与历史，仅在
+// 需要时延迟重启进程；当前回复不会被中断。
+type SessionPreservingReasoningEffort interface {
+	ReasoningEffortPreservesSession() bool
 }
 
 // SpeedModeSwitcher applies an explicit speed selection to the next turn of

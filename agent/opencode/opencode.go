@@ -487,6 +487,15 @@ func (a *Agent) SetSessionEnv(env []string) {
 }
 
 func (a *Agent) StartSession(ctx context.Context, sessionID string) (core.AgentSession, error) {
+	return a.startSession(ctx, sessionID, nil)
+}
+
+// StartProviderSession 按指定 provider 快照启动会话，不修改全局 active provider。
+func (a *Agent) StartProviderSession(ctx context.Context, sessionID, provider string) (core.AgentSession, error) {
+	return a.startSession(ctx, sessionID, &provider)
+}
+
+func (a *Agent) startSession(ctx context.Context, sessionID string, providerName *string) (core.AgentSession, error) {
 	a.mu.Lock()
 	model := a.model
 	mode := a.mode
@@ -494,14 +503,23 @@ func (a *Agent) StartSession(ctx context.Context, sessionID string) (core.AgentS
 	extraArgs := append([]string{}, a.cliExtraArgs...)
 	workDir := a.workDir
 	agentName := a.agentName
-	extraEnv := append([]string(nil), a.configEnv...)
-	extraEnv = append(extraEnv, a.providerEnvLocked()...)
-	extraEnv = append(extraEnv, a.sessionEnv...)
-	if a.activeIdx >= 0 && a.activeIdx < len(a.providers) {
-		if m := a.providers[a.activeIdx].Model; m != "" {
-			model = m
+	idx := a.activeIdx
+	if providerName != nil {
+		idx = a.providerIndexLocked(*providerName)
+		if idx < 0 {
+			a.mu.Unlock()
+			return nil, fmt.Errorf("opencode: provider %q not found", *providerName)
 		}
 	}
+	extraEnv := append([]string(nil), a.configEnv...)
+	if idx >= 0 && idx < len(a.providers) {
+		p := a.providers[idx]
+		extraEnv = append(extraEnv, a.providerEnvForLocked(p)...)
+		if p.Model != "" {
+			model = p.Model
+		}
+	}
+	extraEnv = append(extraEnv, a.sessionEnv...)
 	a.mu.Unlock()
 
 	return newOpencodeSession(ctx, cmd, extraArgs, workDir, model, mode, agentName, sessionID, extraEnv)
@@ -628,7 +646,10 @@ func (a *Agent) providerEnvLocked() []string {
 	if a.activeIdx < 0 || a.activeIdx >= len(a.providers) {
 		return nil
 	}
-	p := a.providers[a.activeIdx]
+	return a.providerEnvForLocked(a.providers[a.activeIdx])
+}
+
+func (a *Agent) providerEnvForLocked(p core.ProviderConfig) []string {
 	var env []string
 	if p.APIKey != "" {
 		env = append(env, "ANTHROPIC_API_KEY="+p.APIKey)
@@ -638,6 +659,21 @@ func (a *Agent) providerEnvLocked() []string {
 	}
 	return env
 }
+
+func (a *Agent) providerIndexLocked(name string) int {
+	for i, p := range a.providers {
+		if p.Name == name {
+			return i
+		}
+	}
+	return -1
+}
+
+// ValidateThreadProvider 会话由 OpenCode CLI 本地保存，按会话 ID 恢复即可切换端点。
+func (a *Agent) ValidateThreadProvider(string, core.ProviderConfig) error { return nil }
+
+// AllowThreadResumeFallback 跨 provider 续接失败时回退到新会话。
+func (a *Agent) AllowThreadResumeFallback() bool { return true }
 
 // -- Session listing --
 

@@ -14,7 +14,11 @@ import (
 )
 
 func (a *Agent) catalogCommandLocked() core.ModelCatalogCommand {
-	return core.ModelCatalogCommand{Command: a.cmd, Arguments: a.cliExtraArgs, WorkDir: a.workDir, Env: a.commandEnvLocked()}
+	return a.catalogCommandForLocked(a.activeIdx)
+}
+
+func (a *Agent) catalogCommandForLocked(providerIdx int) core.ModelCatalogCommand {
+	return core.ModelCatalogCommand{Command: a.cmd, Arguments: a.cliExtraArgs, WorkDir: a.workDir, Env: a.commandEnvForLocked(providerIdx)}
 }
 
 func (a *Agent) ModelCatalogKey() string {
@@ -217,12 +221,21 @@ type effortVerification struct{ model, key, effort string }
 
 func (a *Agent) turnEffort(ctx context.Context, model string) string {
 	a.mu.RLock()
+	idx := a.activeIdx
+	a.mu.RUnlock()
+	return a.turnEffortFor(ctx, model, idx)
+}
+
+// turnEffortFor 按会话启动时固定的 provider 下标计算本轮推理强度，
+// 避免其他会话切换 active provider 后影响本会话的校验与路由。
+func (a *Agent) turnEffortFor(ctx context.Context, model string, providerIdx int) string {
+	a.mu.RLock()
 	effort := a.effort
-	if effort == "" || model != a.effectiveModelLocked() {
+	if effort == "" || model != a.effectiveModelForLocked(providerIdx) {
 		a.mu.RUnlock()
 		return ""
 	}
-	command := a.catalogCommandLocked()
+	command := a.catalogCommandForLocked(providerIdx)
 	verification := effortVerification{model: model, key: command.Key(), effort: effort}
 	if a.effortModel == model && a.effortKey == verification.key {
 		ok := slices.Contains(a.effortLevels, effort)
@@ -250,7 +263,7 @@ func (a *Agent) turnEffort(ctx context.Context, model string) string {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.effort != effort || a.effectiveModelLocked() != model || a.catalogCommandLocked().Key() != verification.key {
+	if a.effort != effort || a.effectiveModelForLocked(providerIdx) != model || a.catalogCommandForLocked(providerIdx).Key() != verification.key {
 		return ""
 	}
 	a.effortVerified = verification

@@ -28,11 +28,21 @@ instance authority and a private chat.
 
 ## 3. Contracts
 
-`ThreadProviderSwitcher` validates a named provider before a command or card
-changes the selection. Persist the selected name with the existing thread and
-history. On restart, menu display and the next turn resolve that name separately
-from the project default. Fail closed on an unavailable pinned thread. An
-explicit clear retains the legacy reset behavior.
+`ThreadProviderSwitcher` 是全部支持 provider 的适配器共同实现的能力契约。
+切换前通过 `ValidateThreadProvider` 校验目标 provider；命令或卡片切换后，
+把所选 provider 名称持久化到既有会话，保留线程 ID 与历史。重启后菜单展示
+和下一轮通过 `StartProviderSession` 按会话固定的 provider 快照启动或续接，
+不修改项目默认 active provider；快照包含 provider 的 env、模型与所需代理。
+无法在切换前完整校验跨 provider 续接的适配器实现 `ThreadResumeFallback`
+并返回 true：续接失败时清空旧线程 ID，在同一固定 provider 上回退到新会话。
+未实现该接口的适配器（Codex）保持严格 fail-closed，不自动丢弃原会话。
+显式清空 provider 仍保留原有的重置行为。
+
+删除 provider 后按名称重新绑定 active provider（被删的是 active 时回退到
+剩余列表第一项，否则保持原 active 不变），并解除指向被删 provider 的会话
+固定；会话 ID 与本地历史保留。Claude Code 的 thinking 重写代理按 provider
+目标地址与 thinking 配置缓存，切换 active provider 不得关闭其他会话仍在
+使用的代理；删除 provider 时只清理不再被引用的代理。
 
 Codex uses process-local configuration for simple Responses endpoints. New
 threads use `cc_connect_responses`. Resumed threads use the verified provider

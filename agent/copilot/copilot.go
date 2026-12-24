@@ -148,21 +148,40 @@ func (a *Agent) PermissionModes() []core.PermissionModeInfo {
 
 // StartSession creates a persistent interactive Copilot session.
 func (a *Agent) StartSession(ctx context.Context, sessionID string) (core.AgentSession, error) {
+	return a.startSession(ctx, sessionID, nil)
+}
+
+// StartProviderSession 按指定 provider 快照启动会话，不修改全局 active provider。
+func (a *Agent) StartProviderSession(ctx context.Context, sessionID, provider string) (core.AgentSession, error) {
+	return a.startSession(ctx, sessionID, &provider)
+}
+
+func (a *Agent) startSession(ctx context.Context, sessionID string, providerName *string) (core.AgentSession, error) {
 	a.mu.RLock()
 	model := a.model
 	mode := a.mode
 	workDir := a.workDir
 	cmd := a.cmd
 	extraArgs := append([]string{}, a.cliExtraArgs...)
-	extraEnv := append([]string(nil), a.configEnv...)
-	extraEnv = append(extraEnv, a.providerEnvLocked()...)
-	extraEnv = append(extraEnv, a.sessionEnv...)
-	provider := a.providerConfigLocked()
-	if a.activeIdx >= 0 && a.activeIdx < len(a.providers) {
-		if m := a.providers[a.activeIdx].Model; m != "" {
-			model = m
+	idx := a.activeIdx
+	if providerName != nil {
+		idx = a.providerIndexLocked(*providerName)
+		if idx < 0 {
+			a.mu.RUnlock()
+			return nil, fmt.Errorf("copilot: provider %q not found", *providerName)
 		}
 	}
+	extraEnv := append([]string(nil), a.configEnv...)
+	var provider *copilotWireProviderConfig
+	if idx >= 0 && idx < len(a.providers) {
+		p := a.providers[idx]
+		extraEnv = append(extraEnv, a.providerEnvForLocked(p)...)
+		provider = a.providerConfigFor(p)
+		if p.Model != "" {
+			model = p.Model
+		}
+	}
+	extraEnv = append(extraEnv, a.sessionEnv...)
 	a.mu.RUnlock()
 
 	return newCopilotSession(ctx, workDir, cmd, extraArgs, model, mode, sessionID, extraEnv, provider)
@@ -476,7 +495,10 @@ func (a *Agent) providerEnvLocked() []string {
 	if a.activeIdx < 0 || a.activeIdx >= len(a.providers) {
 		return nil
 	}
-	p := a.providers[a.activeIdx]
+	return a.providerEnvForLocked(a.providers[a.activeIdx])
+}
+
+func (a *Agent) providerEnvForLocked(p core.ProviderConfig) []string {
 	var env []string
 	if p.BaseURL != "" {
 		env = append(env, "COPILOT_PROVIDER_BASE_URL="+p.BaseURL)
@@ -511,7 +533,10 @@ func (a *Agent) providerConfigLocked() *copilotWireProviderConfig {
 	if a.activeIdx < 0 || a.activeIdx >= len(a.providers) {
 		return nil
 	}
-	p := a.providers[a.activeIdx]
+	return a.providerConfigFor(a.providers[a.activeIdx])
+}
+
+func (a *Agent) providerConfigFor(p core.ProviderConfig) *copilotWireProviderConfig {
 	if p.BaseURL == "" {
 		return nil
 	}
@@ -535,6 +560,21 @@ func (a *Agent) providerConfigLocked() *copilotWireProviderConfig {
 	return provider
 }
 
+func (a *Agent) providerIndexLocked(name string) int {
+	for i, p := range a.providers {
+		if p.Name == name {
+			return i
+		}
+	}
+	return -1
+}
+
+// ValidateThreadProvider 会话由 Copilot CLI 本地保存，按会话 ID 恢复即可切换端点。
+func (a *Agent) ValidateThreadProvider(string, core.ProviderConfig) error { return nil }
+
+// AllowThreadResumeFallback 跨 provider 续接失败时回退到新会话。
+func (a *Agent) AllowThreadResumeFallback() bool { return true }
+
 // Compile-time interface assertions.
 var (
 	_ core.Agent                           = (*Agent)(nil)
@@ -544,4 +584,5 @@ var (
 	_ core.HistoryProvider                 = (*Agent)(nil)
 	_ core.ContextCompressor               = (*Agent)(nil)
 	_ core.ProviderSwitcher                = (*Agent)(nil)
+	_ core.ThreadProviderSwitcher          = (*Agent)(nil)
 )

@@ -285,6 +285,10 @@ func (a *Agent) AvailableReasoningEfforts() []string {
 	return []string{"off", "minimal", "low", "medium", "high", "xhigh"}
 }
 
+// ReasoningEffortPreservesSession 推理强度在进程启动时通过 --thinking 生效，
+// 重启时可沿用原会话 ID 恢复历史。
+func (a *Agent) ReasoningEffortPreservesSession() bool { return true }
+
 // ── WorkDirSwitcher ───────────────────────────────────────────
 
 func (a *Agent) SetWorkDir(dir string) {

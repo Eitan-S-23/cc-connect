@@ -142,8 +142,63 @@ func (e *Engine) removeProvider(sw ProviderSwitcher, name string, remaining []Pr
 			return err
 		}
 	}
+	previous := ""
+	if active := sw.GetActiveProvider(); active != nil {
+		previous = active.Name
+	}
 	sw.SetProviders(remaining)
+	// SetProviders 只替换列表，activeIdx 仍指向旧下标；删除前面的 provider 后
+	// 会静默切到另一个 provider，因此这里按名称重新绑定或回退。
+	switch {
+	case previous != "" && previous != name:
+		if !sw.SetActiveProvider(previous) {
+			sw.SetActiveProvider(fallbackProviderName(remaining))
+		}
+	case len(remaining) > 0:
+		sw.SetActiveProvider(remaining[0].Name)
+	default:
+		sw.SetActiveProvider("")
+	}
+	e.clearRemovedProviderSessions(name)
 	return nil
+}
+
+func fallbackProviderName(providers []ProviderConfig) string {
+	if len(providers) == 0 {
+		return ""
+	}
+	return providers[0].Name
+}
+
+// clearRemovedProviderSessions 解除会话对被删除 provider 的固定，避免后续
+// 恢复时引用已不存在的 provider 而失败；会话 ID 与本地历史保留。
+func (e *Engine) clearRemovedProviderSessions(name string) {
+	if name == "" {
+		return
+	}
+	clear := func(sessions *SessionManager) {
+		if sessions == nil {
+			return
+		}
+		changed := false
+		for _, s := range sessions.AllSessions() {
+			if s.GetActiveProvider() == name {
+				s.SetActiveProvider("")
+				changed = true
+			}
+		}
+		if changed {
+			sessions.Save()
+		}
+	}
+	clear(e.sessions)
+	if e.workspacePool != nil {
+		for _, ws := range e.workspacePool.All() {
+			ws.mu.Lock()
+			clear(ws.sessions)
+			ws.mu.Unlock()
+		}
+	}
 }
 
 func (e *Engine) changeTTSMode(mode string) error {

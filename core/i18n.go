@@ -440,6 +440,8 @@ const (
 	MsgModelNotSupported           MsgKey = "model_not_supported"
 	MsgReasoningCurrent            MsgKey = "reasoning_current"
 	MsgReasoningChanged            MsgKey = "reasoning_changed"
+	MsgReasoningSessionKept        MsgKey = "reasoning_session_kept"
+	MsgReasoningChangeQueued       MsgKey = "reasoning_change_queued"
 	MsgReasoningNextTurn           MsgKey = "reasoning_next_turn"
 	MsgReasoningDiscoveryFailed    MsgKey = "reasoning_discovery_failed"
 	MsgReasoningFixedModel         MsgKey = "reasoning_fixed_model"
@@ -3758,6 +3760,20 @@ var messages = map[MsgKey]map[Language]string{
 		LangTraditionalChinese: "推理強度已設為 `%s`，下一輪生效，不影響目前回覆或會話。",
 		LangJapanese:           "推論強度を `%s` に設定しました。次のターンから適用され、現在の応答と会話は変わりません。",
 		LangSpanish:            "Esfuerzo de razonamiento fijado en `%s` para el próximo turno. El turno actual y la conversación no cambian.",
+	},
+	MsgReasoningSessionKept: {
+		LangEnglish:            "Reasoning effort switched to `%s`. This session and future sessions will use it.",
+		LangChinese:            "推理强度已切换为 `%s`，当前会话与后续会话均使用此设置。",
+		LangTraditionalChinese: "推理強度已切換為 `%s`，目前會話與後續會話均使用此設定。",
+		LangJapanese:           "推論強度を `%s` に切り替えました。このセッションと今後のセッションで使用されます。",
+		LangSpanish:            "Esfuerzo de razonamiento cambiado a `%s`. Esta sesión y las futuras usarán esta configuración.",
+	},
+	MsgReasoningChangeQueued: {
+		LangEnglish:            "Reasoning effort switched to `%s`. A reply is still in progress; the new setting takes effect once it finishes.",
+		LangChinese:            "推理强度已切换为 `%s`。当前回复仍在进行中，新设置将在其完成后生效。",
+		LangTraditionalChinese: "推理強度已切換為 `%s`。目前回覆仍在進行中，新設定將在其完成後生效。",
+		LangJapanese:           "推論強度を `%s` に切り替えました。現在の応答が進行中のため、完了後に新しい設定が適用されます。",
+		LangSpanish:            "Esfuerzo de razonamiento cambiado a `%s`. Hay una respuesta en curso; la nueva configuración se aplicará cuando termine.",
 	},
 	MsgReasoningDiscoveryFailed: {
 		LangEnglish:            "Could not verify reasoning levels for the active model. The previous setting is unchanged.",

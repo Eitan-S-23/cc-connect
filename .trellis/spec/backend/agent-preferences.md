@@ -63,7 +63,13 @@ Storage is the existing `<data_dir>/projects/<sanitized-project>.state.json`:
   Codex exec and app-server sample the owning agent's latest persisted selection
   when starting the next turn; steering an active turn retains its original
   effort. Session/footer getters report the sampled turn effort, not a later
-  pending selection. Other adapters keep their existing capability behavior.
+  pending selection.
+- 推理强度在进程启动时生效、但重启后可沿用原会话的适配器（Claude Code、Pi）
+  实现 `SessionPreservingReasoningEffort` 并返回 true：引擎保留会话 ID 与历史，
+  取消自动重试，并在空闲时重启进程让新强度生效；若当前轮次仍在进行，则标记
+  `restartAfterTurn` 延迟到回复结束后重启，不打断当前回复。用户可见提示区分
+  “已切换并保留会话”和“回复结束后生效”两种状态。未实现该接口的适配器保持
+  原有的会话重置行为。
   Mode updates a capable live session without closing it; card mode fallback
   retains its existing session reset behavior.
 - A nil store remains memory-only for embedded engines/tests. Normal CLI
@@ -93,6 +99,8 @@ Storage is the existing `<data_dir>/projects/<sanitized-project>.state.json`:
 | Codex reasoning command/card selection | Preserve conversation/history; apply effort on next turn |
 | Repeated Codex reasoning selection | No new thread or history reset |
 | Codex turn already running | No interrupt; steering retains current-turn effort |
+| Claude Code / Pi reasoning selection while idle | Keep session ID/history; restart process with new effort |
+| Claude Code / Pi reasoning selection during a reply | Keep session and active turn; restart after reply finishes |
 
 ## 5. Good / Base / Bad Cases
 

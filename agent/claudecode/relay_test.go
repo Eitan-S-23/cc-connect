@@ -43,7 +43,7 @@ func TestRelayClaudeFullAccessUsesIndependentAdapter(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := clone.(*Agent)
-	if b == a || b.mode != "plan" || a.mode != "plan" || b.providerProxy != nil {
+	if b == a || b.mode != "plan" || a.mode != "plan" || len(b.providerProxies) != 0 {
 		t.Fatal("daily execution state reused")
 	}
 	b.providers[0].Env["X"] = "changed"

@@ -105,6 +105,20 @@ func (e *Engine) afterReasoningChange(agent Agent, sessions *SessionManager, int
 	if live, ok := agent.(PerTurnReasoningEffort); ok && live.ReasoningEffortAppliesPerTurn() {
 		return MsgReasoningNextTurn
 	}
+	if keep, ok := agent.(SessionPreservingReasoningEffort); ok && keep.ReasoningEffortPreservesSession() {
+		// 推理强度在下次进程启动时生效：保留会话 ID 与历史，仅重启进程；
+		// 当前轮次进行中时延迟到回复结束后再重启，避免打断回复。
+		e.cancelAutoRetry(sessionKey)
+		deferred := e.deferRestartIfTurnInFlight(interactiveKey)
+		if !deferred {
+			e.cleanupInteractiveState(interactiveKey)
+		}
+		sessions.Save()
+		if deferred {
+			return MsgReasoningChangeQueued
+		}
+		return MsgReasoningSessionKept
+	}
 	e.cancelAutoRetry(sessionKey)
 	e.cleanupInteractiveState(interactiveKey)
 	s := sessions.GetOrCreateActive(sessionKey)

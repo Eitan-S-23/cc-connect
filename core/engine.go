@@ -4746,7 +4746,10 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 	if !pinned {
 		restoreActiveProviderFromSession(agent, session)
 	}
-	preserveConversation = preserveConversation || pinned
+	// 只有无法在切换前校验续接的严格适配器（Codex）才在恢复失败时保留
+	// fail-closed 语义；其余线程 provider 适配器允许回退到新会话。
+	strictPinned := pinned && !threadResumeFallbackAllowed(agent)
+	preserveConversation = preserveConversation || strictPinned
 	if e.managedSkills != nil && !strings.HasPrefix(sessionKey, "relay-execution:") {
 		e.managedSkills.ensure(agent, session.GetActiveProvider(), false)
 	}
@@ -4797,7 +4800,7 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 			return failResume("resume_backend_failed")
 		}
 		// If resume/continue failed, try a fresh session as fallback.
-		if !pinned && startSessionID != "" && (!errors.Is(err, ErrSessionResumeUnsafe) || session.hasRecoveryContext()) && (!session.wasRecovered() || session.hasRecoveryContext()) {
+		if !strictPinned && startSessionID != "" && (!errors.Is(err, ErrSessionResumeUnsafe) || session.hasRecoveryContext()) && (!session.wasRecovered() || session.hasRecoveryContext()) {
 			slog.Error("session resume failed, falling back to fresh session",
 				"session_key", sessionKey, "failed_session_id", startSessionID,
 				"error", err, "elapsed", startElapsed)
@@ -17391,7 +17394,8 @@ func (e *Engine) HandleRelay(ctx context.Context, fromProject, sourceSessionKey,
 		// permanently broken by a corrupted/stale session ID.
 		_, pinned := agent.(ThreadProviderSwitcher)
 		pinned = pinned && session.GetActiveProvider() != ""
-		if !pinned && session.GetAgentSessionID() != "" && (!errors.Is(err, ErrSessionResumeUnsafe) || session.hasRecoveryContext()) && (!session.wasRecovered() || session.hasRecoveryContext()) {
+		strictPinned := pinned && !threadResumeFallbackAllowed(agent)
+		if !strictPinned && session.GetAgentSessionID() != "" && (!errors.Is(err, ErrSessionResumeUnsafe) || session.hasRecoveryContext()) && (!session.wasRecovered() || session.hasRecoveryContext()) {
 			slog.Warn("relay: session resume failed, trying fresh session",
 				"relay_key", relaySessionKey, "error", err)
 			session.SetAgentSessionID("", agent.Name())

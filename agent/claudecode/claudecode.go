@@ -63,9 +63,10 @@ type Agent struct {
 	// callers that pre-date the language option.
 	lang core.Language
 
-	providerProxy  *core.ProviderProxy // local proxy for third-party providers
-	proxyLocalURL  string              // local URL of the proxy
-	platformPrompt string              // platform-specific formatting instructions
+	// 按 provider 快照缓存本地代理：不同会话可能固定在不同 provider 上，
+	// 切换 active provider 不能关闭其他会话正在使用的代理。
+	providerProxies map[string]providerProxyEntry
+	platformPrompt  string // platform-specific formatting instructions
 
 	// ccDataDir is injected by the cc-connect host (see buildAgentOptions
 	// in cmd/cc-connect/main.go). It locates the global directory where
@@ -512,6 +513,15 @@ func validateSessionIDInProject(homeDir, workDir, sessionID string) bool {
 
 // StartSession creates a persistent interactive Claude Code session.
 func (a *Agent) StartSession(ctx context.Context, sessionID string) (core.AgentSession, error) {
+	return a.startSession(ctx, sessionID, nil)
+}
+
+// StartProviderSession 按指定 provider 快照启动会话，不修改全局 active provider。
+func (a *Agent) StartProviderSession(ctx context.Context, sessionID, provider string) (core.AgentSession, error) {
+	return a.startSession(ctx, sessionID, &provider)
+}
+
+func (a *Agent) startSession(ctx context.Context, sessionID string, providerName *string) (core.AgentSession, error) {
 	a.mu.Lock()
 	tools := make([]string, len(a.allowedTools))
 	copy(tools, a.allowedTools)
@@ -524,14 +534,27 @@ func (a *Agent) StartSession(ctx context.Context, sessionID string) (core.AgentS
 	mode := a.mode
 	pluginDirs := make([]string, len(a.pluginDirs))
 	copy(pluginDirs, a.pluginDirs)
-	extraEnv := a.runtimeEnvLocked()
 
 	activeIdx := a.activeIdx
+	var provider *core.ProviderConfig
+	if providerName != nil {
+		idx := a.providerIndexLocked(*providerName)
+		if idx < 0 {
+			a.mu.Unlock()
+			return nil, fmt.Errorf("claudecode: provider %q not found", *providerName)
+		}
+		p := a.providers[idx]
+		provider = &p
+	} else if activeIdx >= 0 && activeIdx < len(a.providers) {
+		p := a.providers[activeIdx]
+		provider = &p
+	}
+	extraEnv := a.runtimeEnvForLocked(provider)
 	var activeProviderName string
-	if activeIdx >= 0 && activeIdx < len(a.providers) {
-		activeProviderName = a.providers[activeIdx].Name
-		if m := a.providers[activeIdx].Model; m != "" {
-			model = m
+	if provider != nil {
+		activeProviderName = provider.Name
+		if provider.Model != "" {
+			model = provider.Model
 		}
 	}
 	slog.Debug("claudecode: StartSession provider state",
@@ -793,7 +816,7 @@ func (a *Agent) Stop() error {
 	if a.relayClone {
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		a.stopProviderProxyLocked()
+		a.closeProviderProxiesLocked()
 	}
 	return nil
 }
@@ -1137,12 +1160,12 @@ func (a *Agent) SetProviders(providers []core.ProviderConfig) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.providers = providers
+	a.pruneProviderProxiesLocked()
 }
 
 func (a *Agent) SetActiveProvider(name string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.stopProviderProxyLocked()
 	if name == "" {
 		a.activeIdx = -1
 		slog.Info("claudecode: provider cleared")
@@ -1176,7 +1199,25 @@ func (a *Agent) ListProviders() []core.ProviderConfig {
 	return result
 }
 
+type providerProxyEntry struct {
+	proxy    *core.ProviderProxy
+	localURL string
+}
+
+func providerProxyKey(targetURL, thinking string) string {
+	return targetURL + "\x00" + thinking
+}
+
 // providerEnvLocked returns env vars for the active provider. Caller must hold mu.
+func (a *Agent) providerEnvLocked() []string {
+	if a.activeIdx < 0 || a.activeIdx >= len(a.providers) {
+		return nil
+	}
+	p := a.providers[a.activeIdx]
+	return a.providerEnvForLocked(&p)
+}
+
+// providerEnvForLocked returns env vars for a provider snapshot. Caller must hold mu.
 //
 // When a custom base_url is configured:
 //  1. We use ANTHROPIC_AUTH_TOKEN (Bearer) instead of ANTHROPIC_API_KEY
@@ -1189,25 +1230,24 @@ func (a *Agent) ListProviders() []core.ProviderConfig {
 // For env-only providers (Bedrock, Vertex, Foundry) that don't set base_url
 // but use CLAUDE_CODE_USE_BEDROCK/VERTEX/FOUNDRY env vars, the thinking
 // rewrite proxy routes via ANTHROPIC_*_BASE_URL override env vars.
-func (a *Agent) providerEnvLocked() []string {
-	if a.activeIdx < 0 || a.activeIdx >= len(a.providers) {
-		a.stopProviderProxyLocked()
+func (a *Agent) providerEnvForLocked(provider *core.ProviderConfig) []string {
+	if provider == nil {
 		return nil
 	}
-	p := a.providers[a.activeIdx]
+	p := *provider
 	var env []string
 
 	if p.BaseURL != "" {
 		if p.Thinking != "" {
-			if err := a.ensureProviderProxyLocked(p.BaseURL, p.Thinking); err != nil {
+			localURL, err := a.ensureProviderProxyLocked(p.BaseURL, p.Thinking)
+			if err != nil {
 				slog.Error("providerproxy: failed to start", "error", err)
 				env = append(env, "ANTHROPIC_BASE_URL="+p.BaseURL)
 			} else {
-				env = append(env, "ANTHROPIC_BASE_URL="+a.proxyLocalURL)
+				env = append(env, "ANTHROPIC_BASE_URL="+localURL)
 				env = append(env, "NO_PROXY=127.0.0.1")
 			}
 		} else {
-			a.stopProviderProxyLocked()
 			env = append(env, "ANTHROPIC_BASE_URL="+p.BaseURL)
 		}
 		if p.APIKey != "" {
@@ -1224,25 +1264,19 @@ func (a *Agent) providerEnvLocked() []string {
 			if providerType != "" {
 				targetURL := getDefaultEndpointForProviderType(providerType)
 				if targetURL != "" {
-					if err := a.ensureProviderProxyLocked(targetURL, p.Thinking); err != nil {
+					localURL, err := a.ensureProviderProxyLocked(targetURL, p.Thinking)
+					if err != nil {
 						slog.Error("providerproxy: failed to start for "+providerType, "error", err)
-						a.stopProviderProxyLocked()
 					} else {
 						// Route the provider-specific requests through our proxy.
 						baseURLEnvVar := getBaseURLEnvVarForProviderType(providerType)
-						env = append(env, baseURLEnvVar+"="+a.proxyLocalURL)
+						env = append(env, baseURLEnvVar+"="+localURL)
 						env = append(env, "NO_PROXY=127.0.0.1")
 						slog.Info("claudecode: thinking rewrite proxy enabled for "+providerType,
-							"target", targetURL, "local", a.proxyLocalURL, "thinking", p.Thinking)
+							"target", targetURL, "local", localURL, "thinking", p.Thinking)
 					}
-				} else {
-					a.stopProviderProxyLocked()
 				}
-			} else {
-				a.stopProviderProxyLocked()
 			}
-		} else {
-			a.stopProviderProxyLocked()
 		}
 		if p.APIKey != "" {
 			env = append(env, "ANTHROPIC_API_KEY="+p.APIKey)
@@ -1260,11 +1294,20 @@ func (a *Agent) providerEnvLocked() []string {
 }
 
 func (a *Agent) runtimeEnvLocked() []string {
+	var provider *core.ProviderConfig
+	if a.activeIdx >= 0 && a.activeIdx < len(a.providers) {
+		p := a.providers[a.activeIdx]
+		provider = &p
+	}
+	return a.runtimeEnvForLocked(provider)
+}
+
+func (a *Agent) runtimeEnvForLocked(provider *core.ProviderConfig) []string {
 	// configEnv (from config.toml [env]) is lower priority than provider keys or
 	// session-injected vars, but must survive SetSessionEnv calls (which only
 	// overwrite sessionEnv). Prepend it so later entries win on conflict.
 	env := append([]string(nil), a.configEnv...)
-	env = append(env, a.providerEnvLocked()...)
+	env = append(env, a.providerEnvForLocked(provider)...)
 	env = append(env, a.sessionEnv...)
 
 	if a.routerURL != "" {
@@ -1302,27 +1345,75 @@ func claudeEnvManagesProviderRouting(env []string) bool {
 	return false
 }
 
-func (a *Agent) ensureProviderProxyLocked(targetURL, thinkingOverride string) error {
-	if a.providerProxy != nil && a.proxyLocalURL != "" {
-		return nil
+func (a *Agent) ensureProviderProxyLocked(targetURL, thinkingOverride string) (string, error) {
+	key := providerProxyKey(targetURL, thinkingOverride)
+	if entry, ok := a.providerProxies[key]; ok && entry.localURL != "" {
+		return entry.localURL, nil
 	}
-	a.stopProviderProxyLocked()
 	proxy, localURL, err := core.NewProviderProxy(targetURL, thinkingOverride)
 	if err != nil {
-		return err
+		return "", err
 	}
-	a.providerProxy = proxy
-	a.proxyLocalURL = localURL
-	return nil
+	if a.providerProxies == nil {
+		a.providerProxies = make(map[string]providerProxyEntry)
+	}
+	a.providerProxies[key] = providerProxyEntry{proxy: proxy, localURL: localURL}
+	return localURL, nil
 }
 
-func (a *Agent) stopProviderProxyLocked() {
-	if a.providerProxy != nil {
-		a.providerProxy.Close()
-		a.providerProxy = nil
-		a.proxyLocalURL = ""
+// pruneProviderProxiesLocked 关闭已不对应任何 provider 配置的代理。
+func (a *Agent) pruneProviderProxiesLocked() {
+	if len(a.providerProxies) == 0 {
+		return
+	}
+	needed := make(map[string]bool)
+	for _, p := range a.providers {
+		if p.Thinking == "" {
+			continue
+		}
+		if p.BaseURL != "" {
+			needed[providerProxyKey(p.BaseURL, p.Thinking)] = true
+			continue
+		}
+		if providerType := detectEnvOnlyProviderType(p.Env); providerType != "" {
+			if targetURL := getDefaultEndpointForProviderType(providerType); targetURL != "" {
+				needed[providerProxyKey(targetURL, p.Thinking)] = true
+			}
+		}
+	}
+	for key, entry := range a.providerProxies {
+		if !needed[key] {
+			entry.proxy.Close()
+			delete(a.providerProxies, key)
+		}
 	}
 }
+
+func (a *Agent) closeProviderProxiesLocked() {
+	for key, entry := range a.providerProxies {
+		entry.proxy.Close()
+		delete(a.providerProxies, key)
+	}
+}
+
+func (a *Agent) providerIndexLocked(name string) int {
+	for i, p := range a.providers {
+		if p.Name == name {
+			return i
+		}
+	}
+	return -1
+}
+
+// ValidateThreadProvider 会话由 Claude Code 本地保存，按会话 ID 恢复即可切换端点。
+func (a *Agent) ValidateThreadProvider(string, core.ProviderConfig) error { return nil }
+
+// AllowThreadResumeFallback 跨 provider 续接失败时回退到新会话。
+func (a *Agent) AllowThreadResumeFallback() bool { return true }
+
+// ReasoningEffortPreservesSession 推理强度在进程启动时通过 --effort 生效，
+// 重启时可沿用原会话 ID 恢复历史。
+func (a *Agent) ReasoningEffortPreservesSession() bool { return true }
 
 // detectEnvOnlyProviderType checks if the provider uses Bedrock, Vertex, or Foundry
 // via environment variables (without base_url). Returns "bedrock", "vertex", "foundry",
