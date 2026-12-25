@@ -240,6 +240,7 @@ const (
 	MsgErrorFreshNext            MsgKey = "error_fresh_next"
 	MsgHandoff                   MsgKey = "handoff"
 	MsgHandoffUsage              MsgKey = "handoff_usage"
+	MsgHandoffSetup              MsgKey = "handoff_setup"
 	MsgHandoffUnavailable        MsgKey = "handoff_unavailable"
 	MsgHandoffInvite             MsgKey = "handoff_invite"
 	MsgHandoffSent               MsgKey = "handoff_sent"
@@ -1465,6 +1466,13 @@ var messages = map[MsgKey]map[Language]string{
 		LangTraditionalChinese: "/handoff <專案名> [列表序號] 轉交已記錄的聊天文字，預設目前會話。對方需在私聊中確認。可用專案：%s",
 		LangJapanese:           "/handoff <プロジェクト> [一覧番号] で会話の記録を送信します。受信側の個別チャットで承認が必要です。候補：%s",
 		LangSpanish:            "/handoff <proyecto> [número de lista] ofrece una copia del chat registrado. El destinatario debe aceptar en privado. Proyectos: %s",
+	},
+	MsgHandoffSetup: {
+		LangEnglish:            "To set up handoff:\n1. An admin sends `/relay on`.\n2. In the target project's private chat, send `/bind here`.\n3. In this source project's private chat, send `/bind <target project>`. Then use `/handoff` to choose a target.",
+		LangChinese:            "配置会话转交：\n1. 管理员发送 `/relay on`。\n2. 在目标项目的私聊中发送 `/bind here`。\n3. 在当前来源项目（如 Codex）的私聊中发送 `/bind <目标项目名>`。完成后再发送 `/handoff` 选择目标。",
+		LangTraditionalChinese: "設定會話轉交：\n1. 管理員傳送 `/relay on`。\n2. 在目標專案的私聊中傳送 `/bind here`。\n3. 在目前來源專案的私聊中傳送 `/bind <目標專案名>`。完成後再傳送 `/handoff` 選擇目標。",
+		LangJapanese:           "引き継ぎの設定:\n1. 管理者が `/relay on` を送信します。\n2. 受信先プロジェクトの個別チャットで `/bind here` を送信します。\n3. 送信元プロジェクトの個別チャットで `/bind <受信先プロジェクト>` を送信します。その後 `/handoff` で選択します。",
+		LangSpanish:            "Configura la transferencia:\n1. Un administrador envía `/relay on`.\n2. En el chat privado del proyecto receptor, envía `/bind here`.\n3. En el chat privado del proyecto de origen, envía `/bind <proyecto receptor>`. Después usa `/handoff` para elegir el destino.",
 	},
 	MsgHandoffUnavailable: {
 		LangEnglish:            "Handoff unavailable. Check /relay, the private /bind route, permissions and the invitation. Request a new invitation if needed.",

@@ -45,6 +45,35 @@ func inviteHandoff(t *testing.T, f *liveFixture, command string) string {
 	return "/handoff accept " + strings.TrimSpace(code)
 }
 
+func TestHandoffCardShowsSetupOrBoundTargets(t *testing.T) {
+	f, _, _ := handoffFixture(t)
+	setup := f.a.handoffCard(f.pa, nil)
+	if setup.Header == nil || setup.Header.Title != f.a.i18n.T(MsgHandoff) {
+		t.Fatal("handoff setup card is missing its title")
+	}
+	setupText := setup.RenderText()
+	if !strings.Contains(setupText, "/relay on") || !strings.Contains(setupText, "/bind here") || !strings.Contains(setupText, "/bind <") {
+		t.Fatalf("handoff setup card is missing setup steps: %q", setupText)
+	}
+
+	card := f.a.handoffCard(f.pa, []string{"codex"})
+	found := false
+	for _, element := range card.Elements {
+		actions, ok := element.(CardActions)
+		if !ok {
+			continue
+		}
+		for _, button := range actions.Buttons {
+			if button.Text == "codex" && button.Value == "cmd:/handoff codex" {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatal("handoff card is missing a target action")
+	}
+}
+
 func runSessionHandoffJourney(t *testing.T) {
 	f, source, prior := handoffFixture(t)
 	f.command(f.a, f.pa, "a-chat", "/handoff")

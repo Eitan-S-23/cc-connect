@@ -61,10 +61,29 @@ func (e *Engine) handoffTurnAllowed(p Platform, msg *Message, s *Session) bool {
 	return user == "" || (msg.UserID == user && privateHandoffMessage(p, msg) && e.allowsHandoff(user))
 }
 
+func (e *Engine) handoffCard(p Platform, targets []string) *Card {
+	var body string
+	if len(targets) == 0 {
+		body = e.i18n.T(MsgHandoffSetup)
+	} else {
+		body = e.i18n.Tf(MsgHandoffUsage, strings.Join(targets, ", "))
+	}
+	card := NewCard().Title(e.i18n.T(MsgHandoff), "orange").Markdown(body)
+	if len(targets) == 0 {
+		return card.Build()
+	}
+	// 统一走 cmd: 派发：卡片动作层没有 /handoff 处理器，且私聊判定依赖
+	// cmd: 路径构造的 ReplyCtx。
+	for _, target := range targets {
+		card.ButtonsEqual(DefaultBtn(target, "cmd:/handoff "+target))
+	}
+	return card.Build()
+}
+
 func (e *Engine) cmdHandoff(p Platform, msg *Message, args []string) {
 	rm := e.relayManager
-	if rm == nil || !rm.LiveEnabled() {
-		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgHandoffUnavailable))
+	if rm == nil {
+		e.replyWithCard(p, msg.ReplyCtx, e.handoffCard(p, nil))
 		return
 	}
 	if !privateHandoffMessage(p, msg) {
@@ -72,7 +91,11 @@ func (e *Engine) cmdHandoff(p Platform, msg *Message, args []string) {
 		return
 	}
 	if !e.allowsHandoff(msg.UserID) {
-		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgHandoffUnavailable))
+		e.replyWithCard(p, msg.ReplyCtx, e.handoffCard(p, nil))
+		return
+	}
+	if !rm.LiveEnabled() {
+		e.replyWithCard(p, msg.ReplyCtx, e.handoffCard(p, nil))
 		return
 	}
 	actor := relayInbox{p.Name(), msg.SessionKey, msg.UserID}
@@ -87,7 +110,7 @@ func (e *Engine) cmdHandoff(p Platform, msg *Message, args []string) {
 		}
 		rm.mu.RUnlock()
 		sort.Strings(targets)
-		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgHandoffUsage, strings.Join(targets, ", ")))
+		e.replyWithCard(p, msg.ReplyCtx, e.handoffCard(p, targets))
 		return
 	}
 	agent, sm, key, workspace, err := e.commandContextWithWorkspace(p, msg)
