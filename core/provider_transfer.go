@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"time"
@@ -231,27 +232,42 @@ func (e *Engine) cmdProviderImport(p Platform, msg *Message, args ...string) {
 
 // Refresh adapters and retire processes holding old credentials only after the
 // complete configuration has been saved. Local conversation history is retained.
+// Implementations of ThreadProviderSwitcher keep the backend thread whenever
+// they can validate it against the replacement snapshot.
 func (e *Engine) publishReplacedProviders(result *ProviderImportResult) {
-	names := make(map[string]bool, len(result.Providers))
+	providersByName := make(map[string]ProviderConfig, len(result.Providers))
 	for _, provider := range result.Providers {
-		names[provider.Name] = true
+		providersByName[provider.Name] = provider
+	}
+	names := make(map[string]bool, len(providersByName))
+	for name := range providersByName {
+		names[name] = true
 	}
 	fallback := ""
 	if len(result.Providers) > 0 {
 		fallback = result.Providers[0].Name
 	}
-	var refresh []*SessionManager
+	type replacedScope struct {
+		agent     Agent
+		sessions  *SessionManager
+		oldActive string
+	}
+	var refresh []replacedScope
 	apply := func(agent Agent, sessions *SessionManager) {
-		selected := fallback
+		oldActive := ""
 		if sw, ok := agent.(ProviderSwitcher); ok {
-			if active := sw.GetActiveProvider(); active != nil && names[active.Name] {
-				selected = active.Name
+			selected := fallback
+			if active := sw.GetActiveProvider(); active != nil {
+				oldActive = active.Name
+				if names[active.Name] {
+					selected = active.Name
+				}
 			}
 			sw.SetProviders(append([]ProviderConfig(nil), result.Providers...))
 			sw.SetActiveProvider(selected)
 		}
 		if sessions != nil {
-			refresh = append(refresh, sessions)
+			refresh = append(refresh, replacedScope{agent: agent, sessions: sessions, oldActive: oldActive})
 		}
 	}
 	apply(e.agent, e.sessions)
@@ -272,14 +288,26 @@ func (e *Engine) publishReplacedProviders(result *ProviderImportResult) {
 	for key, state := range states {
 		e.cleanupInteractiveState(key, state)
 	}
-	for _, sessions := range refresh {
-		for _, session := range sessions.AllSessions() {
-			session.SetAgentSessionID("", "")
-			if !names[session.GetActiveProvider()] {
+	for _, sc := range refresh {
+		for _, session := range sc.sessions.AllSessions() {
+			oldSID := session.GetAgentSessionID()
+			ap := session.GetActiveProvider()
+			providerName := ap
+			if providerName == "" {
+				providerName = sc.oldActive
+			}
+			if !names[ap] {
 				session.SetActiveProvider(fallback)
+				providerName = fallback
+			}
+			if oldSID != "" {
+				if target, ok := providersByName[providerName]; !ok || !providerThreadKept(sc.agent, oldSID, target) {
+					session.SetAgentSessionID("", "")
+					slog.Info("provider replace: cleared agent session thread", "project", e.name, "session", session.ID, "provider", providerName)
+				}
 			}
 		}
-		sessions.Save()
+		sc.sessions.Save()
 	}
 }
 

@@ -701,6 +701,26 @@ func (a *stubProviderAgent) SetActiveProvider(name string) bool {
 	return false
 }
 
+// stubThreadProviderAgent 模拟实现 ThreadProviderSwitcher 的适配器：
+// 默认可跨 provider 快照续接线程，也可注入校验失败以覆盖 fail-closed 分支。
+type stubThreadProviderAgent struct {
+	stubProviderAgent
+	validate func(thread string, provider ProviderConfig) error
+}
+
+func (a *stubThreadProviderAgent) ValidateThreadProvider(thread string, provider ProviderConfig) error {
+	if a.validate != nil {
+		return a.validate(thread, provider)
+	}
+	return nil
+}
+
+func (a *stubThreadProviderAgent) StartProviderSession(context.Context, string, string) (AgentSession, error) {
+	return nil, errors.New("not used in provider publish tests")
+}
+
+var _ ThreadProviderSwitcher = (*stubThreadProviderAgent)(nil)
+
 type stubUsageAgent struct {
 	stubAgent
 	report *UsageReport

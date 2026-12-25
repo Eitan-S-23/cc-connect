@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
-	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -954,7 +953,7 @@ func (e *Engine) renderProviderManageDeleteConfirmForm(id string, snap *Provider
 }
 
 type providerManageScopeState struct {
-	keepThreadFor string
+	agent         Agent
 	oldActive     string
 	workspaceDir  string
 	sessions      *SessionManager
@@ -1065,7 +1064,9 @@ func (idx *providerManageRetireIndex) shouldCleanupInteractive(key string, state
 // all workspaces after atomic config persistence succeeds. Only sessions, live
 // interactive processes, and auto-retry runs actually using an edited or deleted
 // provider are retired/reset; unrelated workspaces and providers continue undisturbed.
-// Local conversation history is always preserved.
+// Local conversation history is always preserved. Implementations of
+// ThreadProviderSwitcher keep the backend thread whenever they can validate it
+// against the updated provider snapshot; all other adapters clear the thread ID.
 func (e *Engine) publishManagedProviders(result *ProviderManageResult, affected []string) bool {
 	names := make(map[string]bool, len(result.Providers))
 	for _, provider := range result.Providers {
@@ -1101,10 +1102,6 @@ func (e *Engine) publishManagedProviders(result *ProviderManageResult, affected 
 	var scopes []providerManageScopeState
 	applyAgent := func(workspaceDir string, agent Agent, sessions *SessionManager) {
 		oldActiveName := ""
-		keepThreadFor := ""
-		if pinned, ok := agent.(ThreadProviderSwitcher); ok && result.EditedName != "" && len(result.Deleted) == 0 {
-			keepThreadFor = rotatedProvider(pinned.ListProviders(), result)
-		}
 		agentAffected := false
 		agentGone := false
 		if sw, ok := agent.(ProviderSwitcher); ok {
@@ -1139,7 +1136,7 @@ func (e *Engine) publishManagedProviders(result *ProviderManageResult, affected 
 			}
 		}
 		scopes = append(scopes, providerManageScopeState{
-			keepThreadFor: keepThreadFor,
+			agent:         agent,
 			oldActive:     oldActiveName,
 			workspaceDir:  workspaceDir,
 			sessions:      sessions,
@@ -1158,6 +1155,10 @@ func (e *Engine) publishManagedProviders(result *ProviderManageResult, affected 
 	}
 
 	anyAffected := false
+	providersByName := make(map[string]ProviderConfig, len(result.Providers))
+	for _, provider := range result.Providers {
+		providersByName[provider.Name] = provider
+	}
 	for _, sc := range scopes {
 		if sc.sessions == nil {
 			continue
@@ -1208,17 +1209,21 @@ func (e *Engine) publishManagedProviders(result *ProviderManageResult, affected 
 						}
 					}
 				}
-				// Always retire the process holding the old credential. Only a
-				// key rotation on a thread-aware adapter can reuse its ID.
-				provider := ap
-				if provider == "" {
-					provider = sc.oldActive
-				}
-				if sc.keepThreadFor == "" || sc.keepThreadFor != provider || sessionGone {
-					session.SetAgentSessionID("", "")
+				// 受影响会话对应的旧进程仍会被 retire；线程 ID 只有在适配器
+				// 确认新 provider 快照可续接时保留，否则清空（本地历史始终保留）。
+				providerName := ap
+				if providerName == "" {
+					providerName = sc.oldActive
 				}
 				if sessionGone {
+					providerName = fallback
 					session.SetActiveProvider(fallback)
+				}
+				if oldSID != "" {
+					if target, ok := providersByName[providerName]; !ok || !providerThreadKept(sc.agent, oldSID, target) {
+						session.SetAgentSessionID("", "")
+						slog.Info("provider manage: cleared agent session thread", "project", e.name, "session", session.ID, "provider", providerName)
+					}
 				}
 				changed = true
 			} else {
@@ -1272,21 +1277,16 @@ func (e *Engine) publishManagedProviders(result *ProviderManageResult, affected 
 	return anyAffected || len(toCleanup) > 0
 }
 
-func rotatedProvider(previous []ProviderConfig, result *ProviderManageResult) string {
-	for _, old := range previous {
-		if old.Name != result.EditedName {
-			continue
-		}
-		for _, next := range result.Providers {
-			if next.Name != old.Name || next.APIKey == "" || old.APIKey == next.APIKey {
-				continue
-			}
-			old.APIKey = next.APIKey
-			if reflect.DeepEqual(old, next) {
-				return next.Name
-			}
-			return ""
-		}
+// providerThreadKept 报告适配器能否在新 provider 快照下复用既有会话线程。
+// 仅 ThreadProviderSwitcher 且在切换前校验通过时保留；其他适配器或校验失败
+// 返回 false，由调用方清空线程 ID（本地历史不丢失）。
+func providerThreadKept(agent Agent, thread string, provider ProviderConfig) bool {
+	if agent == nil || thread == "" {
+		return false
 	}
-	return ""
+	pinned, ok := agent.(ThreadProviderSwitcher)
+	if !ok {
+		return false
+	}
+	return pinned.ValidateThreadProvider(thread, provider) == nil
 }

@@ -72,7 +72,12 @@ Revision includes credentials, provider order, active selection, refs and relate
 global definitions. Keep it server-side. A stale card must not overwrite a newer
 key or delete a same-name replacement. Runtime publication follows durable save.
 Only affected sessions/workspaces lose live processes or retry state; conversation
-history and unrelated session identities remain. Shared edits create a local
+history and unrelated session identities remain. For `ThreadProviderSwitcher`
+adapters, affected sessions keep their backend thread ID whenever
+`ValidateThreadProvider` accepts the updated provider snapshot (including
+URL/Key edits, provider deletion rebound to the fallback provider, and forced
+provider replacement); only adapters or snapshots that fail validation clear the
+thread ID, and local history is always preserved. Shared edits create a local
 override; shared deletes remove the local reference only.
 
 Reconcile adapter environment precedence when editing URL/Key. Agy/Gemini use

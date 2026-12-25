@@ -303,6 +303,50 @@ func TestProviderForceImportRefreshesWorkspacesSessionsAndOldProcesses(t *testin
 	}
 }
 
+// 回归：provider 导入替换时，thread-aware 适配器必须保留可校验的会话线程，
+// 不再静默清空线程 ID 导致下一轮换新会话；校验失败时才清空 ID 并保留历史。
+func TestProviderReplacePreservesThreadForThreadAwareAdapter(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		reject     bool
+		wantThread string
+	}{
+		{"validated keeps thread", false, "old-session"},
+		{"rejected clears thread", true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &stubThreadProviderAgent{stubProviderAgent: stubProviderAgent{
+				providers: []ProviderConfig{{Name: "removed", APIKey: "old-key"}},
+				active:    "removed",
+			}}
+			if tc.reject {
+				a.validate = func(string, ProviderConfig) error { return errors.New("thread incompatible") }
+			}
+			e := NewEngine("target", a, []Platform{&stubPlatformEngine{n: "test"}}, filepath.Join(t.TempDir(), "sessions.json"), LangEnglish)
+			t.Cleanup(e.cancel)
+			session := e.sessions.GetOrCreateActive("test:chat:owner")
+			session.SetActiveProvider("removed")
+			session.SetAgentSessionID("old-session", "claudecode")
+			session.AddHistory("user", "keep history")
+			live := newControllableSession("old-session")
+			e.interactiveStates["test:chat:owner"] = &interactiveState{agentSession: live, agent: a, busySession: session}
+
+			e.publishReplacedProviders(&ProviderImportResult{
+				Providers:      []ProviderConfig{{Name: "new", APIKey: "new-key"}, {Name: "retained", APIKey: "changed-key"}},
+				ActiveProvider: "new",
+			})
+
+			if a.active != "new" || !live.closeFinished.Load() {
+				t.Fatal("replacement did not refresh agent or retire the old credential process")
+			}
+			if session.GetActiveProvider() != "new" || session.GetAgentSessionID() != tc.wantThread || len(session.GetHistory(0)) != 1 {
+				t.Fatalf("replacement provider=%q sid=%q history=%d, want provider=new sid=%q history=1",
+					session.GetActiveProvider(), session.GetAgentSessionID(), len(session.GetHistory(0)), tc.wantThread)
+			}
+		})
+	}
+}
+
 func TestProviderForceImportConcurrentForwardsConsumeOnce(t *testing.T) {
 	e, _, p := providerTransferEngine(t)
 	normalCalls, forceCalls := 0, 0

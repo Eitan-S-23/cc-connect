@@ -13,21 +13,115 @@ import (
 	"time"
 )
 
-func TestProviderManageRotateOnlyTheEditedKey(t *testing.T) {
-	old := ProviderConfig{Name: "beta", BaseURL: "https://example.invalid", APIKey: "old"}
-	previous := []ProviderConfig{{Name: "alpha"}, old}
-	for _, tc := range []struct{ key, endpoint, want string }{
-		{"new", old.BaseURL, "beta"},
-		{"new", "https://other.invalid", ""},
-		{"", old.BaseURL, ""},
-		{old.APIKey, old.BaseURL, ""},
-	} {
-		next := old
-		next.APIKey, next.BaseURL = tc.key, tc.endpoint
-		result := &ProviderManageResult{EditedName: old.Name, Providers: []ProviderConfig{previous[0], next}}
-		if got := rotatedProvider(previous, result); got != tc.want {
-			t.Errorf("rotation detection got %q, want %q", got, tc.want)
-		}
+func TestProviderThreadKeptOnlyForValidatedThreadAwareAdapter(t *testing.T) {
+	provider := ProviderConfig{Name: "beta", BaseURL: "https://beta.invalid/v1", APIKey: "key"}
+	plain := &stubProviderAgent{}
+	if providerThreadKept(plain, "thread-1", provider) {
+		t.Fatal("adapter without ThreadProviderSwitcher must not keep threads")
+	}
+	threaded := &stubThreadProviderAgent{}
+	if !providerThreadKept(threaded, "thread-1", provider) {
+		t.Fatal("thread-aware adapter with passing validation should keep thread")
+	}
+	if providerThreadKept(threaded, "", provider) {
+		t.Fatal("empty thread must not be kept")
+	}
+	threaded.validate = func(string, ProviderConfig) error { return errors.New("incompatible provider") }
+	if providerThreadKept(threaded, "thread-1", provider) {
+		t.Fatal("failed thread validation must fall back to clearing thread ID")
+	}
+}
+
+// 回归：provider manage 编辑当前 provider 的 base_url 时，thread-aware 适配器
+// （如 Claude Code）必须保留会话线程 ID 与本地历史；旧进程仍被 retire。
+func TestProviderManageEditPreservesThreadForThreadAwareAdapter(t *testing.T) {
+	provider := ProviderConfig{Name: "agentrouter-2059", BaseURL: "https://old.invalid/v1", APIKey: "old-key"}
+	a := &stubThreadProviderAgent{stubProviderAgent: stubProviderAgent{providers: []ProviderConfig{provider}, active: provider.Name}}
+	p := &providerFormPlatform{providerMenuPlatform: &providerMenuPlatform{stubCardPlatform: stubCardPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}}}}
+	e := NewEngine("claude2", a, []Platform{p}, filepath.Join(t.TempDir(), "sessions.json"), LangEnglish)
+	e.SetAdminFrom("owner")
+	t.Cleanup(e.cancel)
+
+	session := e.sessions.GetOrCreateActive("test:chat:owner")
+	session.SetActiveProvider(provider.Name)
+	session.SetAgentSessionID("b9a4a4aa-thread", "claudecode")
+	session.AddHistory("user", "hello")
+	live := newControllableSession("b9a4a4aa-thread")
+	e.interactiveStates["test:chat:owner"] = &interactiveState{agentSession: live, agent: a, busySession: session}
+
+	var validated []string
+	a.validate = func(thread string, next ProviderConfig) error {
+		validated = append(validated, thread+":"+next.Name+":"+next.BaseURL)
+		return nil
+	}
+	reconnected := e.publishManagedProviders(&ProviderManageResult{
+		Providers:      []ProviderConfig{{Name: provider.Name, BaseURL: "https://new.invalid/v2", APIKey: "new-key"}},
+		ActiveProvider: provider.Name,
+		EditedName:     provider.Name,
+	}, []string{provider.Name})
+
+	if !reconnected || a.active != provider.Name || !live.closeFinished.Load() {
+		t.Fatal("provider edit did not refresh agent or retire the old credential process")
+	}
+	if session.GetAgentSessionID() != "b9a4a4aa-thread" || len(session.GetHistory(0)) != 1 || session.GetActiveProvider() != provider.Name {
+		t.Fatal("thread-aware provider edit cleared the session thread or history")
+	}
+	if len(validated) != 1 || validated[0] != "b9a4a4aa-thread:"+provider.Name+":https://new.invalid/v2" {
+		t.Fatalf("thread validation calls = %#v, want validation against the updated provider snapshot", validated)
+	}
+	reloaded := NewSessionManager(e.sessions.StorePath()).GetOrCreateActive("test:chat:owner")
+	if reloaded.GetAgentSessionID() != "b9a4a4aa-thread" {
+		t.Fatal("preserved thread ID did not survive persistence")
+	}
+}
+
+func TestProviderManageEditFailsClosedWhenThreadValidationRejects(t *testing.T) {
+	provider := ProviderConfig{Name: "strict", BaseURL: "https://old.invalid/v1", APIKey: "old-key"}
+	a := &stubThreadProviderAgent{
+		stubProviderAgent: stubProviderAgent{providers: []ProviderConfig{provider}, active: provider.Name},
+		validate:          func(string, ProviderConfig) error { return errors.New("thread incompatible") },
+	}
+	e := NewEngine("strict-proj", a, []Platform{&stubPlatformEngine{n: "test"}}, filepath.Join(t.TempDir(), "sessions.json"), LangEnglish)
+	t.Cleanup(e.cancel)
+	session := e.sessions.GetOrCreateActive("test:chat:owner")
+	session.SetActiveProvider(provider.Name)
+	session.SetAgentSessionID("strict-thread", "codex")
+	session.AddHistory("user", "keep me")
+
+	e.publishManagedProviders(&ProviderManageResult{
+		Providers:      []ProviderConfig{{Name: provider.Name, BaseURL: "https://new.invalid/v2", APIKey: "new-key"}},
+		ActiveProvider: provider.Name,
+		EditedName:     provider.Name,
+	}, []string{provider.Name})
+
+	if session.GetAgentSessionID() != "" || len(session.GetHistory(0)) != 1 {
+		t.Fatal("rejected thread validation must clear only the thread ID and keep local history")
+	}
+}
+
+func TestProviderManageDeleteRebindsAndKeepsValidatedThread(t *testing.T) {
+	a := &stubThreadProviderAgent{stubProviderAgent: stubProviderAgent{
+		providers: []ProviderConfig{{Name: "removed", BaseURL: "https://old.invalid/v1", APIKey: "old-key"}, {Name: "fallback", BaseURL: "https://fallback.invalid/v1", APIKey: "fb-key"}},
+		active:    "removed",
+	}}
+	e := NewEngine("delete-proj", a, []Platform{&stubPlatformEngine{n: "test"}}, filepath.Join(t.TempDir(), "sessions.json"), LangEnglish)
+	t.Cleanup(e.cancel)
+	session := e.sessions.GetOrCreateActive("test:chat:owner")
+	session.SetActiveProvider("removed")
+	session.SetAgentSessionID("delete-thread", "claudecode")
+	session.AddHistory("user", "keep me")
+	var target string
+	a.validate = func(_ string, next ProviderConfig) error { target = next.Name; return nil }
+
+	e.publishManagedProviders(&ProviderManageResult{
+		Providers:      []ProviderConfig{{Name: "fallback", BaseURL: "https://fallback.invalid/v1", APIKey: "fb-key"}},
+		ActiveProvider: "fallback",
+		Deleted:        []string{"removed"},
+	}, []string{"removed"})
+
+	if target != "fallback" || session.GetActiveProvider() != "fallback" || session.GetAgentSessionID() != "delete-thread" || len(session.GetHistory(0)) != 1 {
+		t.Fatalf("deleted provider did not rebind and keep a validated thread: target=%q provider=%q sid=%q history=%d",
+			target, session.GetActiveProvider(), session.GetAgentSessionID(), len(session.GetHistory(0)))
 	}
 }
 
