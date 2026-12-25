@@ -243,6 +243,9 @@ const (
 	MsgHandoffSetup              MsgKey = "handoff_setup"
 	MsgHandoffUnavailable        MsgKey = "handoff_unavailable"
 	MsgHandoffInvite             MsgKey = "handoff_invite"
+	MsgHandoffInviteTitle        MsgKey = "handoff_invite_title"
+	MsgHandoffInviteBody         MsgKey = "handoff_invite_body"
+	MsgHandoffAcceptButton       MsgKey = "handoff_accept_button"
 	MsgHandoffSent               MsgKey = "handoff_sent"
 	MsgHandoffName               MsgKey = "handoff_name"
 	MsgRecoveryTitle             MsgKey = "recovery_title"
@@ -1488,12 +1491,33 @@ var messages = map[MsgKey]map[Language]string{
 		LangJapanese:           "%s が会話の記録を共有します。新しいセッションで受け取るには 10 分以内に次を送信してください。次のメッセージまで実行しません。\n/handoff accept %s",
 		LangSpanish:            "%s ofrece el texto del chat registrado. Envía lo siguiente en 10 minutos para preparar una sesión nueva. No se ejecutará nada hasta tu próximo mensaje.\n/handoff accept %s",
 	},
+	MsgHandoffInviteTitle: {
+		LangEnglish:            "%s requests a conversation handoff",
+		LangChinese:            "%s 请求交接会话",
+		LangTraditionalChinese: "%s 請求交接會話",
+		LangJapanese:           "%s から会話の引き継ぎ依頼",
+		LangSpanish:            "%s solicita transferir una conversación",
+	},
+	MsgHandoffInviteBody: {
+		LangEnglish:            "Click **Accept handoff** to approve this handoff. A new session containing the recorded chat text will be created and switched to immediately.\n\nNothing changes and no task runs until you click; every handoff requires your approval. The invitation expires in 10 minutes.",
+		LangChinese:            "点击下方 **同意交接** 即同意本次交接：将立即新建并切换到包含已记录聊天文字的新会话。\n\n在你点击之前不会切换当前会话，也不会自动执行任务；每次交接都需要你单独同意。邀请 10 分钟内有效。",
+		LangTraditionalChinese: "點擊下方 **同意交接** 即同意本次交接：將立即新建並切換到包含已記錄聊天文字的新會話。\n\n在你點擊之前不會切換目前會話，也不會自動執行任務；每次交接都需要你單獨同意。邀請 10 分鐘內有效。",
+		LangJapanese:           "下の **引き継ぎを承認** を押すと今回の引き継ぎに同意します。記録済みのチャットテキストを含む新しいセッションを作成し、すぐに切り替えます。\n\n押すまで現在のセッションは切り替わらず、タスクも自動実行されません。引き継ぎごとに承認が必要です。招待は 10 分間有効です。",
+		LangSpanish:            "Pulsa **Aceptar transferencia** para aprobar esta transferencia: se creará una nueva sesión con el texto de chat registrado y se activará de inmediato.\n\nNada cambia ni se ejecuta ninguna tarea hasta que pulses; cada transferencia requiere tu aprobación. La invitación caduca en 10 minutos.",
+	},
+	MsgHandoffAcceptButton: {
+		LangEnglish:            "Accept handoff",
+		LangChinese:            "同意交接",
+		LangTraditionalChinese: "同意交接",
+		LangJapanese:           "引き継ぎを承認",
+		LangSpanish:            "Aceptar transferencia",
+	},
 	MsgHandoffSent: {
-		LangEnglish:            "Invitation sent to %s. Waiting for private confirmation (10 minutes). The source conversation is unchanged.",
-		LangChinese:            "邀请已发送到 %s，等待对方在私聊中确认（10 分钟内）。原会话保持不变。",
-		LangTraditionalChinese: "邀請已傳送到 %s，等待對方在私聊中確認（10 分鐘內）。原會話保持不變。",
-		LangJapanese:           "%s に招待を送りました。個別チャットでの承認を 10 分間待ちます。元の会話は変更されません。",
-		LangSpanish:            "Invitación enviada a %s. Se espera confirmación privada durante 10 minutos. La conversación original no cambia.",
+		LangEnglish:            "Invitation card sent to %s. Waiting for the recipient to accept (10 minutes). The source conversation is unchanged.",
+		LangChinese:            "邀请卡片已发送到 %s，等待对方点击同意（10 分钟内有效）。原会话保持不变。",
+		LangTraditionalChinese: "邀請卡片已傳送到 %s，等待對方點擊同意（10 分鐘內有效）。原會話保持不變。",
+		LangJapanese:           "%s に招待カードを送りました。受信側の承認を 10 分間待ちます。元の会話は変更されません。",
+		LangSpanish:            "Tarjeta de invitación enviada a %s. Se espera la aceptación durante 10 minutos. La conversación original no cambia.",
 	},
 	MsgHandoffName: {
 		LangEnglish:            "Handoff from %s",

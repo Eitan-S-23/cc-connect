@@ -2,6 +2,7 @@ package core
 
 import (
 	"crypto/rand"
+	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
@@ -78,6 +79,18 @@ func (e *Engine) handoffCard(p Platform, targets []string) *Card {
 		card.ButtonsEqual(DefaultBtn(target, "cmd:/handoff "+target))
 	}
 	return card.Build()
+}
+
+// handoffInviteCard builds the recipient's consent card. The accept button
+// dispatches the same one-time command as manual confirmation, so clicking is
+// the only way to switch the recipient session; sending an offer never switches
+// it automatically.
+func (e *Engine) handoffInviteCard(from, code string) *Card {
+	return NewCard().
+		Title(e.i18n.Tf(MsgHandoffInviteTitle, from), "orange").
+		Markdown(e.i18n.T(MsgHandoffInviteBody)).
+		ButtonsEqual(PrimaryBtn(e.i18n.T(MsgHandoffAcceptButton), "cmd:/handoff accept "+code)).
+		Build()
 }
 
 func (e *Engine) cmdHandoff(p Platform, msg *Message, args []string) {
@@ -229,8 +242,21 @@ func (h *sessionHandoff) deliver(rm *RelayManager) string {
 		delete(rm.handoffs, code)
 		rm.mu.Unlock()
 	}
-	notice := h.to.i18n.Tf(MsgHandoffInvite, h.from.name, code)
-	if err := h.to.sendWithError(p, replyCtx, notice); err != nil {
+	// 支持卡片的平台发送带“同意交接”按钮的交互卡片，点击后以按钮命令触发
+	// 一次性 accept；不支持卡片的平台仍回退到纯文本确认命令。
+	var sendErr error
+	if sender, ok := p.(CardSender); ok {
+		if waitErr := h.to.waitOutgoing(p); waitErr != nil {
+			slog.Warn("handoff invite: outgoing rate limit", "platform", p.Name(), "error", waitErr)
+			sendErr = waitErr
+		} else if err := sender.SendCard(h.to.ctx, replyCtx, h.to.renderCardForPlatform(p, h.to.handoffInviteCard(h.from.name, code))); err != nil {
+			slog.Error("handoff invite card send failed", "platform", p.Name(), "error", err)
+			sendErr = err
+		}
+	} else {
+		sendErr = h.to.sendWithError(p, replyCtx, h.to.i18n.Tf(MsgHandoffInvite, h.from.name, code))
+	}
+	if sendErr != nil {
 		forget()
 		return denied
 	}

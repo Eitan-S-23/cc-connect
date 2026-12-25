@@ -1,6 +1,8 @@
 package core
 
 import (
+	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -82,7 +84,7 @@ func runSessionHandoffJourney(t *testing.T) {
 	}
 	f.a.sessions.NewSession(handoffSourceKey, "fresh").AddHistory("user", "UNRELATED")
 	confirm := inviteHandoff(t, f, "/handoff b 2")
-	if !strings.Contains(strings.Join(f.pa.getSent(), " "), "Waiting for private confirmation") || f.b.sessions.GetOrCreateActive(handoffTargetKey) != prior {
+	if !strings.Contains(strings.Join(f.pa.getSent(), " "), "Waiting for the recipient to accept") || f.b.sessions.GetOrCreateActive(handoffTargetKey) != prior {
 		t.Fatal("offering changed the target or gave no receipt")
 	}
 	f.command(f.b, f.pb, "b-chat", confirm)
@@ -115,6 +117,209 @@ func runSessionHandoffJourney(t *testing.T) {
 	liveWait(t, func() bool { return !prepared.Busy() })
 	if prepared.hasRecoveryContext() || !strings.Contains(strings.Join(f.pb.getSent(), " "), "Inspection finished") {
 		t.Fatal("successful turn did not consume context or send the answer")
+	}
+}
+
+// handoffCardPlatform 模拟支持交互卡片的接收端平台，仅捕获卡片投递，
+// 用于验证交接邀请以卡片形式发送且必须点击按钮才会切换会话。
+type handoffCardPlatform struct {
+	*liveTestPlatform
+	cards    []*Card
+	cardKeys []string
+}
+
+func (p *handoffCardPlatform) SendCard(ctx context.Context, rctx any, card *Card) error {
+	if p.beforeSend != nil {
+		if err := p.beforeSend(ctx); err != nil {
+			return err
+		}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.fail {
+		return errors.New("delivery unavailable")
+	}
+	p.cards = append(p.cards, card)
+	if c, ok := rctx.(liveTestContext); ok {
+		p.cardKeys = append(p.cardKeys, c.key)
+	}
+	return nil
+}
+
+func (p *handoffCardPlatform) ReplyCard(ctx context.Context, rctx any, card *Card) error {
+	return p.SendCard(ctx, rctx, card)
+}
+
+func (p *handoffCardPlatform) inviteCards() []*Card {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]*Card(nil), p.cards...)
+}
+
+func (p *handoffCardPlatform) inviteKeys() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.cardKeys...)
+}
+
+type handoffCardFixture struct {
+	rm     *RelayManager
+	a, b   *Engine
+	pa     *liveTestPlatform
+	pb     *handoffCardPlatform
+	agent  *liveTestAgent
+	as     *liveTestSession
+	closed bool
+}
+
+func newHandoffCardFixture(t *testing.T) *handoffCardFixture {
+	t.Helper()
+	f := &handoffCardFixture{rm: NewRelayManager(t.TempDir())}
+	f.pa = &liveTestPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}}
+	f.pb = &handoffCardPlatform{liveTestPlatform: &liveTestPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}}}
+	f.as = &liveTestSession{events: make(chan Event, 20), prompts: make(chan string, 10), permissions: make(chan PermissionResult, 4)}
+	f.agent = &liveTestAgent{session: f.as}
+	f.a = NewEngine("a", &liveTestAgent{session: &liveTestSession{events: make(chan Event, 10), prompts: make(chan string, 10)}}, []Platform{f.pa}, "", LangEnglish)
+	f.b = NewEngine("b", f.agent, []Platform{f.pb}, "", LangEnglish)
+	for _, e := range []*Engine{f.a, f.b} {
+		e.SetAdminFrom("admin")
+		e.SetRelayManager(f.rm)
+		f.rm.RegisterEngine(e.name, e)
+		e.platformReady[e.platforms[0]] = true
+		e.SetStreamPreviewCfg(StreamPreviewCfg{})
+		t.Cleanup(e.cancel)
+	}
+	t.Cleanup(func() { _ = f.rm.Close() })
+	return f
+}
+
+func (f *handoffCardFixture) command(e *Engine, p Platform, chat, text string) {
+	key := "test:" + chat + ":admin"
+	e.ReceiveMessage(p, &Message{SessionKey: key, Platform: "test", UserID: "admin", Content: text, ReplyCtx: liveTestContext{key, true}})
+}
+
+func handoffCardSetup(t *testing.T, f *handoffCardFixture) (*Session, *Session) {
+	t.Helper()
+	f.b.sessions = NewSessionManager(filepath.Join(t.TempDir(), "sessions.json"), f.b.relayActivity)
+	f.command(f.b, f.pb, "b-chat", "/bind here")
+	f.command(f.a, f.pa, "a-chat", "/relay on")
+	f.command(f.a, f.pa, "a-chat", "/bind b")
+	s := f.a.sessions.GetOrCreateActive(handoffSourceKey)
+	s.SetActiveProvider("source-only")
+	s.SetAgentSessionID("source-thread", "source-agent")
+	s.AddHistory("user", "ORIGINAL_REQUIREMENT")
+	s.AddHistory("assistant", "WORK_ALREADY_DONE")
+	prev := f.b.sessions.GetOrCreateActive(handoffTargetKey)
+	prev.SetAgentSessionID("target-old", "target-agent")
+	prev.AddHistory("user", "TARGET_EXISTING_HISTORY")
+	f.b.sessions.Save()
+	f.pa.clearSent()
+	f.pb.clearSent()
+	return s, prev
+}
+
+func handoffAcceptAction(t *testing.T, card *Card) string {
+	t.Helper()
+	for _, element := range card.Elements {
+		actions, ok := element.(CardActions)
+		if !ok {
+			continue
+		}
+		for _, button := range actions.Buttons {
+			if strings.HasPrefix(button.Value, "cmd:/handoff accept ") && button.Text != "" {
+				return button.Value
+			}
+		}
+	}
+	t.Fatal("handoff invitation card has no accept button")
+	return ""
+}
+
+func (f *handoffCardFixture) click(action string) {
+	f.b.ReceiveMessage(f.pb, &Message{
+		SessionKey: handoffTargetKey, Platform: "test", UserID: "admin",
+		Content: strings.TrimPrefix(action, "cmd:"), ReplyCtx: liveTestContext{handoffTargetKey, true},
+	})
+}
+
+// 回归：接收端收到的是带“同意交接”按钮的交互卡片，点击即同意并自动切换到
+// 交接会话；每次发送端发起交接都必须重新点击一次，不能未经同意自动切换。
+func TestHandoffInviteCardSwitchesOnlyAfterClickEachOffer(t *testing.T) {
+	f := newHandoffCardFixture(t)
+	source, prior := handoffCardSetup(t, f)
+
+	f.command(f.a, f.pa, "a-chat", "/handoff b")
+	cards := f.pb.inviteCards()
+	if len(cards) != 1 {
+		t.Fatalf("invite cards=%d, want 1 (plain sent=%v)", len(cards), f.pb.getSent())
+	}
+	if keys := f.pb.inviteKeys(); len(keys) != 1 || keys[0] != handoffTargetKey {
+		t.Fatalf("invite card keys=%v, want [%s]", keys, handoffTargetKey)
+	}
+	card := cards[0]
+	if card.Header == nil || !strings.Contains(card.Header.Title, "a") || !strings.Contains(card.RenderText(), "Accept handoff") {
+		t.Fatalf("invite card missing expected title/action copy: %+v", card)
+	}
+	if strings.Contains(card.RenderText(), "ORIGINAL_REQUIREMENT") || strings.Contains(card.RenderText(), "source-only") {
+		t.Fatal("invite card disclosed source content before consent")
+	}
+	if !strings.Contains(strings.Join(f.pa.getSent(), "\n"), "Waiting for the recipient to accept") {
+		t.Fatalf("sender receipt did not describe card confirmation: %v", f.pa.getSent())
+	}
+	action := handoffAcceptAction(t, card)
+	if f.b.sessions.GetOrCreateActive(handoffTargetKey) != prior || len(f.b.sessions.ListSessions(handoffTargetKey)) != 1 || f.agent.starts.Load() != 0 {
+		t.Fatal("sending an offer switched the recipient before consent")
+	}
+
+	f.click(action)
+	prepared := f.b.sessions.GetOrCreateActive(handoffTargetKey)
+	if prepared == prior || prepared.GetAgentSessionID() != "" || prepared.HandoffUserID != "admin" ||
+		!prepared.hasRecoveryContext() || !strings.Contains(prepared.RecoveryContext, "ORIGINAL_REQUIREMENT") {
+		t.Fatal("accept button did not switch the recipient to the handed-off session")
+	}
+	if f.agent.starts.Load() != 0 || !strings.Contains(strings.Join(f.pb.getSent(), " "), "No model request") {
+		t.Fatal("accepting the card must not start a task automatically")
+	}
+	f.click(action)
+	if f.b.sessions.GetOrCreateActive(handoffTargetKey) != prepared {
+		t.Fatal("a consumed invitation card switched the session twice")
+	}
+
+	f.command(f.a, f.pa, "a-chat", "/handoff b")
+	cards = f.pb.inviteCards()
+	if len(cards) != 2 {
+		t.Fatalf("second invite cards=%d, want 2", len(cards))
+	}
+	if f.b.sessions.GetOrCreateActive(handoffTargetKey) != prepared {
+		t.Fatal("second offer switched the recipient without a new click")
+	}
+	second := handoffAcceptAction(t, cards[1])
+	if second == action {
+		t.Fatal("each handoff offer must use a distinct one-time action")
+	}
+	f.click(second)
+	next := f.b.sessions.GetOrCreateActive(handoffTargetKey)
+	if next == prepared || next == prior || next.GetAgentSessionID() != "" || !next.hasRecoveryContext() || f.agent.starts.Load() != 0 {
+		t.Fatal("second accept click did not switch to a new handed-off session")
+	}
+	if source.GetAgentSessionID() != "source-thread" || source.HistoryLen() != 2 || prior.HistoryLen() != 1 {
+		t.Fatal("handoff changed the source or previous conversation")
+	}
+}
+
+func TestHandoffInviteCardSendFailureLeavesNoInvitation(t *testing.T) {
+	f := newHandoffCardFixture(t)
+	_, prior := handoffCardSetup(t, f)
+	f.pb.fail = true
+	f.command(f.a, f.pa, "a-chat", "/handoff b")
+	f.rm.mu.RLock()
+	pending := len(f.rm.handoffs)
+	f.rm.mu.RUnlock()
+	if pending != 0 || len(f.pb.inviteCards()) != 0 || f.b.sessions.GetOrCreateActive(handoffTargetKey) != prior {
+		t.Fatal("failed card delivery leaked an invitation or altered the target")
+	}
+	if !strings.Contains(strings.Join(f.pa.getSent(), "\n"), "Handoff unavailable") {
+		t.Fatal("sender was not told that the invite card failed")
 	}
 }
 
