@@ -238,6 +238,12 @@ const (
 	MsgError                     MsgKey = "error"
 	MsgErrorResumeNext           MsgKey = "error_resume_next"
 	MsgErrorFreshNext            MsgKey = "error_fresh_next"
+	MsgHandoff                   MsgKey = "handoff"
+	MsgHandoffUsage              MsgKey = "handoff_usage"
+	MsgHandoffUnavailable        MsgKey = "handoff_unavailable"
+	MsgHandoffInvite             MsgKey = "handoff_invite"
+	MsgHandoffSent               MsgKey = "handoff_sent"
+	MsgHandoffName               MsgKey = "handoff_name"
 	MsgRecoveryTitle             MsgKey = "recovery_title"
 	MsgRecoveryDescription       MsgKey = "recover"
 	MsgRecoveryOffer             MsgKey = "recovery_offer"
@@ -1446,6 +1452,48 @@ var messages = map[MsgKey]map[Language]string{
 		LangJapanese:           "❌ エラー: %v",
 		LangSpanish:            "❌ Error: %v",
 	},
+	MsgHandoff: {
+		LangEnglish:            "Offer a recorded conversation to a bound local project",
+		LangChinese:            "将已记录的会话转交给本机已绑定项目",
+		LangTraditionalChinese: "將已記錄的會話轉交給本機已綁定專案",
+		LangJapanese:           "記録した会話を連携済みのローカルプロジェクトに引き継ぐ",
+		LangSpanish:            "Transferir una conversación registrada a un proyecto local vinculado",
+	},
+	MsgHandoffUsage: {
+		LangEnglish:            "/handoff <project> [list number] offers a copy of recorded chat text. The recipient must accept in private. Available projects: %s",
+		LangChinese:            "/handoff <项目名> [列表序号] 转交已记录的聊天文字，默认当前会话。对方需在私聊中确认。可用项目：%s",
+		LangTraditionalChinese: "/handoff <專案名> [列表序號] 轉交已記錄的聊天文字，預設目前會話。對方需在私聊中確認。可用專案：%s",
+		LangJapanese:           "/handoff <プロジェクト> [一覧番号] で会話の記録を送信します。受信側の個別チャットで承認が必要です。候補：%s",
+		LangSpanish:            "/handoff <proyecto> [número de lista] ofrece una copia del chat registrado. El destinatario debe aceptar en privado. Proyectos: %s",
+	},
+	MsgHandoffUnavailable: {
+		LangEnglish:            "Handoff unavailable. Check /relay, the private /bind route, permissions and the invitation. Request a new invitation if needed.",
+		LangChinese:            "无法转交。请检查 /relay、私聊 /bind 绑定、权限和邀请是否有效，必要时重新发起。",
+		LangTraditionalChinese: "無法轉交。請檢查 /relay、私聊 /bind 綁定、權限與邀請是否有效，必要時重新發起。",
+		LangJapanese:           "引き継げません。/relay、個別の /bind、権限、招待を確認し、必要なら再送してください。",
+		LangSpanish:            "Transferencia no disponible. Comprueba /relay, la vinculación privada /bind, los permisos y la invitación. Solicita otra si es necesario.",
+	},
+	MsgHandoffInvite: {
+		LangEnglish:            "%s offers recorded chat text. To prepare a new session, send the following within 10 minutes. No tasks start until your next message.\n/handoff accept %s",
+		LangChinese:            "%s 请求转交已记录的聊天文字。要在新会话中接手，请在 10 分钟内发送下列命令。确认后等待你的下一条消息，不自动执行任务。\n/handoff accept %s",
+		LangTraditionalChinese: "%s 請求轉交已記錄的聊天文字。要在新會話中接手，請在 10 分鐘內傳送下列命令。確認後等待你的下一則訊息，不自動執行任務。\n/handoff accept %s",
+		LangJapanese:           "%s が会話の記録を共有します。新しいセッションで受け取るには 10 分以内に次を送信してください。次のメッセージまで実行しません。\n/handoff accept %s",
+		LangSpanish:            "%s ofrece el texto del chat registrado. Envía lo siguiente en 10 minutos para preparar una sesión nueva. No se ejecutará nada hasta tu próximo mensaje.\n/handoff accept %s",
+	},
+	MsgHandoffSent: {
+		LangEnglish:            "Invitation sent to %s. Waiting for private confirmation (10 minutes). The source conversation is unchanged.",
+		LangChinese:            "邀请已发送到 %s，等待对方在私聊中确认（10 分钟内）。原会话保持不变。",
+		LangTraditionalChinese: "邀請已傳送到 %s，等待對方在私聊中確認（10 分鐘內）。原會話保持不變。",
+		LangJapanese:           "%s に招待を送りました。個別チャットでの承認を 10 分間待ちます。元の会話は変更されません。",
+		LangSpanish:            "Invitación enviada a %s. Se espera confirmación privada durante 10 minutos. La conversación original no cambia.",
+	},
+	MsgHandoffName: {
+		LangEnglish:            "Handoff from %s",
+		LangChinese:            "来自 %s 的转交",
+		LangTraditionalChinese: "來自 %s 的轉交",
+		LangJapanese:           "%s からの引き継ぎ",
+		LangSpanish:            "Transferencia de %s",
+	},
 	MsgRecoveryTitle: {
 		LangEnglish:            "Session Recovery",
 		LangChinese:            "会话恢复",
@@ -2049,6 +2097,7 @@ var messages = map[MsgKey]map[Language]string{
 		LangEnglish: "📖 Available Commands\n\n" +
 			"/new [name]\n  Start a new session\n\n" +
 			"/recover [number|id-prefix|current-session-id]\n  Start fresh with readable context from that session; preserve original records\n\n" +
+			"/handoff <project> [#]\n  Offer a recorded conversation to a bound local project\n\n" +
 			"/list\n  List agent sessions\n\n" +
 			"/search <keyword>\n  Search sessions by name or ID\n\n" +
 			"/switch <number>\n  Resume a session by its list number\n\n" +
@@ -2097,6 +2146,7 @@ var messages = map[MsgKey]map[Language]string{
 		LangChinese: "📖 可用命令\n\n" +
 			"/new [名称]\n  创建新会话\n\n" +
 			"/recover [序号|ID前缀|当前会话ID]\n  保留原始记录，将该会话的可读上下文迁入新会话\n\n" +
+			"/handoff <project> [#]\n  将已记录的会话转交给本机已绑定项目\n\n" +
 			"/list\n  列出 Agent 会话列表\n\n" +
 			"/search <关键词>\n  搜索会话名称或 ID\n\n" +
 			"/switch <序号>\n  按列表序号切换会话\n\n" +
@@ -2145,6 +2195,7 @@ var messages = map[MsgKey]map[Language]string{
 		LangTraditionalChinese: "📖 可用命令\n\n" +
 			"/new [名稱]\n  建立新會話\n\n" +
 			"/recover [序號|ID前綴|目前會話ID]\n  保留原始記錄，將該會話的可讀上下文遷入新會話\n\n" +
+			"/handoff <project> [#]\n  將已記錄的會話轉交給本機已綁定專案\n\n" +
 			"/list\n  列出 Agent 會話列表\n\n" +
 			"/search <關鍵詞>\n  搜尋會話名稱或 ID\n\n" +
 			"/switch <序號>\n  按列表序號切換會話\n\n" +
@@ -2192,6 +2243,7 @@ var messages = map[MsgKey]map[Language]string{
 		LangJapanese: "📖 利用可能なコマンド\n\n" +
 			"/new [名前]\n  新しいセッションを開始\n\n" +
 			"/recover [番号|ID接頭辞|現在のセッションID]\n  そのセッションの読み取り可能な文脈で、元の記録を保って新規開始\n\n" +
+			"/handoff <project> [#]\n  記録した会話を連携済みのローカルプロジェクトに引き継ぐ\n\n" +
 			"/list\n  エージェントセッション一覧\n\n" +
 			"/switch <番号>\n  リスト番号でセッションを切り替え\n\n" +
 			"/delete <番号>|1,2,3|3-7|1,3-5,8\n  リスト番号でセッションを単体/複数削除\n\n" +
@@ -2238,6 +2290,7 @@ var messages = map[MsgKey]map[Language]string{
 		LangSpanish: "📖 Comandos disponibles\n\n" +
 			"/new [nombre]\n  Iniciar una nueva sesión\n\n" +
 			"/recover [número|prefijo-de-id|id-de-sesión-actual]\n  Iniciar con contexto legible de esa sesión y conservar los registros originales\n\n" +
+			"/handoff <project> [#]\n  Transferir una conversación registrada a un proyecto local vinculado\n\n" +
 			"/list\n  Listar sesiones del agente\n\n" +
 			"/switch <número>\n  Reanudar sesión por su número en la lista\n\n" +
 			"/delete <número>|1,2,3|3-7|1,3-5,8\n  Eliminar una o varias sesiones por número de lista\n\n" +

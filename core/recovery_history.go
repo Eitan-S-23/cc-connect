@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -171,10 +172,15 @@ func appendRecordedSessions(list []AgentSessionInfo, sm *SessionManager, key str
 		return list
 	}
 	seen := make(map[string]bool, len(list))
+	rows := make([]AgentSessionInfo, 0, len(list))
 	for _, row := range list {
+		if row.ID == "" || row.ID == ContinueSession || seen[row.ID] {
+			continue
+		}
+		rows = append(rows, row)
 		seen[row.ID] = true
 	}
-	list = append([]AgentSessionInfo(nil), list...)
+	nativeCount := len(rows)
 	for _, local := range sm.ListSessions(key) {
 		local.mu.Lock()
 		id := local.AgentSessionID
@@ -182,12 +188,24 @@ func appendRecordedSessions(list []AgentSessionInfo, sm *SessionManager, key str
 			id = "local:" + local.ID
 		}
 		if !seen[id] && (len(local.History) > 0 || local.RecoveryContext != "") {
-			list = append(list, AgentSessionInfo{ID: id, Summary: local.Name, MessageCount: len(local.History), ModifiedAt: local.UpdatedAt})
+			name := local.Name
+			if name == "" || name == "default" || name == "session" {
+				for _, entry := range local.History {
+					if entry.Role == "user" && strings.TrimSpace(entry.Content) != "" && !sensitiveReview.MatchString(entry.Content) {
+						name = recoveryUTF8Prefix(strings.TrimSpace(entry.Content), 160)
+						break
+					}
+				}
+			}
+			rows = append(rows, AgentSessionInfo{ID: id, Summary: name, MessageCount: len(local.History), ModifiedAt: local.UpdatedAt})
 			seen[id] = true
 		}
 		local.mu.Unlock()
 	}
-	return list
+	// Native indices are shared with /switch, /delete and /recover. Only sort the supplement.
+	recorded := rows[nativeCount:]
+	sort.SliceStable(recorded, func(i, j int) bool { return recorded[i].ModifiedAt.After(recorded[j].ModifiedAt) })
+	return rows
 }
 
 // Keep the pending recovery copy until both Send and its event producer have

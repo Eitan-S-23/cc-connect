@@ -121,10 +121,7 @@ func (e *Engine) afterReasoningChange(agent Agent, sessions *SessionManager, int
 	}
 	e.cancelAutoRetry(sessionKey)
 	e.cleanupInteractiveState(interactiveKey)
-	s := sessions.GetOrCreateActive(sessionKey)
-	s.SetAgentSessionID("", "")
-	s.ClearHistory()
-	sessions.Save()
+	sessions.resetActive(sessionKey)
 	return MsgReasoningChanged
 }
 

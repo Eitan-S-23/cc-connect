@@ -67,6 +67,10 @@ func (rm *RelayManager) SetLiveDefault(enabled bool) {
 func (rm *RelayManager) LiveEnabled() bool {
 	rm.mu.RLock()
 	defer rm.mu.RUnlock()
+	return rm.liveEnabledLocked()
+}
+
+func (rm *RelayManager) liveEnabledLocked() bool {
 	if rm.liveError != nil {
 		return false
 	}
@@ -114,6 +118,12 @@ func (rm *RelayManager) updateLive(change func(*relayLiveState) error) error {
 		}
 	}
 	rm.live = next
+	// A removed and re-created link must not revive an old invitation.
+	for code, offer := range rm.handoffs {
+		if !rm.liveEnabledLocked() || !offer.linkedLocked(rm) {
+			delete(rm.handoffs, code)
+		}
+	}
 	return nil
 }
 

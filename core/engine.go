@@ -1404,6 +1404,7 @@ func (e *Engine) SetAdminFrom(adminFrom string) {
 
 // privilegedCommands are commands that require admin_from authorization.
 var privilegedCommands = map[string]bool{
+	"handoff": true,
 	"shell":   true,
 	"show":    true,
 	"dir":     true,
@@ -4261,7 +4262,7 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 		}
 	}()
 
-	if e.ctx.Err() != nil || (turn != nil && !turn.active()) || !e.queueDispatchAllowed(msg, session, sessions, lockGen) {
+	if e.ctx.Err() != nil || (turn != nil && !turn.active()) || !e.queueDispatchAllowed(msg, session, sessions, lockGen) || !e.handoffTurnAllowed(p, msg, session) {
 		return
 	}
 
@@ -7616,6 +7617,7 @@ var builtinCommands = []struct {
 }{
 	{[]string{"new"}, "new"},
 	{[]string{"recover"}, "recover"},
+	{[]string{"handoff"}, "handoff"},
 	{[]string{"list", "sessions"}, "list"},
 	{[]string{"switch"}, "switch"},
 	{[]string{"name", "rename"}, "name"},
@@ -7858,6 +7860,8 @@ func (e *Engine) handleCommand(p Platform, msg *Message, raw string) bool {
 		e.cmdNew(p, msg, args)
 	case "recover":
 		e.cmdRecover(p, msg, args)
+	case "handoff":
+		e.cmdHandoff(p, msg, args)
 	case "list":
 		e.cmdList(p, msg, args)
 	case "switch":
@@ -8432,21 +8436,9 @@ func (e *Engine) cmdList(p Platform, msg *Message, args []string) {
 			if s.ID == activeAgentID {
 				marker = "▶"
 			}
-			displayName := sessions.GetSessionName(s.ID)
-			if displayName != "" {
-				displayName = "📌 " + displayName
-			} else {
-				displayName = strings.ReplaceAll(s.Summary, "\n", " ")
-				displayName = strings.Join(strings.Fields(displayName), " ")
-				if displayName == "" {
-					displayName = "(empty)"
-				}
-				if len([]rune(displayName)) > 40 {
-					displayName = string([]rune(displayName)[:40]) + "…"
-				}
-			}
-			sb.WriteString(fmt.Sprintf("%s **%d.** %s · **%d** msgs · %s\n",
-				marker, i+1, displayName, s.MessageCount, s.ModifiedAt.Format("01-02 15:04")))
+			sb.WriteString(e.i18n.Tf(MsgListItem, marker, i+1, e.sessionListDisplayName(sessions, &s),
+				s.MessageCount, s.ModifiedAt.Format("01-02 15:04")))
+			sb.WriteByte('\n')
 		}
 		if totalPages > 1 {
 			sb.WriteString(fmt.Sprintf(e.i18n.T(MsgListPageHint), page, totalPages))
@@ -9608,10 +9600,7 @@ func (e *Engine) dirApply(agent Agent, sessions *SessionManager, interactiveKey,
 			}
 			e.cleanupInteractiveState(interactiveKey)
 
-			s := sessions.GetOrCreateActive(sessionKey)
-			s.SetAgentSessionID("", "")
-			s.ClearHistory()
-			sessions.Save()
+			sessions.resetActive(sessionKey)
 
 			if e.dirHistory != nil {
 				e.dirHistory.Add(e.name, baseDir)
@@ -9675,10 +9664,7 @@ func (e *Engine) dirApply(agent Agent, sessions *SessionManager, interactiveKey,
 	}
 	e.cleanupInteractiveState(interactiveKey)
 
-	s := sessions.GetOrCreateActive(sessionKey)
-	s.SetAgentSessionID("", "")
-	s.ClearHistory()
-	sessions.Save()
+	sessions.resetActive(sessionKey)
 
 	if e.dirHistory != nil {
 		e.dirHistory.Add(e.name, newDir)
@@ -10697,6 +10683,7 @@ func helpCardGroups() []helpCardGroup {
 			items: []helpCardItem{
 				{command: "/new", action: "act:/new"},
 				{command: "/recover", action: "cmd:/recover"},
+				{command: "/handoff", action: "cmd:/handoff"},
 				{command: "/cancel", action: "cmd:/cancel"},
 				{command: "/list", action: "nav:/list"},
 				{command: "/current", action: "nav:/current"},
@@ -12255,15 +12242,15 @@ func (e *Engine) cmdProviderRemove(p Platform, msg *Message, switcher ProviderSw
 	e.reply(p, msg.ReplyCtx, fmt.Sprintf(e.i18n.T(MsgProviderRemoved), name))
 }
 
-// resetAllSessions resets the agent session ID and clears history for all
-// active sessions. Used when the provider changes via the management API
-// (where there is no single session key context).
+// A default-provider reset affects active execution handles, never old archives.
 func (e *Engine) resetAllSessions() {
-	for _, s := range e.sessions.AllSessions() {
-		s.SetAgentSessionID("", "")
-		s.ClearHistory()
+	sm := e.sessions
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	for key := range sm.activeSession {
+		sm.resetActiveLocked(key).SetActiveProvider("")
 	}
-	e.sessions.Save()
+	sm.saveLocked()
 }
 
 func (e *Engine) switchProvider(p Platform, msg *Message, sessions *SessionManager, interactiveKey string, switcher ProviderSwitcher, name string) {
@@ -12310,8 +12297,11 @@ func (e *Engine) applyProviderSelection(sessions *SessionManager, interactiveKey
 		e.cleanupInteractiveState(interactiveKey)
 	}
 	if !keep || name == "" {
-		s.SetAgentSessionID("", "")
-		s.ClearHistory()
+		sessions.mu.Lock()
+		sessions.resetActiveLocked(sessionKey).SetActiveProvider(name)
+		sessions.saveLocked()
+		sessions.mu.Unlock()
+		return nil
 	}
 	// Persist the provider choice so that a subsequent --resume after a
 	// cc-connect process restart can re-bind the agent's activeIdx; without
@@ -13548,7 +13538,9 @@ func (e *Engine) handleCardNav(action string, sessionKey string) *Card {
 	}
 
 	if prefix == "act" {
-		e.cancelAutoRetry(sessionKey)
+		if cmd != "/switch" {
+			e.cancelAutoRetry(sessionKey)
+		}
 		e.executeCardAction(cmd, args, sessionKey)
 	}
 
@@ -13790,14 +13782,12 @@ func (e *Engine) executeCardAction(cmd, args, sessionKey string) {
 			return
 		}
 		agent, sessions := e.sessionContextForKey(sessionKey)
-		agentSessions, err := e.listSessionsForChat(agent, sessions, sessionKey)
-		if err != nil || len(agentSessions) == 0 {
+		// New cards pin the exact row. Old cards still accept numeric arguments.
+		matched, err := e.matchRecoveryTarget(agent, sessions, sessionKey, args)
+		if err != nil || matched == nil {
 			return
 		}
-		matched := e.matchSession(agentSessions, sessions, args)
-		if matched == nil {
-			return
-		}
+		e.cancelAutoRetry(sessionKey)
 		e.cleanupInteractiveState(interactiveKey)
 		// Same constraint as cmdSwitch: switching to a known agent session
 		// returns the existing Session, whose History still reflects the
@@ -14592,6 +14582,9 @@ func (e *Engine) renderListCard(sessionKey string, page int) (*Card, error) {
 
 	total := len(agentSessions)
 	totalPages := (total + listPageSize - 1) / listPageSize
+	if page < 1 {
+		page = 1
+	}
 	if page > totalPages {
 		page = totalPages
 	}
@@ -14629,7 +14622,7 @@ func (e *Engine) renderListCard(sessionKey string, page int) (*Card, error) {
 			e.i18n.Tf(MsgListItem, marker, i+1, displayName, s.MessageCount, s.ModifiedAt.Format("01-02 15:04")),
 			fmt.Sprintf("#%d", i+1),
 			btnType,
-			fmt.Sprintf("act:/switch %d", i+1),
+			"act:/switch "+recoveryTargetReference(s.ID),
 		)
 	}
 

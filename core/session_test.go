@@ -9,6 +9,25 @@ import (
 	"time"
 )
 
+func TestSessionManager_SaveRequiresExclusiveLock(t *testing.T) {
+	sm := NewSessionManager("")
+	sm.mu.RLock()
+	done := make(chan struct{})
+	go func() { sm.Save(); close(done) }()
+	select {
+	case <-done:
+		sm.mu.RUnlock()
+		t.Fatal("Save ran alongside a reader")
+	case <-time.After(50 * time.Millisecond):
+	}
+	sm.mu.RUnlock()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("Save did not finish")
+	}
+}
+
 func TestSessionManager_GetOrCreateActive(t *testing.T) {
 	sm := NewSessionManager("")
 	s1 := sm.GetOrCreateActive("user1")

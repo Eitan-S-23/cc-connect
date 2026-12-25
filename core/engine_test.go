@@ -6439,7 +6439,7 @@ func TestRenderListCard_MakesEveryVisibleSessionClickable(t *testing.T) {
 		t.Fatalf("switch action count = %d, want %d", got, len(sessions))
 	}
 
-	btn, ok := findCardAction(card, "act:/switch 6")
+	btn, ok := findCardAction(card, "act:/switch "+recoveryTargetReference(sessions[5].ID))
 	if !ok {
 		t.Fatal("expected active session switch action to exist")
 	}
@@ -9761,7 +9761,7 @@ func TestExecuteCardAction_SwitchPreservesHistory(t *testing.T) {
 	sessions.GetOrCreateActive(sessionKey).SetAgentSessionID("sess-a2", "stub")
 	sessions.Save()
 
-	// "act:/switch 1" is what a /list card row sends.
+	// Older /list cards used a numeric row instead of a stable reference.
 	_ = e.handleCardNav("act:/switch 1", sessionKey)
 
 	active := sessions.GetOrCreateActive(sessionKey)

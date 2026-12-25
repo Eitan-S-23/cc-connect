@@ -1,0 +1,272 @@
+package core
+
+import (
+	"crypto/rand"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const handoffTTL = 10 * time.Minute
+
+// An invitation is neither an execution grant nor a backend resume token. Only
+// the addressed private inbox can consume it, once, on this daemon.
+type sessionHandoff struct {
+	from, to *Engine
+	link     relayLiveLink
+	store    *SessionManager
+	source   *Session
+	ref      string
+	history  SessionRecoveryContext
+	expires  time.Time
+}
+
+func (h *sessionHandoff) linkedLocked(rm *RelayManager) bool {
+	if h.from == nil || h.to == nil || h.from == h.to || h.link.Disabled || operationDenied(h.link.DeniedOperations, "submit") {
+		return false
+	}
+	link, bound := rm.live.Links[relaySourceKey(h.from.name, h.link.Source.SessionKey)][h.to.name]
+	inbox, registered := rm.live.Inboxes[h.to.name]
+	return bound && registered && link == h.link && inbox == link.Target &&
+		rm.engines[h.from.name] == h.from && rm.engines[h.to.name] == h.to
+}
+
+func (e *Engine) allowsHandoff(user string) bool {
+	if user == "" || e.ctx.Err() != nil || !e.isAdmin(user) {
+		return false
+	}
+	for _, command := range []string{"handoff", "bind", "relay", "history", "recover"} {
+		if e.relayCommandDisabled(command, user) {
+			return false
+		}
+	}
+	return true
+}
+
+func (h *sessionHandoff) allowedLocked(rm *RelayManager) bool {
+	return rm.liveEnabledLocked() && h.linkedLocked(rm) && h.from.allowsHandoff(h.link.Source.UserID) && h.to.allowsHandoff(h.link.Target.UserID)
+}
+
+func privateHandoffMessage(p Platform, msg *Message) bool {
+	detector, ok := p.(PrivateChatDetector)
+	return ok && msg.SessionKey != "" && msg.UserID != "" && msg.schedule == nil && !msg.FromHeartbeat && msg.queueReceipt == nil &&
+		msg.relayTurn == nil && msg.relaySetup == nil && msg.relayFollowup == nil && detector.IsPrivateChat(msg.ReplyCtx)
+}
+
+func (e *Engine) handoffTurnAllowed(p Platform, msg *Message, s *Session) bool {
+	s.mu.Lock()
+	user := s.HandoffUserID
+	s.mu.Unlock()
+	return user == "" || (msg.UserID == user && privateHandoffMessage(p, msg) && e.allowsHandoff(user))
+}
+
+func (e *Engine) cmdHandoff(p Platform, msg *Message, args []string) {
+	rm := e.relayManager
+	if rm == nil || !rm.LiveEnabled() {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgHandoffUnavailable))
+		return
+	}
+	if !privateHandoffMessage(p, msg) {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgRelayLivePrivateOnly))
+		return
+	}
+	if !e.allowsHandoff(msg.UserID) {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgHandoffUnavailable))
+		return
+	}
+	actor := relayInbox{p.Name(), msg.SessionKey, msg.UserID}
+	if len(args) == 0 || len(args) > 2 || (args[0] == "accept" && len(args) != 2) {
+		var targets []string
+		rm.mu.RLock()
+		for name, link := range rm.live.Links[relaySourceKey(e.name, msg.SessionKey)] {
+			h := sessionHandoff{from: e, to: rm.engines[name], link: link}
+			if link.Source == actor && h.allowedLocked(rm) {
+				targets = append(targets, name)
+			}
+		}
+		rm.mu.RUnlock()
+		sort.Strings(targets)
+		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgHandoffUsage, strings.Join(targets, ", ")))
+		return
+	}
+	agent, sm, key, workspace, err := e.commandContextWithWorkspace(p, msg)
+	if err != nil || (e.multiWorkspace && workspace == "") {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgHandoffUnavailable))
+		return
+	}
+	var notice string
+	if args[0] == "accept" {
+		notice = e.acceptHandoff(actor, args[1], agent, sm, key)
+	} else {
+		notice = e.offerHandoff(actor, args, agent, sm)
+	}
+	e.reply(p, msg.ReplyCtx, notice)
+}
+
+// Never export native transcripts, inherited recovery blocks, tool payloads,
+// attachments or provider settings across projects. Filter before truncation.
+func handoffHistory(s *Session, agent Agent) SessionRecoveryContext {
+	entries := s.GetHistory(0)
+	var providers []ProviderConfig
+	if ps, ok := agent.(ProviderSwitcher); ok {
+		providers = ps.ListProviders()
+	}
+	chat := entries[:0]
+	omitted := s.hasRecoveryContext()
+	for _, entry := range entries {
+		if entry.Role != "user" && entry.Role != "assistant" || sensitiveReview.MatchString(entry.Content) {
+			omitted = true
+			continue
+		}
+		for _, provider := range providers {
+			entry.Content = RedactToken(entry.Content, provider.APIKey)
+		}
+		chat = append(chat, entry)
+	}
+	history := formatRecoveryHistory(chat)
+	history.Truncated = history.Truncated || omitted
+	return history
+}
+
+func (e *Engine) offerHandoff(actor relayInbox, args []string, agent Agent, sm *SessionManager) string {
+	rm := e.relayManager
+	denied := e.i18n.T(MsgHandoffUnavailable)
+	rm.mu.RLock()
+	link := rm.live.Links[relaySourceKey(e.name, actor.SessionKey)][args[0]]
+	h := &sessionHandoff{from: e, to: rm.engines[args[0]], link: link, store: sm}
+	ok := link.Source == actor && h.allowedLocked(rm)
+	rm.mu.RUnlock()
+	if !ok {
+		return denied
+	}
+	s := sm.FindByID(sm.ActiveSessionID(actor.SessionKey))
+	if len(args) == 2 {
+		n, err := strconv.Atoi(args[1])
+		if err != nil || n < 1 || e.relayCommandDisabled("list", actor.UserID) {
+			return denied
+		}
+		rows, err := e.listSessionsForChat(agent, sm, actor.SessionKey)
+		if err != nil || n > len(rows) {
+			return denied
+		}
+		s = findRecordedSession(sm, actor.SessionKey, rows[n-1].ID)
+	}
+	if s == nil || findRecordedSession(sm, actor.SessionKey, recordedSessionID(s)) != s {
+		return denied
+	}
+	gen, ok := s.TryLock()
+	if !ok {
+		return e.i18n.T(MsgPreviousProcessing)
+	}
+	h.source, h.ref, h.history = s, recordedSessionID(s), handoffHistory(s, agent)
+	s.UnlockWithoutUpdate(gen)
+	if h.history.Text == "" {
+		return e.i18n.T(MsgRecoveryEmpty)
+	}
+	return h.deliver(rm)
+}
+
+func (h *sessionHandoff) deliver(rm *RelayManager) string {
+	denied := h.from.i18n.T(MsgHandoffUnavailable)
+	p := h.to.platformForName(h.link.Target.Platform)
+	rc, ok := p.(ReplyContextReconstructor)
+	if !ok {
+		return denied
+	}
+	h.to.platformLifecycleMu.Lock()
+	ready := h.to.platformReady[p] && !h.to.stopping
+	h.to.platformLifecycleMu.Unlock()
+	if !ready {
+		return denied
+	}
+	replyCtx, err := rc.ReconstructReplyCtx(h.link.Target.SessionKey)
+	if err != nil {
+		return denied
+	}
+	code := rand.Text()
+	h.expires = time.Now().Add(handoffTTL)
+	rm.mu.Lock()
+	if !h.allowedLocked(rm) {
+		rm.mu.Unlock()
+		return denied
+	}
+	if rm.handoffs == nil {
+		rm.handoffs = make(map[string]*sessionHandoff)
+	}
+	for key, old := range rm.handoffs {
+		if old.from == h.from && old.to == h.to && old.link.Source == h.link.Source {
+			delete(rm.handoffs, key)
+		}
+	}
+	rm.handoffs[code] = h
+	rm.mu.Unlock()
+	forget := func() {
+		rm.mu.Lock()
+		delete(rm.handoffs, code)
+		rm.mu.Unlock()
+	}
+	notice := h.to.i18n.Tf(MsgHandoffInvite, h.from.name, code)
+	if err := h.to.sendWithError(p, replyCtx, notice); err != nil {
+		forget()
+		return denied
+	}
+	time.AfterFunc(time.Until(h.expires), forget)
+	return h.from.i18n.Tf(MsgHandoffSent, h.to.name)
+}
+
+func (e *Engine) acceptHandoff(actor relayInbox, code string, agent Agent, sm *SessionManager, key string) string {
+	denied := e.i18n.T(MsgHandoffUnavailable)
+	rm := e.relayManager
+	rm.mu.RLock()
+	h := rm.handoffs[code]
+	ok := h != nil && h.to == e && h.link.Target == actor && time.Now().Before(h.expires) && h.allowedLocked(rm)
+	rm.mu.RUnlock()
+	if !ok {
+		return denied
+	}
+	if starter, ok := agent.(RecoverySessionStarter); ok && starter.ValidateRecoverySession() != nil {
+		return denied
+	}
+	active := sm.GetOrCreateActive(actor.SessionKey)
+	gen, ok := active.TryLock()
+	if !ok {
+		return e.i18n.T(MsgPreviousProcessing)
+	}
+	defer active.UnlockWithoutUpdate(gen)
+	id, selection := active.GetAgentSessionID(), active.GetExplicitActivatedAt()
+	e.interactiveMu.Lock()
+	previous := e.interactiveStates[key]
+	e.interactiveMu.Unlock()
+
+	// Claim once, under the same lock used for inbox changes. Do not hold the
+	// relay lock over session persistence, teardown, or platform calls.
+	rm.mu.Lock()
+	if rm.handoffs[code] != h || !time.Now().Before(h.expires) || !h.allowedLocked(rm) {
+		rm.mu.Unlock()
+		return denied
+	}
+	delete(rm.handoffs, code)
+	rm.mu.Unlock()
+	if findRecordedSession(h.store, h.link.Source.SessionKey, h.ref) != h.source {
+		return denied
+	}
+	target := recoveryTarget{ID: "handoff:" + h.from.name + ":" + h.source.ID, Name: e.i18n.Tf(MsgHandoffName, h.from.name), recipient: actor.UserID}
+	replacement := sm.newRecoverySession(actor.SessionKey, active, id, target, h.history, selection)
+	if replacement == nil {
+		return denied
+	}
+	replacement.mu.Lock()
+	replacementGen := replacement.lockGen
+	replacement.mu.Unlock()
+	defer replacement.UnlockWithoutUpdate(replacementGen)
+	e.cancelAutoRetry(actor.SessionKey)
+	if previous != nil {
+		e.cleanupInteractiveState(key, previous)
+	}
+	notice := e.i18n.Tf(MsgRecoveryReady, target.Name) + "\n" + e.i18n.T(MsgRecoveryChatOnly)
+	if h.history.Truncated {
+		notice += "\n" + e.i18n.T(MsgRecoveryTruncated)
+	}
+	return notice
+}

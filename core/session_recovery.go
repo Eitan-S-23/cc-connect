@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -45,6 +46,7 @@ func (s *Session) clearRecoveryContext() bool {
 	// native history. Only the pending injection is consumed after success.
 	s.History = append([]HistoryEntry{{Role: "context", Content: s.RecoveryContext, Compacted: s.RecoveryTruncated}}, s.History...)
 	s.RecoveryContext = ""
+	s.HandoffUserID = ""
 	return true
 }
 
@@ -52,10 +54,11 @@ func (s *Session) clearRecoveryContext() bool {
 // into a fresh local session. ID may differ from the currently active backend
 // session, which is what lets /recover target any row the user sees in /list.
 type recoveryTarget struct {
-	ID       string
-	Name     string
-	Provider string
-	local    *Session
+	ID        string
+	Name      string
+	Provider  string
+	recipient string
+	local     *Session
 }
 
 // newRecoverySession atomically checks the source selection and prepares the
@@ -66,18 +69,31 @@ type recoveryTarget struct {
 func (sm *SessionManager) newRecoverySession(key string, active *Session, activeID string, target recoveryTarget, history SessionRecoveryContext, selection time.Time) *Session {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
-	if sm.activeSession[key] != active.ID || active.GetAgentSessionID() != activeID || !active.GetExplicitActivatedAt().Equal(selection) {
+	if sm.activeSession[key] != active.ID || sm.sessions[active.ID] != active || active.GetAgentSessionID() != activeID || !active.GetExplicitActivatedAt().Equal(selection) {
 		return nil
 	}
+	legacy := sm.legacyData
 	s := sm.createLocked(key, target.Name)
 	s.RecoveredFrom = target.ID
 	s.RecoveryContext = history.Text
 	s.RecoveryTruncated = history.Truncated
+	s.HandoffUserID = target.recipient
 	s.ActiveProvider = target.Provider
 	s.markExplicitlyActivatedLocked()
-	_, _ = s.TryLock()
-	sm.saveLocked()
-	return s
+	gen, ok := s.TryLock()
+	if ok {
+		if err := sm.persistLocked(); err == nil {
+			return s
+		} else {
+			slog.Error("session: recovery not persisted", "error", err)
+		}
+		s.UnlockWithoutUpdate(gen)
+	}
+	sm.deleteByIDLocked(s.ID)
+	sm.activeSession[key] = active.ID
+	sm.counter--
+	sm.legacyData = legacy
+	return nil
 }
 
 func (e *Engine) sendSessionRecoveryOffer(p Platform, replyCtx any, agent Agent, session *Session, message string, err error) bool {

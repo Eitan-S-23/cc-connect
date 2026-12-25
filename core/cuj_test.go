@@ -129,6 +129,10 @@ func TestCUJ_Relay1_PrivateBindingStreamsInTargetAndReturnsResult(t *testing.T) 
 	runLivePrivateJourney(t)
 }
 
+func TestCUJ_B13_PrivateSessionHandoff(t *testing.T) {
+	runSessionHandoffJourney(t)
+}
+
 func TestCUJ_Relay5_EmbeddedGuideAndOneTimeHint(t *testing.T) {
 	f := newLiveFixture(t)
 	f.b.EnableManagedSkills(NewManagedSkills("test"))
@@ -3397,7 +3401,7 @@ func TestCUJ_B4_RecordedHistoryRecoveryAcrossAgentCapabilities(t *testing.T) {
 	agent := struct{ Agent }{impl} // Deliberately no HistoryProvider/SessionRecoveryProvider.
 	e, p, source := newRecoveryTestEngine(t, agent)
 	e.ReceiveMessage(p, recoveryUserMessage("/list"))
-	if !strings.Contains(strings.Join(p.getSent(), "\n"), "default") {
+	if !strings.Contains(strings.Join(p.getSent(), "\n"), "original task") {
 		t.Fatal("recorded conversation missing from list")
 	}
 	e.ReceiveMessage(p, recoveryUserMessage("/recover 1"))

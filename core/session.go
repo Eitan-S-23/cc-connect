@@ -35,6 +35,7 @@ type Session struct {
 	RecoveredFrom     string `json:"recovered_from,omitempty"`
 	RecoveryContext   string `json:"recovery_context,omitempty"`
 	RecoveryTruncated bool   `json:"recovery_truncated,omitempty"`
+	HandoffUserID     string `json:"handoff_user_id,omitempty"` // only this private recipient may start a pending handoff
 	// ActiveProvider is the agent provider name that was active when this
 	// session last took a turn. It is restored before --resume so that a
 	// cc-connect process restart does not silently drop a user's
@@ -356,6 +357,10 @@ func (s *Session) ClearHistory() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.History = nil
+	s.HandoffUserID = ""
+	s.RecoveredFrom = ""
+	s.RecoveryContext = ""
+	s.RecoveryTruncated = false
 }
 
 // HistoryLen returns the current number of history entries.
@@ -811,46 +816,87 @@ func (sm *SessionManager) deleteByIDLocked(id string) {
 	}
 }
 
-// Save persists current state to disk. Safe to call from outside (e.g. after message processing).
+// snapshotLocked never carries runtime locks, relay reservations or busy state.
+func (s *Session) snapshotLocked() *Session {
+	return &Session{
+		ID:                  s.ID,
+		Name:                s.Name,
+		AgentSessionID:      s.AgentSessionID,
+		AgentType:           s.AgentType,
+		PastAgentSessionIDs: append([]string(nil), s.PastAgentSessionIDs...),
+		RecoveredFrom:       s.RecoveredFrom,
+		RecoveryContext:     s.RecoveryContext,
+		RecoveryTruncated:   s.RecoveryTruncated,
+		HandoffUserID:       s.HandoffUserID,
+		ActiveProvider:      s.ActiveProvider,
+		History:             append([]HistoryEntry(nil), s.History...),
+		CreatedAt:           s.CreatedAt,
+		UpdatedAt:           s.UpdatedAt,
+		LastUserActivity:    s.LastUserActivity,
+		ExplicitActivatedAt: s.ExplicitActivatedAt,
+	}
+}
+
+// A settings reset must detach the old execution handle, not erase a conversation.
+// Preserve the original local ID so saved local-only references still resolve.
+func (sm *SessionManager) resetActiveLocked(key string) *Session {
+	s := sm.sessions[sm.activeSession[key]]
+	if s == nil {
+		return sm.createLocked(key, "")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.History) == 0 && s.RecoveryContext == "" && !s.busy {
+		s.recordPastAgentSessionID()
+		s.AgentSessionID, s.AgentType = "", ""
+		s.RecoveredFrom, s.RecoveryTruncated = "", false
+		return s
+	}
+	archived := s.snapshotLocked()
+	archived.activity = sm.activity
+	sm.sessions[s.ID] = archived
+	// Late callbacks on the retired handle cannot mutate the archive or the new chat.
+	s.AgentSessionID, s.AgentType, s.RecoveryContext, s.RecoveredFrom = "", "", "", ""
+	s.History, s.RecoveryTruncated = nil, false
+	s.HandoffUserID = ""
+	fresh := sm.createLocked(key, "")
+	fresh.ActiveProvider = archived.ActiveProvider
+	return fresh
+}
+
+func (sm *SessionManager) resetActive(key string) {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	sm.resetActiveLocked(key)
+	sm.saveLocked()
+}
+
+// Save serializes snapshot creation and publication so an older writer cannot win.
 func (sm *SessionManager) Save() {
-	sm.mu.RLock()
-	defer sm.mu.RUnlock()
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
 	sm.saveLocked()
 }
 
 func (sm *SessionManager) saveLocked() {
+	if err := sm.persistLocked(); err != nil {
+		slog.Error("session: failed to persist", "path", sm.storePath, "error", err)
+	}
+}
+
+func (sm *SessionManager) persistLocked() error {
 	if sm.storePath == "" {
-		return
+		return nil
 	}
 
 	// Build a deep-copy snapshot to avoid racing with concurrent Session mutations.
 	snapSessions := make(map[string]*Session, len(sm.sessions))
 	for id, s := range sm.sessions {
 		s.mu.Lock()
-		agentSID := s.AgentSessionID
-		if agentSID == ContinueSession {
-			agentSID = ""
+		if s.AgentSessionID == ContinueSession {
 			s.AgentSessionID = ""
 		}
-		snapSessions[id] = &Session{
-			ID:                  s.ID,
-			Name:                s.Name,
-			AgentSessionID:      agentSID,
-			AgentType:           s.AgentType,
-			PastAgentSessionIDs: append([]string(nil), s.PastAgentSessionIDs...),
-			RecoveredFrom:       s.RecoveredFrom,
-			RecoveryContext:     s.RecoveryContext,
-			RecoveryTruncated:   s.RecoveryTruncated,
-			ActiveProvider:      s.ActiveProvider,
-			History:             append([]HistoryEntry(nil), s.History...),
-			CreatedAt:           s.CreatedAt,
-			UpdatedAt:           s.UpdatedAt,
-			LastUserActivity:    s.LastUserActivity,
-			// #1731: explicit-activation timestamp must survive a process
-			// restart; otherwise a /switch followed by a crash would lose the
-			// exemption and the next message after restart would be rotated.
-			ExplicitActivatedAt: s.ExplicitActivatedAt,
-		}
+		snapSessions[id] = s.snapshotLocked()
 		s.mu.Unlock()
 	}
 
@@ -882,16 +928,15 @@ func (sm *SessionManager) saveLocked() {
 	}
 	data, err := json.MarshalIndent(snap, "", "  ")
 	if err != nil {
-		slog.Error("session: failed to marshal", "error", err)
-		return
+		return fmt.Errorf("marshal session snapshot: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(sm.storePath), 0o755); err != nil {
-		slog.Error("session: failed to create dir", "error", err)
-		return
+		return fmt.Errorf("create session directory: %w", err)
 	}
 	if err := AtomicWriteFile(sm.storePath, data, 0o644); err != nil {
-		slog.Error("session: failed to write", "path", sm.storePath, "error", err)
+		return fmt.Errorf("write session snapshot: %w", err)
 	}
+	return nil
 }
 
 func (sm *SessionManager) load() {
@@ -1068,7 +1113,7 @@ func (sm *SessionManager) PruneDuplicateSessions(mergeHistory bool) PruneResult 
 		var keep *Session
 		for _, s := range sessions {
 			s.mu.Lock()
-			hasHistory := len(s.History) > 0
+			hasHistory := len(s.History) > 0 || s.RecoveryContext != ""
 			s.mu.Unlock()
 			if hasHistory {
 				keep = s
@@ -1088,6 +1133,10 @@ func (sm *SessionManager) PruneDuplicateSessions(mergeHistory bool) PruneResult 
 			}
 
 			old.mu.Lock()
+			if old.RecoveryContext != "" || old.busy || (!mergeHistory && old.AgentSessionID != "") {
+				old.mu.Unlock()
+				continue
+			}
 			hasHistory := len(old.History) > 0
 			oldHistoryLen := len(old.History)
 			old.mu.Unlock()
@@ -1150,7 +1199,7 @@ func (sm *SessionManager) PruneDuplicateSessions(mergeHistory bool) PruneResult 
 	return result
 }
 
-// PruneEmptySessions removes sessions with no history entries. Returns count of removed.
+// PruneEmptySessions preserves resumable, pending and in-flight sessions.
 func (sm *SessionManager) PruneEmptySessions() int {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
@@ -1158,7 +1207,7 @@ func (sm *SessionManager) PruneEmptySessions() int {
 	removed := 0
 	for _, s := range sm.sessions {
 		s.mu.Lock()
-		isEmpty := len(s.History) == 0
+		isEmpty := !s.busy && len(s.History) == 0 && s.RecoveryContext == "" && s.AgentSessionID == ""
 		s.mu.Unlock()
 
 		if isEmpty {
