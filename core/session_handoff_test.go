@@ -163,13 +163,12 @@ func (p *handoffCardPlatform) inviteKeys() []string {
 }
 
 type handoffCardFixture struct {
-	rm     *RelayManager
-	a, b   *Engine
-	pa     *liveTestPlatform
-	pb     *handoffCardPlatform
-	agent  *liveTestAgent
-	as     *liveTestSession
-	closed bool
+	rm    *RelayManager
+	a, b  *Engine
+	pa    *liveTestPlatform
+	pb    *handoffCardPlatform
+	agent *liveTestAgent
+	as    *liveTestSession
 }
 
 func newHandoffCardFixture(t *testing.T) *handoffCardFixture {
