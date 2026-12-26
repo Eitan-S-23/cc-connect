@@ -337,7 +337,7 @@ func readPiWorkLog(ctx context.Context, path string) (core.SessionWorkLog, error
 	if err != nil {
 		return core.SessionWorkLog{}, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1*1024*1024)

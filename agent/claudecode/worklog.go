@@ -32,7 +32,7 @@ func readClaudeWorkLog(ctx context.Context, path string) (core.SessionWorkLog, e
 	if err != nil {
 		return core.SessionWorkLog{}, fmt.Errorf("claudecode: open session file: %w", err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 64*1024), maxClaudeWorkLogLineBytes)
