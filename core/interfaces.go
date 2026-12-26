@@ -491,6 +491,20 @@ type SessionRecoveryProvider interface {
 	GetSessionRecoveryContext(ctx context.Context, sessionID string) (SessionRecoveryContext, error)
 }
 
+// SessionWorkLog is a readable work-log snapshot exported for handoff:
+// visible messages, tool calls/results and native compaction summaries.
+type SessionWorkLog struct {
+	Entries   []HistoryEntry
+	Truncated bool
+}
+
+// SessionWorkLogProvider exports a readable work-log snapshot without resuming
+// or modifying the original backend session. Raw thinking, encrypted payloads,
+// attachments and opaque backend state must never be returned.
+type SessionWorkLogProvider interface {
+	GetSessionWorkLog(ctx context.Context, sessionID string) (SessionWorkLog, error)
+}
+
 // ErrSessionResumeUnsafe prevents automatic fresh-start fallback when an
 // adapter cannot safely attach the requested identity to its shared backend.
 // The user can explicitly prepare readable history with /recover instead.

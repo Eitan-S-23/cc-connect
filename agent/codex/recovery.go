@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/chenhg5/cc-connect/agent/internal/worklog"
 	"github.com/chenhg5/cc-connect/core"
 	"github.com/google/uuid"
 )
@@ -33,6 +34,45 @@ func (a *Agent) GetSessionRecoveryContext(ctx context.Context, id string) (core.
 		return core.SessionRecoveryContext{}, fmt.Errorf("codex recovery: %w", err)
 	}
 	return core.SessionRecoveryContext{Text: b.text(), Truncated: b.truncated}, nil
+}
+
+// GetSessionWorkLog 读取 Codex 原生可读工作记录，直接用于会话交接快照。
+// 只导出可见消息、工具调用/结果与压缩摘要；加密项、推理项、开发者指令和
+// 环境上下文都会跳过。读取失败由交接核心层回退到本地已记录聊天。
+func (a *Agent) GetSessionWorkLog(ctx context.Context, id string) (core.SessionWorkLog, error) {
+	a.mu.RLock()
+	home := a.codexHome
+	a.mu.RUnlock()
+	sink := &codexWorkLogSink{buf: &worklog.Buffer{}}
+	if err := readRecoveryHistory(ctx, id, home, nil, nil, map[string]bool{}, sink); err != nil {
+		return core.SessionWorkLog{}, fmt.Errorf("codex work log: %w", err)
+	}
+	return core.SessionWorkLog{Entries: sink.buf.Entries(), Truncated: sink.buf.Truncated()}, nil
+}
+
+// codexWorkLogSink 将恢复导出的角色名映射为交接工作记录使用的统一角色。
+type codexWorkLogSink struct {
+	buf *worklog.Buffer
+}
+
+func (s *codexWorkLogSink) add(role, text string) {
+	switch role {
+	case "summary":
+		role = "context"
+	case "tool call (historical)":
+		role = "tool call"
+	case "tool result (historical)":
+		role = "tool result"
+	}
+	s.buf.Add(role, text)
+}
+
+func (s *codexWorkLogSink) markTruncated() { s.buf.MarkTruncated() }
+
+// recoverySink 接收恢复导出的可读条目与截断状态。
+type recoverySink interface {
+	add(role, text string)
+	markTruncated()
 }
 
 // Retain the initial request and a bounded tail, never opaque response items.
@@ -65,6 +105,8 @@ func (b *recoveryBuffer) add(role, text string) {
 		b.truncated = true
 	}
 }
+
+func (b *recoveryBuffer) markTruncated() { b.truncated = true }
 
 func (b *recoveryBuffer) text() string {
 	if b.firstUser == "" && len(b.recent) == 0 {
@@ -105,7 +147,7 @@ type recoveryBase struct {
 
 // Paginated forks reference a bounded parent prefix instead of copying it.
 // Following the reference without its cutoff would import later parent turns.
-func readRecoveryHistory(ctx context.Context, id, home string, end, byteEnd *int64, visiting map[string]bool, b *recoveryBuffer) error {
+func readRecoveryHistory(ctx context.Context, id, home string, end, byteEnd *int64, visiting map[string]bool, b recoverySink) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -171,7 +213,7 @@ func readRecoveryHistory(ctx context.Context, id, home string, end, byteEnd *int
 				return fmt.Errorf("invalid compaction record")
 			}
 			b.add("summary", compact.Message)
-			b.truncated = true
+			b.markTruncated()
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -183,7 +225,7 @@ func readRecoveryHistory(ctx context.Context, id, home string, end, byteEnd *int
 	return nil
 }
 
-func readRecoveryBase(ctx context.Context, payload json.RawMessage, home string, visiting map[string]bool, b *recoveryBuffer) error {
+func readRecoveryBase(ctx context.Context, payload json.RawMessage, home string, visiting map[string]bool, b recoverySink) error {
 	var meta struct {
 		HistoryMode string        `json:"history_mode"`
 		HistoryBase *recoveryBase `json:"history_base"`
@@ -201,7 +243,7 @@ func readRecoveryBase(ctx context.Context, payload json.RawMessage, home string,
 	return readRecoveryHistory(ctx, base.ThreadID, home, base.End, base.Bytes, visiting, b)
 }
 
-func addRecoveryItem(payload json.RawMessage, b *recoveryBuffer) error {
+func addRecoveryItem(payload json.RawMessage, b recoverySink) error {
 	var item struct {
 		Type    string          `json:"type"`
 		Role    string          `json:"role"`

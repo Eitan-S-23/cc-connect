@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"crypto/rand"
 	"log/slog"
 	"sort"
@@ -10,6 +11,10 @@ import (
 )
 
 const handoffTTL = 10 * time.Minute
+
+// handoffReadTimeout 限制原生工作记录读取耗时；超时或读取失败时回退到
+// 本地已记录的聊天内容，避免交接请求被上游阻塞。
+var handoffReadTimeout = 30 * time.Second
 
 // An invitation is neither an execution grant nor a backend resume token. Only
 // the addressed private inbox can consume it, once, on this daemon.
@@ -140,29 +145,74 @@ func (e *Engine) cmdHandoff(p Platform, msg *Message, args []string) {
 	e.reply(p, msg.ReplyCtx, notice)
 }
 
-// Never export native transcripts, inherited recovery blocks, tool payloads,
-// attachments or provider settings across projects. Filter before truncation.
-func handoffHistory(s *Session, agent Agent) SessionRecoveryContext {
-	entries := s.GetHistory(0)
+// handoffHistory snapshots the source work record. When the agent supports it,
+// the native readable work log (visible messages, tool calls/results and native
+// summaries) is used directly; any read error, timeout or empty result falls
+// back to the local recorded conversation. Sensitive entries are always dropped
+// before truncation so secrets never reach the recipient.
+func handoffHistory(ctx context.Context, s *Session, ref string, agent Agent) SessionRecoveryContext {
 	var providers []ProviderConfig
 	if ps, ok := agent.(ProviderSwitcher); ok {
 		providers = ps.ListProviders()
 	}
-	chat := entries[:0]
-	omitted := s.hasRecoveryContext()
+	nativeID := ref != "" && ref != ContinueSession && !strings.HasPrefix(ref, "local:")
+	if nativeID {
+		if provider, ok := agent.(SessionWorkLogProvider); ok {
+			workLog, err := provider.GetSessionWorkLog(ctx, ref)
+			if err == nil && len(workLog.Entries) > 0 {
+				entries, omitted := handoffFilterEntries(workLog.Entries, providers, true)
+				history := formatRecoveryHistory(entries)
+				if strings.TrimSpace(history.Text) != "" {
+					history.ChatOnly = false
+					history.Truncated = history.Truncated || workLog.Truncated || omitted
+					return history
+				}
+				if omitted {
+					slog.Info("handoff: native work log had no safe entries; using recorded conversation", "agent", agent.Name())
+				}
+			}
+			if err != nil {
+				slog.Warn("handoff: native work log unavailable; using recorded conversation", "agent", agent.Name(), "error", err)
+			}
+		}
+	}
+	entries := s.GetHistory(0)
+	chat, omitted := handoffFilterEntries(entries, providers, false)
+	omitted = omitted || s.hasRecoveryContext()
+	history := formatRecoveryHistory(chat)
+	history.Truncated = history.Truncated || omitted
+	return history
+}
+
+// handoffFilterEntries keeps only readable roles, drops entries matching known
+// sensitive patterns and redacts configured provider keys. Native work logs may
+// carry tool progress and compaction summaries; local fallback stays limited to
+// visible user/assistant messages and never exports nested recovery blocks.
+func handoffFilterEntries(entries []HistoryEntry, providers []ProviderConfig, native bool) ([]HistoryEntry, bool) {
+	kept := make([]HistoryEntry, 0, len(entries))
+	omitted := false
 	for _, entry := range entries {
-		if entry.Role != "user" && entry.Role != "assistant" || sensitiveReview.MatchString(entry.Content) {
+		allowed := entry.Role == "user" || entry.Role == "assistant"
+		if native {
+			switch entry.Role {
+			case "context", "tool call", "tool result":
+				allowed = true
+			}
+		}
+		if !allowed {
+			omitted = true
+			continue
+		}
+		if sensitiveReview.MatchString(entry.Content) {
 			omitted = true
 			continue
 		}
 		for _, provider := range providers {
 			entry.Content = RedactToken(entry.Content, provider.APIKey)
 		}
-		chat = append(chat, entry)
+		kept = append(kept, entry)
 	}
-	history := formatRecoveryHistory(chat)
-	history.Truncated = history.Truncated || omitted
-	return history
+	return kept, omitted
 }
 
 func (e *Engine) offerHandoff(actor relayInbox, args []string, agent Agent, sm *SessionManager) string {
@@ -195,7 +245,10 @@ func (e *Engine) offerHandoff(actor relayInbox, args []string, agent Agent, sm *
 	if !ok {
 		return e.i18n.T(MsgPreviousProcessing)
 	}
-	h.source, h.ref, h.history = s, recordedSessionID(s), handoffHistory(s, agent)
+	ctx, cancel := context.WithTimeout(e.ctx, handoffReadTimeout)
+	defer cancel()
+	h.source, h.ref = s, recordedSessionID(s)
+	h.history = handoffHistory(ctx, s, h.ref, agent)
 	s.UnlockWithoutUpdate(gen)
 	if h.history.Text == "" {
 		return e.i18n.T(MsgRecoveryEmpty)
@@ -313,7 +366,10 @@ func (e *Engine) acceptHandoff(actor relayInbox, code string, agent Agent, sm *S
 	if previous != nil {
 		e.cleanupInteractiveState(key, previous)
 	}
-	notice := e.i18n.Tf(MsgRecoveryReady, target.Name) + "\n" + e.i18n.T(MsgRecoveryChatOnly)
+	notice := e.i18n.Tf(MsgRecoveryReady, target.Name)
+	if h.history.ChatOnly {
+		notice += "\n" + e.i18n.T(MsgRecoveryChatOnly)
+	}
 	if h.history.Truncated {
 		notice += "\n" + e.i18n.T(MsgRecoveryTruncated)
 	}

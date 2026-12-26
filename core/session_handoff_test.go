@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -438,5 +439,160 @@ func TestSessionHandoff_BusyConcurrentAndSynthetic(t *testing.T) {
 	}
 	if f.agent.starts.Load() != 0 || !prepared.hasRecoveryContext() {
 		t.Fatal("unexpected execution")
+	}
+}
+
+// nativeWorkLogAgent 模拟支持原生工作记录导出的源 Agent，可配置返回结果、
+// 截断标记、错误、延迟与 Provider 配置。
+type nativeWorkLogAgent struct {
+	*liveTestAgent
+	log       SessionWorkLog
+	err       error
+	delay     time.Duration
+	called    atomic.Int32
+	gotCtxErr error
+	providers []ProviderConfig
+}
+
+func (a *nativeWorkLogAgent) ListProviders() []ProviderConfig {
+	return append([]ProviderConfig(nil), a.providers...)
+}
+func (a *nativeWorkLogAgent) SetProviders([]ProviderConfig) {}
+func (a *nativeWorkLogAgent) SetActiveProvider(string) bool { return false }
+func (a *nativeWorkLogAgent) GetActiveProvider() *ProviderConfig {
+	return nil
+}
+
+func (a *nativeWorkLogAgent) GetSessionWorkLog(ctx context.Context, _ string) (SessionWorkLog, error) {
+	a.called.Add(1)
+	if a.delay > 0 {
+		select {
+		case <-time.After(a.delay):
+		case <-ctx.Done():
+			a.gotCtxErr = ctx.Err()
+			return SessionWorkLog{}, ctx.Err()
+		}
+	}
+	return a.log, a.err
+}
+
+func TestHandoffUsesNativeWorkLogSnapshotDirectly(t *testing.T) {
+	f, source, prior := handoffFixture(t)
+	providerKey := "old-key"
+	native := &nativeWorkLogAgent{
+		liveTestAgent: f.a.agent.(*liveTestAgent),
+		providers:     []ProviderConfig{{Name: "source-only", APIKey: providerKey}},
+		log: SessionWorkLog{
+			Entries: []HistoryEntry{
+				{Role: "user", Content: "NATIVE_REQUIREMENT"},
+				{Role: "assistant", Content: "NATIVE_VISIBLE_REPORT"},
+				{Role: "tool call", Content: "Bash\nNATIVE_TOOL_INPUT"},
+				{Role: "tool result", Content: "NATIVE_TOOL_OUTPUT"},
+				{Role: "context", Content: "NATIVE_COMPACTION_SUMMARY", Compacted: true},
+				{Role: "assistant", Content: "provider key old-key in reply"},
+				{Role: "user", Content: "Authorization: Bearer native-private-token"},
+				{Role: "unknown", Content: "NATIVE_HIDDEN_ROLE"},
+			},
+		},
+	}
+	f.a.agent = native
+	confirm := inviteHandoff(t, f, "/handoff b")
+	if native.called.Load() != 1 {
+		t.Fatalf("native work log calls=%d, want 1", native.called.Load())
+	}
+	if strings.Contains(strings.Join(f.pa.getSent(), "\n"), "NATIVE_REQUIREMENT") {
+		t.Fatal("native content disclosed in sender notice")
+	}
+	f.command(f.b, f.pb, "b-chat", confirm)
+	prepared := f.b.sessions.GetOrCreateActive(handoffTargetKey)
+	if prepared == prior || !prepared.hasRecoveryContext() {
+		t.Fatal("accept did not prepare native work-log session")
+	}
+	for _, want := range []string{"NATIVE_REQUIREMENT", "NATIVE_VISIBLE_REPORT", "NATIVE_TOOL_INPUT", "NATIVE_TOOL_OUTPUT", "NATIVE_COMPACTION_SUMMARY"} {
+		if !strings.Contains(prepared.RecoveryContext, want) {
+			t.Errorf("native work log missing %q: %s", want, prepared.RecoveryContext)
+		}
+	}
+	for _, forbidden := range []string{"NATIVE_HIDDEN_ROLE", "old-key", "native-private-token", "TOOL_RESULT", "NESTED_TRANSCRIPT", "source-thread"} {
+		if strings.Contains(prepared.RecoveryContext, forbidden) {
+			t.Errorf("native work log leaked %q", forbidden)
+		}
+	}
+	if !prepared.RecoveryTruncated {
+		t.Fatal("omitted native entries did not mark the handoff as truncated")
+	}
+	notice := strings.Join(f.pb.getSent(), "\n")
+	if !strings.Contains(notice, "No model request") || strings.Contains(notice, f.b.i18n.T(MsgRecoveryChatOnly)) {
+		t.Fatalf("native handoff notice incorrect: %s", notice)
+	}
+	if source.GetAgentSessionID() != "source-thread" || source.HistoryLen() != 5 || prepared.HandoffUserID != "admin" || f.agent.starts.Load() != 0 {
+		t.Fatal("native handoff mutated source, lost approval state or auto-started a task")
+	}
+}
+
+func TestHandoffFallsBackToLocalChatWhenNativeWorkLogFails(t *testing.T) {
+	for _, mode := range []string{"error", "timeout", "empty"} {
+		t.Run(mode, func(t *testing.T) {
+			previousTimeout := handoffReadTimeout
+			t.Cleanup(func() { handoffReadTimeout = previousTimeout })
+			f, _, prior := handoffFixture(t)
+			native := &nativeWorkLogAgent{liveTestAgent: f.a.agent.(*liveTestAgent)}
+			switch mode {
+			case "error":
+				native.err = errors.New("upstream read failed")
+			case "timeout":
+				handoffReadTimeout = 20 * time.Millisecond
+				native.delay = time.Second
+			case "empty":
+				native.log = SessionWorkLog{}
+			}
+			f.a.agent = native
+			confirm := inviteHandoff(t, f, "/handoff b")
+			if native.called.Load() != 1 {
+				t.Fatalf("native work log calls=%d, want 1", native.called.Load())
+			}
+			if mode == "timeout" && !errors.Is(native.gotCtxErr, context.DeadlineExceeded) {
+				t.Fatalf("native work log did not receive deadline: %v", native.gotCtxErr)
+			}
+			f.command(f.b, f.pb, "b-chat", confirm)
+			prepared := f.b.sessions.GetOrCreateActive(handoffTargetKey)
+			if prepared == prior || !prepared.hasRecoveryContext() {
+				t.Fatal("fallback did not prepare a handoff session")
+			}
+			for _, want := range []string{"ORIGINAL_REQUIREMENT", "WORK_ALREADY_DONE"} {
+				if !strings.Contains(prepared.RecoveryContext, want) {
+					t.Errorf("local fallback missing %q: %s", want, prepared.RecoveryContext)
+				}
+			}
+			for _, forbidden := range []string{"TOOL_RESULT", "NESTED_TRANSCRIPT", "example-private-value"} {
+				if strings.Contains(prepared.RecoveryContext, forbidden) {
+					t.Errorf("local fallback leaked %q", forbidden)
+				}
+			}
+			notice := strings.Join(f.pb.getSent(), "\n")
+			if !strings.Contains(notice, f.b.i18n.T(MsgRecoveryChatOnly)) || !prepared.RecoveryTruncated {
+				t.Fatalf("fallback notice/truncation incorrect: %s truncated=%v", notice, prepared.RecoveryTruncated)
+			}
+		})
+	}
+}
+
+func TestHandoffRejectsWhenNativeAndLocalBothEmpty(t *testing.T) {
+	f, source, prior := handoffFixture(t)
+	native := &nativeWorkLogAgent{liveTestAgent: f.a.agent.(*liveTestAgent), log: SessionWorkLog{}}
+	f.a.agent = native
+	source.ClearHistory()
+	f.command(f.a, f.pa, "a-chat", "/handoff b")
+	if native.called.Load() != 1 {
+		t.Fatalf("native work log calls=%d, want 1", native.called.Load())
+	}
+	f.rm.mu.RLock()
+	pending := len(f.rm.handoffs)
+	f.rm.mu.RUnlock()
+	if pending != 0 || len(f.pb.getSent()) != 0 || f.b.sessions.GetOrCreateActive(handoffTargetKey) != prior {
+		t.Fatal("empty source leaked an invitation or altered the target")
+	}
+	if !strings.Contains(strings.Join(f.pa.getSent(), "\n"), "No readable context") {
+		t.Fatalf("sender was not told that source work log is empty: %v", f.pa.getSent())
 	}
 }

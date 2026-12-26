@@ -199,3 +199,63 @@ func TestRecoveryReadOnlyLocalTranscript(t *testing.T) {
 		t.Logf("read-only export: bytes=%d truncated=%v original_sha256_unchanged=true", len(got.Text), got.Truncated)
 	}
 }
+
+func TestSessionWorkLogExportsReadableToolsAndSummaries(t *testing.T) {
+	home := t.TempDir()
+	path, original := writeRecoveryFixture(t, home, recoveryParentID,
+		`{"type":"session_meta","payload":{"history_mode":"paginated"}}`,
+		recoveryMessage("developer", "OLD_SYSTEM_INSTRUCTIONS"),
+		recoveryMessage("user", "# AGENTS.md instructions\nOLD_PROJECT_INSTRUCTIONS"),
+		recoveryMessage("user", "CODEX_INITIAL_REQUEST"),
+		`{"type":"response_item","payload":{"type":"reasoning","encrypted_content":"SECRET_CIPHERTEXT","content":"opaque-shape"}}`,
+		`{"type":"response_item","payload":{"type":"compaction","encrypted_content":"SECRET_COMPACTION"}}`,
+		`{"type":"response_item","payload":{"type":"function_call","name":"shell","call_id":"call-1","arguments":"{\"cmd\":\"go test ./...\"}"}}`,
+		`{"type":"response_item","payload":{"type":"function_call_output","call_id":"call-1","output":"CODEX_TOOL_OUTPUT"}}`,
+		`{"type":"compacted","payload":{"message":"CODEX_COMPACT_SUMMARY"}}`,
+		recoveryMessage("assistant", "CODEX_ASSISTANT_PROGRESS"),
+	)
+	a := &Agent{codexHome: home}
+	got, err := a.GetSessionWorkLog(context.Background(), recoveryParentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Entries) != 5 || !got.Truncated {
+		t.Fatalf("entries=%+v truncated=%v", got.Entries, got.Truncated)
+	}
+	wantRoles := []string{"user", "tool call", "tool result", "context", "assistant"}
+	for i, role := range wantRoles {
+		if got.Entries[i].Role != role {
+			t.Fatalf("entry %d role=%q, want %q", i, got.Entries[i].Role, role)
+		}
+	}
+	joined := ""
+	for _, entry := range got.Entries {
+		joined += entry.Content + "\n"
+	}
+	for _, want := range []string{"CODEX_INITIAL_REQUEST", "shell", "go test ./...", "CODEX_TOOL_OUTPUT", "CODEX_COMPACT_SUMMARY", "CODEX_ASSISTANT_PROGRESS"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing %q in work log", want)
+		}
+	}
+	for _, forbidden := range []string{"SECRET_CIPHERTEXT", "SECRET_COMPACTION", "OLD_SYSTEM_INSTRUCTIONS", "OLD_PROJECT_INSTRUCTIONS", "encrypted_content"} {
+		if strings.Contains(joined, forbidden) {
+			t.Errorf("work log exported %q", forbidden)
+		}
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || sha256.Sum256(original) != sha256.Sum256(after) {
+		t.Fatal("work log export changed original transcript")
+	}
+}
+
+func TestSessionWorkLogMissingAndCancelledFailSafely(t *testing.T) {
+	a := &Agent{codexHome: t.TempDir()}
+	if _, err := a.GetSessionWorkLog(context.Background(), recoveryParentID); err == nil {
+		t.Fatal("missing work log returned no error")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := a.GetSessionWorkLog(ctx, recoveryParentID); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancellation error = %v", err)
+	}
+}

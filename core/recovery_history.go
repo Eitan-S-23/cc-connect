@@ -113,7 +113,7 @@ func formatRecoveryHistory(entries []HistoryEntry) SessionRecoveryContext {
 		result.Truncated = result.Truncated || entry.Compacted
 		role := entry.Role
 		switch role {
-		case "user", "assistant", "context":
+		case "user", "assistant", "context", "tool call", "tool result":
 		default:
 			continue
 		}

@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"github.com/chenhg5/cc-connect/agent/internal/skillroots"
+	"github.com/chenhg5/cc-connect/agent/internal/worklog"
 	"github.com/chenhg5/cc-connect/core"
 )
 
@@ -314,6 +315,106 @@ func (a *Agent) GetSessionHistory(ctx context.Context, sessionID string, limit i
 	}
 
 	return readPiHistory(ctx, sessFile, limit)
+}
+
+// GetSessionWorkLog 读取 pi 原生可读工作记录，直接作为会话交接快照。
+// 导出可见消息、工具调用、工具结果与压缩摘要，跳过思考内容、附件与内部状态；
+// 文件缺失或读取错误由交接核心层回退到本地已记录聊天。
+func (a *Agent) GetSessionWorkLog(ctx context.Context, sessionID string) (core.SessionWorkLog, error) {
+	sessDir := piSessionDir(a.workDir)
+	if sessDir == "" {
+		return core.SessionWorkLog{}, nil
+	}
+	sessFile := findSessionFile(sessDir, sessionID)
+	if sessFile == "" {
+		return core.SessionWorkLog{}, nil
+	}
+	return readPiWorkLog(ctx, sessFile)
+}
+
+func readPiWorkLog(ctx context.Context, path string) (core.SessionWorkLog, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return core.SessionWorkLog{}, err
+	}
+	defer f.Close()
+
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1*1024*1024)
+	buf := &worklog.Buffer{}
+	for scanner.Scan() {
+		if err := ctx.Err(); err != nil {
+			return core.SessionWorkLog{}, err
+		}
+		var entry map[string]any
+		if err := json.Unmarshal(scanner.Bytes(), &entry); err != nil {
+			continue
+		}
+		switch entry["type"] {
+		case "compaction":
+			summary, _ := entry["summary"].(string)
+			buf.Add("context", summary)
+			buf.MarkTruncated()
+		case "message":
+			msg, _ := entry["message"].(map[string]any)
+			if msg == nil {
+				continue
+			}
+			role, _ := msg["role"].(string)
+			switch role {
+			case "user", "assistant":
+				text, _ := msg["content"].(string)
+				content, _ := msg["content"].([]any)
+				for _, c := range content {
+					item, _ := c.(map[string]any)
+					if item == nil {
+						continue
+					}
+					switch item["type"] {
+					case "text":
+						if t, ok := item["text"].(string); ok && t != "" {
+							if text != "" {
+								text += "\n"
+							}
+							text += t
+						}
+					case "toolCall":
+						if text != "" {
+							buf.Add(role, text)
+							text = ""
+						}
+						name, _ := item["name"].(string)
+						buf.Add("tool call", strings.TrimSpace(name+"\n"+extractToolInput(item)))
+					}
+				}
+				if text != "" {
+					buf.Add(role, text)
+				}
+			case "toolResult":
+				name, _ := msg["toolName"].(string)
+				output, _ := msg["content"].(string)
+				if content, ok := msg["content"].([]any); ok {
+					var parts []string
+					for _, c := range content {
+						if item, ok := c.(map[string]any); ok {
+							if t, ok := item["text"].(string); ok && t != "" {
+								parts = append(parts, t)
+							}
+						}
+					}
+					output = strings.Join(parts, "\n")
+				}
+				if output == "" {
+					output = extractToolResult(msg)
+				}
+				buf.Add("tool result", strings.TrimSpace(name+"\n"+output))
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return core.SessionWorkLog{}, fmt.Errorf("pi: read work log: %w", err)
+	}
+	return core.SessionWorkLog{Entries: buf.Entries(), Truncated: buf.Truncated()}, nil
 }
 
 // ── SkillProvider ────────────────────────────────────────────
