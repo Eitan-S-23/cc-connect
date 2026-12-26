@@ -429,7 +429,7 @@ func checkRegisteredRecovery(t *testing.T, agent core.Agent, dir string) {
 	if fresh.ID == original.ID || fresh.GetAgentSessionID() != "" || !strings.Contains(fresh.RecoveryContext, "original task preserved") {
 		t.Fatalf("%s did not recover its recorded conversation: %s", agent.Name(), p.snapshot())
 	}
-	if !strings.Contains(p.snapshot(), "Recovered readable conversation only") {
+	if !strings.Contains(p.snapshot(), "Recovered readable chat only") {
 		t.Fatal("recovery omitted its history limitation")
 	}
 	t.Setenv("CC_TEST_RETRY_SUCCESS", "1")
