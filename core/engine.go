@@ -412,11 +412,16 @@ type AttentionNotifyCfg struct {
 	// OnTurnComplete alerts after a turn produced its final reply, so the user
 	// knows the agent stopped working.
 	OnTurnComplete bool
-	// OnBlocked alerts when the agent stops and waits for a human decision
-	// (permission request, AskUserQuestion).
-	OnBlocked bool
-	// OnError alerts on any unsuccessful turn termination, not selected HTTP codes.
+	// OnQuestion alerts when the agent asks the user a question
+	// (AskUserQuestion and equivalent structured question events).
+	OnQuestion bool
+	// OnPermission alerts when the agent waits for a permission decision.
+	OnPermission bool
+	// OnError alerts when a turn fails: start, send, delivery or execution errors.
 	OnError bool
+	// OnInterrupted alerts when a turn stops without a result because of a
+	// timeout, process exit or user interruption.
+	OnInterrupted bool
 	// MentionUser controls whether the sender is @-mentioned in the alert.
 	// Requires the platform to implement AttentionNotifier; platforms without
 	// it fall back to a plain send, which is still a new message.
@@ -1441,7 +1446,9 @@ func isPrivilegedCommandInvocation(cmdID string, args []string) bool {
 	case "provider":
 		sub = matchSubCommand(sub, providerSubcommands)
 		return sub == "export" || sub == "import" || sub == "new" || sub == "manage"
-	case "notify", "autoretry", "relay":
+	case "notify":
+		return sub == "on" || sub == "off" || sub == "all" || sub == "none" || sub == "save"
+	case "autoretry", "relay":
 		return sub == "on" || sub == "off"
 	case "display":
 		return true
@@ -2691,11 +2698,15 @@ func (e *Engine) initPlatformCapabilities(p Platform) {
 		nav.SetCardNavigationHandler(e.handleCardNav)
 	}
 	if nav, ok := p.(AuthenticatedCardNavigable); ok {
+		formCapable := false
+		if forms, ok := p.(CardFormSender); ok && forms.SupportsCardForms() {
+			formCapable = true
+		}
 		nav.SetAuthenticatedCardNavigationHandler(func(action, key, user string) *Card {
 			if args, ok := strings.CutPrefix(action, "act:/sum "); ok {
 				return e.sumCard(p.Name(), user, strings.Fields(args), true)
 			}
-			return e.handleAuthenticatedCardNav(action, key, user)
+			return e.handleAuthenticatedCardNavWithForms(action, key, user, formCapable)
 		})
 	}
 }
@@ -3352,7 +3363,7 @@ func (e *Engine) handleMessage(p Platform, msg *Message) {
 		interactiveKey = resolvedWorkspace + ":" + msg.SessionKey
 	}
 
-	if (len(msg.Images) == 0 || isCompactCommand(content)) && strings.HasPrefix(content, "/") {
+	if (len(msg.Images) == 0 || isCompactCommand(content) || isAttachmentSteerCommand(content)) && strings.HasPrefix(content, "/") {
 		if e.handleCommand(p, msg, content) {
 			return
 		}
@@ -7672,7 +7683,8 @@ var builtinCommands = []struct {
 
 func (e *Engine) cmdPs(p Platform, msg *Message, args []string) {
 	text := strings.TrimSpace(strings.Join(args, " "))
-	if text == "" {
+	media := len(msg.Images)+len(msg.Files) > 0
+	if text == "" && !media {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgPsEmpty))
 		return
 	}
@@ -7688,7 +7700,7 @@ func (e *Engine) cmdPs(p Platform, msg *Message, args []string) {
 	// When the session is idle, injecting via agentSession.Send bypasses the
 	// session lock and races with concurrent normal messages on the CLI's
 	// stdin, so reject instead.
-	_, sessions := e.sessionContextForKey(msg.SessionKey)
+	agent, sessions := e.sessionContextForKey(msg.SessionKey)
 	if session := sessions.GetOrCreateActive(msg.SessionKey); !session.Busy() {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgPsNoSession))
 		return
@@ -7704,7 +7716,8 @@ func (e *Engine) cmdPs(p Platform, msg *Message, args []string) {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgPsNoSession))
 		return
 	}
-	steered, err := steerInput(as, text)
+	workDir := e.commandWorkDir(agent, msg)
+	steered, err := steerQueuedInput(as, text, msg.MessageID, workDir, msg.Images, msg.Files)
 	if !steered && err == nil {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgPsNoSession))
 		return
@@ -11694,6 +11707,17 @@ normalCleanup:
 func isCompactCommand(raw string) bool {
 	raw = strings.TrimSpace(raw)
 	return strings.EqualFold(raw, "/compact") || strings.EqualFold(raw, "/compress")
+}
+
+// isAttachmentSteerCommand 判断消息是否是以 /ps（或别名 /btw）开头的补充命令。
+// 带图片的消息默认不进入命令处理，只有补充命令例外。
+func isAttachmentSteerCommand(raw string) bool {
+	parts := splitCommandArgs(strings.TrimSpace(raw))
+	if len(parts) == 0 || !strings.HasPrefix(parts[0], "/") {
+		return false
+	}
+	cmd := strings.ToLower(strings.TrimPrefix(parts[0], "/"))
+	return cmd != "" && matchPrefix(cmd, builtinCommands) == "ps"
 }
 
 func (e *Engine) cmdCompress(p Platform, msg *Message) {

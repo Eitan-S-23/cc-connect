@@ -55,4 +55,36 @@ func (s *appServerSession) SteerUserInput(prompt string) (bool, error) {
 	return true, nil
 }
 
+// SteerUserInputWithAttachments 把带图片/文件的补充送入当前回合：文件落盘后
+// 以路径引用拼入文本，图片通过 localImage 原生输入传给 turn/steer。
+func (s *appServerSession) SteerUserInputWithAttachments(prompt, messageID string, images []core.ImageAttachment, files []core.FileAttachment) (bool, error) {
+	if len(images) == 0 && len(files) == 0 {
+		return s.SteerUserInput(prompt)
+	}
+	s.stateMu.Lock()
+	turnID := s.currentTurn
+	s.stateMu.Unlock()
+	if turnID == "" {
+		return false, nil
+	}
+	if len(files) > 0 {
+		filePaths := core.SaveFilesToDisk(s.workDir, messageID, files)
+		prompt = core.AppendFileRefs(prompt, filePaths)
+	}
+	prompt, imagePaths, err := s.stageImages(prompt, images)
+	if err != nil {
+		return false, err
+	}
+	input := make([]map[string]any, 0, 1+len(imagePaths))
+	input = append(input, map[string]any{"type": "text", "text": prompt, "text_elements": []any{}})
+	for _, path := range imagePaths {
+		input = append(input, map[string]any{"type": "localImage", "path": path})
+	}
+	if err := s.steerTurn(s.CurrentSessionID(), turnID, input); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 var _ core.UserInputSteerer = (*appServerSession)(nil)
+var _ core.AttachmentUserInputSteerer = (*appServerSession)(nil)

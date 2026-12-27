@@ -62,7 +62,7 @@ func newFailureAttentionEngine(t *testing.T, agent Agent) (*Engine, *attentionRe
 	p := &attentionRecordingPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}}
 	e := NewEngine("attention", agent, []Platform{p}, t.TempDir()+"/sessions.json", LangEnglish)
 	e.SetAttentionNotify(AttentionNotifyCfg{
-		Enabled: true, OnTurnComplete: true, OnBlocked: true, OnError: true, MentionUser: true,
+		Enabled: true, OnTurnComplete: true, OnQuestion: true, OnPermission: true, OnError: true, OnInterrupted: true, MentionUser: true,
 	})
 	t.Cleanup(func() { _ = e.Stop() })
 	return e, p

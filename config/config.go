@@ -228,7 +228,7 @@ type InstantReplyConfig struct {
 
 // AttentionNotifyConfig controls the optional "the agent needs you" alert: one
 // extra short message sent when an agent turn finishes, or when the agent
-// blocks on a human decision (permission request / question).
+// blocks on a human decision (permission request / question), fails or stops.
 //
 // It exists for platforms whose normal reply path never reaches the user's
 // device: Feishu pushes only for a newly created message that really mentions
@@ -242,11 +242,11 @@ type AttentionNotifyConfig struct {
 	// OnTurnComplete alerts after a turn produced its final reply; default true
 	// (when enabled) so the user learns the agent stopped working.
 	OnTurnComplete *bool `toml:"on_turn_complete"`
-	// OnBlocked alerts when the agent waits for a permission decision or an
-	// answer; default true (when enabled).
+	// OnBlocked is kept for backward compatibility: it sets the default for both
+	// question notices and permission request notices; default true (when enabled).
 	OnBlocked *bool `toml:"on_blocked"`
-	// OnError alerts on failed starts, failed turns, timeouts and interruptions;
-	// default true (when enabled), regardless of the error's HTTP status.
+	// OnError is kept for backward compatibility: it sets the default for both
+	// error notices and timeout/interruption notices; default true (when enabled).
 	OnError *bool `toml:"on_error"`
 	// MentionUser @-mentions the sender inside the alert, which is what makes
 	// the push fire on Feishu; default true (when enabled). Set false to get
@@ -258,7 +258,7 @@ type AttentionNotifyConfig struct {
 	Content string `toml:"content,omitempty"`
 	// MinDurationSecs skips turn-complete alerts for turns shorter than this,
 	// so quick back-and-forth exchanges stay quiet. 0 (default) alerts on every
-	// completed turn; blocked and error alerts are never skipped.
+	// completed turn; blocked, error and interruption alerts are never skipped.
 	MinDurationSecs *int `toml:"min_duration_secs,omitempty"`
 }
 

@@ -74,7 +74,7 @@ func TestScheduledAttentionCreatesSeparateFeishuMentions(t *testing.T) {
 	}()
 	e.SetReplyFooterEnabled(false)
 	e.SetStreamPreviewCfg(core.StreamPreviewCfg{})
-	e.SetAttentionNotify(core.AttentionNotifyCfg{Enabled: true, OnBlocked: true, OnTurnComplete: true, MentionUser: true})
+	e.SetAttentionNotify(core.AttentionNotifyCfg{Enabled: true, OnQuestion: true, OnTurnComplete: true, MentionUser: true})
 	const key = "feishu:oc_chat:ou_owner"
 	if err := e.ExecuteTimerJob(&core.TimerJob{ID: "one", SessionKey: key, Prompt: "Continue."}); err != nil {
 		t.Fatal(err)

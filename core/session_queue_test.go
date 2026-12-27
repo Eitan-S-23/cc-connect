@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -101,7 +102,12 @@ func TestSessionQueueNarrowScreenButtons(t *testing.T) {
 				changed := append([]queueItem(nil), items...)
 				set(&changed[1])
 				check(view, e.queueCard(changed, changed[1].ID, "", ""))
-				check(view+" admission", e.queueAdmission(changed[1], 2))
+				want := 6
+				if view == "media" {
+					// 带附件条目额外内嵌随附文字表单（保存/取消），并放开“转为 /ps”。
+					want = 8
+				}
+				require.Equal(t, want, check(view+" admission", e.queueAdmission(changed[1], 2)))
 			}
 			for _, warn := range []MsgKey{qDeleteWarn, qRetryWarn, qSteerWarn} {
 				check(string(warn), e.queueConfirm(warn, "remove "+items[1].ref(), items[1].ID))
@@ -395,12 +401,14 @@ func TestSessionQueueWakeAfterRestartRespectsConversation(t *testing.T) {
 
 type queueSteerSession struct {
 	*cujAgentSession
-	err   error
-	calls int
+	err    error
+	calls  int
+	prompt string
 }
 
-func (s *queueSteerSession) SteerUserInput(string) (bool, error) {
+func (s *queueSteerSession) SteerUserInput(prompt string) (bool, error) {
 	s.calls++
+	s.prompt = prompt
 	return s.err == nil, s.err
 }
 func TestSessionQueueSteerOnce(t *testing.T) {
@@ -442,5 +450,185 @@ func TestSessionQueueSteerOnce(t *testing.T) {
 			require.Empty(t, e.queue.items)
 		}
 		sess.Unlock(gen)
+	}
+}
+
+func TestSessionQueueAttachmentCaptionForm(t *testing.T) {
+	e := newTestEngine()
+	v := testQueueItem(1)
+	v.Files = []FileAttachment{{FileName: "a.txt", Data: []byte("body")}}
+	e.queue.items = []queueItem{v}
+
+	admission := e.queueAdmission(v, 1)
+	var form CardForm
+	found := false
+	for _, el := range admission.Elements {
+		if f, ok := el.(CardForm); ok {
+			form, found = f, true
+		}
+	}
+	require.True(t, found, "带附件的入队卡片必须内嵌随附文字表单")
+	require.Equal(t, v.Revision, form.ID)
+	require.Len(t, form.Fields, 1)
+	require.Equal(t, "prompt", form.Fields[0].Name)
+	require.True(t, form.Fields[0].Multiline)
+	require.Equal(t, "cmd:/queue prompt "+v.ref(), form.Submit.Value)
+	require.Equal(t, "cmd:/queue show "+v.ID, form.Cancel.Value)
+	notes := 0
+	for _, el := range admission.Elements {
+		if n, ok := el.(CardNote); ok {
+			notes++
+			if notes == 2 {
+				require.Equal(t, e.i18n.T(qAttachQueued), n.Text)
+			}
+		}
+	}
+	require.GreaterOrEqual(t, notes, 2)
+
+	run := func(op string, f *CardFormSubmission) (*Card, MsgKey) {
+		return e.queueAction(v.queueScope, e.queue.view(v.queueScope), strings.Fields(op), f)
+	}
+	// 带附件的条目允许留空随附文字。
+	card, reason := run("prompt "+v.ref(), &CardFormSubmission{ID: v.Revision, Values: map[string]string{"prompt": "  "}})
+	require.Empty(t, reason)
+	require.NotNil(t, card)
+	require.Empty(t, e.queue.items[0].Prompt)
+	updated := e.queue.items[0]
+	require.NotEqual(t, v.Revision, updated.Revision)
+
+	// 旧 Revision 的卡片已失效。
+	_, reason = run("prompt "+v.ref(), &CardFormSubmission{ID: v.Revision, Values: map[string]string{"prompt": "late"}})
+	require.Equal(t, qStale, reason)
+	_, reason = run("prompt "+updated.ref(), &CardFormSubmission{ID: "wrong", Values: map[string]string{"prompt": "x"}})
+	require.Equal(t, MsgNativeFormInvalid, reason)
+	_, reason = run("prompt "+updated.ref(), &CardFormSubmission{ID: updated.Revision, Values: map[string]string{"prompt": strings.Repeat("长", 1001)}})
+	require.Equal(t, MsgNativeFormInvalid, reason)
+	_, reason = run("prompt "+updated.ref(), &CardFormSubmission{ID: updated.Revision, Values: map[string]string{"prompt": "see ccx1.invite"}})
+	require.Equal(t, MsgNativeFormInvalid, reason)
+	e.SetBannedWords([]string{"spam"})
+	_, reason = run("prompt "+updated.ref(), &CardFormSubmission{ID: updated.Revision, Values: map[string]string{"prompt": "spam here"}})
+	require.Equal(t, MsgBannedWordBlocked, reason)
+	e.SetBannedWords(nil)
+	_, reason = run("prompt "+updated.ref(), &CardFormSubmission{ID: updated.Revision, Values: map[string]string{"prompt": "随附说明"}})
+	require.Empty(t, reason)
+	require.Equal(t, "随附说明", e.queue.items[0].Prompt)
+	require.Contains(t, e.queueAdmission(e.queue.items[0], 1).Elements[0].(CardNote).Text, "随附说明")
+
+	// 无附件的纯文本条目仍走编辑流程，不接受随附文字提交。
+	plain := testQueueItem(2)
+	e.queue.items = append(e.queue.items, plain)
+	_, reason = e.queueAction(plain.queueScope, e.queue.view(plain.queueScope), strings.Fields("prompt "+plain.ref()), &CardFormSubmission{ID: plain.Revision, Values: map[string]string{"prompt": "x"}})
+	require.Equal(t, qStale, reason)
+}
+
+type queueAttachSteerSession struct {
+	*queueSteerSession
+	attachCalls int
+	lastPrompt  string
+	lastID      string
+	lastImages  []ImageAttachment
+	lastFiles   []FileAttachment
+}
+
+func (s *queueAttachSteerSession) SteerUserInputWithAttachments(prompt, messageID string, images []ImageAttachment, files []FileAttachment) (bool, error) {
+	s.attachCalls++
+	s.lastPrompt, s.lastID, s.lastImages, s.lastFiles = prompt, messageID, images, files
+	return s.err == nil, s.err
+}
+
+func TestSessionQueueSteerAttachmentsNative(t *testing.T) {
+	e := newTestEngine()
+	v := testQueueItem(1)
+	v.Images = []ImageAttachment{{MimeType: "image/png", Data: []byte("png")}}
+	v.Files = []FileAttachment{{FileName: "a.txt", Data: []byte("body")}}
+	sess := e.sessions.GetOrCreateActive(v.Session)
+	v.Conversation = sess.ID
+	gen, ok := sess.TryLock()
+	require.True(t, ok)
+	defer sess.Unlock(gen)
+	as := &queueAttachSteerSession{queueSteerSession: &queueSteerSession{cujAgentSession: newCUJAgentSession()}}
+	e.interactiveStates[v.Key] = &interactiveState{currentMessageID: "active", currentUserID: v.Actor, agentSession: as}
+	e.queue.items = []queueItem{v}
+	confirm, reason := e.queueSteer(v, []string{"ps"})
+	require.Empty(t, reason)
+	args := strings.Fields(confirm.Elements[1].(CardActions).Buttons[0].Value)[1:]
+	_, reason = e.queueSteer(v, args)
+	require.Empty(t, reason)
+	require.Equal(t, 1, as.attachCalls)
+	require.Zero(t, as.calls, "原生附件通道不应退化为纯文本")
+	require.Equal(t, v.Message, as.lastID)
+	require.Equal(t, v.Prompt, as.lastPrompt)
+	require.Len(t, as.lastImages, 1)
+	require.Len(t, as.lastFiles, 1)
+	require.Empty(t, e.queue.items)
+}
+
+func TestSessionQueueSteerAttachmentsFallbackSavesPaths(t *testing.T) {
+	dir := t.TempDir()
+	e := NewEngine("test", &stubWorkDirAgent{workDir: dir}, []Platform{&stubPlatformEngine{n: "test"}}, "", LangEnglish)
+	v := testQueueItem(1)
+	v.Prompt = "" // 仅附件也允许转为 /ps
+	v.Files = []FileAttachment{{FileName: "a.txt", Data: []byte("body")}}
+	v.Images = []ImageAttachment{{MimeType: "image/png", Data: []byte("png")}}
+	sess := e.sessions.GetOrCreateActive(v.Session)
+	v.Conversation = sess.ID
+	v.WorkDir = e.commandWorkDir(e.agent, v.message(nil))
+	gen, ok := sess.TryLock()
+	require.True(t, ok)
+	defer sess.Unlock(gen)
+	as := &queueSteerSession{cujAgentSession: newCUJAgentSession()}
+	e.interactiveStates[v.Key] = &interactiveState{currentMessageID: "active", currentUserID: v.Actor, agentSession: as}
+	e.queue.items = []queueItem{v}
+	confirm, reason := e.queueSteer(v, []string{"ps"})
+	require.Empty(t, reason)
+	args := strings.Fields(confirm.Elements[1].(CardActions).Buttons[0].Value)[1:]
+	_, reason = e.queueSteer(v, args)
+	require.Empty(t, reason)
+	require.Equal(t, 1, as.calls)
+	attachDir := filepath.Join(v.WorkDir, ".cc-connect", "attachments", v.Message)
+	require.Contains(t, as.prompt, filepath.Join(attachDir, "a.txt"))
+	_, err := os.Stat(filepath.Join(attachDir, "a.txt"))
+	require.NoError(t, err)
+	require.Empty(t, e.queue.items)
+}
+
+func TestCmdPs_AttachmentOnlyWithBusySession(t *testing.T) {
+	p := &stubPlatformEngine{n: "test"}
+	key := "test:user1"
+	dir := t.TempDir()
+	e := NewEngine("test", &stubWorkDirAgent{workDir: dir}, []Platform{p}, "", LangEnglish)
+	as := &queueAttachSteerSession{queueSteerSession: &queueSteerSession{cujAgentSession: newCUJAgentSession()}}
+	e.interactiveMu.Lock()
+	e.interactiveStates[key] = &interactiveState{agentSession: as, platform: p}
+	e.interactiveMu.Unlock()
+	session := e.sessions.GetOrCreateActive(key)
+	if _, ok := session.TryLock(); !ok {
+		t.Fatal("expected TryLock to succeed")
+	}
+	defer session.Unlock(0)
+	msg := &Message{SessionKey: key, MessageID: "m1", Content: "/ps", ReplyCtx: "ctx",
+		Images: []ImageAttachment{{MimeType: "image/png", Data: []byte("png")}},
+		Files:  []FileAttachment{{FileName: "a.txt", Data: []byte("body")}}}
+	e.cmdPs(p, msg, nil)
+	require.Equal(t, 1, as.attachCalls)
+	require.Equal(t, "m1", as.lastID)
+	require.Equal(t, "", as.lastPrompt)
+	require.Len(t, as.lastImages, 1)
+	require.Len(t, as.lastFiles, 1)
+	require.Contains(t, strings.Join(p.getSent(), "\n"), e.i18n.T(MsgPsSent))
+}
+
+func TestIsAttachmentSteerCommand(t *testing.T) {
+	for raw, want := range map[string]bool{
+		"/ps":           true,
+		"/ps 看看这张图":     true,
+		"/btw extra":    true,
+		"/PS uppercase": true,
+		"/help":         false,
+		"/psx":          false,
+		"not a command": false,
+		"/compact":      false,
+	} {
+		require.Equal(t, want, isAttachmentSteerCommand(raw), raw)
 	}
 }

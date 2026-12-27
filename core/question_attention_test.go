@@ -11,7 +11,7 @@ func TestCUJ_QuestionAttention_AsyncForegroundAndBackground(t *testing.T) {
 	p := &attentionRecordingPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}}
 	s := &asyncInputSession{events: make(chan Event, 16)}
 	e := NewEngine("test", &controllableAgent{nextSession: s}, []Platform{p}, "", LangEnglish)
-	e.SetAttentionNotify(AttentionNotifyCfg{Enabled: true, OnBlocked: true, MentionUser: true})
+	e.SetAttentionNotify(AttentionNotifyCfg{Enabled: true, OnQuestion: true, MentionUser: true})
 	t.Cleanup(func() { _ = e.Stop() })
 	key := "test:chat:alice"
 	e.ReceiveMessage(p, &Message{SessionKey: key, Platform: "test", UserID: "alice", UserName: "Alice", Content: "start", ReplyCtx: "original-chat"})
@@ -64,7 +64,7 @@ func TestQuestionAttention_StructuredQuestionsDoNotDependOnToolName(t *testing.T
 				{Type: EventResult, Done: true},
 			}}
 			e := NewEngine("test", agent, []Platform{p}, "", LangEnglish)
-			e.SetAttentionNotify(AttentionNotifyCfg{Enabled: true, OnBlocked: true, MentionUser: true})
+			e.SetAttentionNotify(AttentionNotifyCfg{Enabled: true, OnQuestion: true, MentionUser: true})
 			t.Cleanup(func() { _ = e.Stop() })
 			e.ReceiveMessage(p, &Message{SessionKey: "test:alice", UserID: "alice", Content: "start", ReplyCtx: "ctx"})
 			got := waitForAttention(t, p, 1)
@@ -78,10 +78,10 @@ func TestQuestionAttention_StructuredQuestionsDoNotDependOnToolName(t *testing.T
 
 func TestQuestionAttention_ExplicitToolSignalsAndOptOut(t *testing.T) {
 	for _, cfg := range []AttentionNotifyCfg{
-		{Enabled: true, OnBlocked: true, MentionUser: true},
-		{Enabled: true, OnBlocked: true},
+		{Enabled: true, OnQuestion: true, MentionUser: true},
+		{Enabled: true, OnQuestion: true},
 		{Enabled: true, MentionUser: true},
-		{OnBlocked: true, MentionUser: true},
+		{OnQuestion: true, MentionUser: true},
 	} {
 		p := &attentionRecordingPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}}
 		e := newAttentionTestEngine(t, p, cfg, LangEnglish)
@@ -100,7 +100,7 @@ func TestQuestionAttention_ExplicitToolSignalsAndOptOut(t *testing.T) {
 			n.notifyQuestionTool(event)
 		}
 		want := 0
-		if cfg.Enabled && cfg.OnBlocked {
+		if cfg.Enabled && cfg.OnQuestion {
 			want = 7
 		}
 		got := p.getNotifications()
@@ -129,7 +129,7 @@ func TestCUJ_QuestionAttention_ExplicitToolEvents(t *testing.T) {
 		p := &attentionRecordingPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}}
 		a := &cujAgent{nextSessionEvents: []Event{event, event, {Type: EventResult, Done: true, Content: "Please choose."}}}
 		e := NewEngine("test", a, []Platform{p}, "", LangEnglish)
-		e.SetAttentionNotify(AttentionNotifyCfg{Enabled: true, OnBlocked: true, MentionUser: true})
+		e.SetAttentionNotify(AttentionNotifyCfg{Enabled: true, OnQuestion: true, MentionUser: true})
 		t.Cleanup(func() { _ = e.Stop() })
 		e.ReceiveMessage(p, &Message{SessionKey: "test:alice", UserID: "alice", Content: "start", ReplyCtx: "ctx"})
 		waitAttentionSessionIdle(t, e, "test:alice")
@@ -141,7 +141,7 @@ func TestCUJ_QuestionAttention_ExplicitToolEvents(t *testing.T) {
 
 func TestQuestionAttention_AsyncDuplicatePreservesPartialAnswers(t *testing.T) {
 	p := &attentionRecordingPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}}
-	e := newAttentionTestEngine(t, p, AttentionNotifyCfg{Enabled: true, OnBlocked: true, MentionUser: true}, LangEnglish)
+	e := newAttentionTestEngine(t, p, AttentionNotifyCfg{Enabled: true, OnQuestion: true, MentionUser: true}, LangEnglish)
 	state := &interactiveState{platform: p, currentUserID: "alice"}
 	n := e.newAttentionTurn(state, "ctx", time.Now())
 	event := Event{RequestID: "one", Questions: append(testQuestions(), UserQuestion{Question: "Deployment?"})}
@@ -169,7 +169,7 @@ func TestQuestionAttention_AsyncDuplicatePreservesPartialAnswers(t *testing.T) {
 func TestCUJ_QuestionAttention_BackgroundNativeQuestionCanBeAnswered(t *testing.T) {
 	p := &attentionRecordingPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}}
 	e := NewEngine("test", &stubAgent{}, []Platform{p}, "", LangEnglish)
-	e.SetAttentionNotify(AttentionNotifyCfg{Enabled: true, OnBlocked: true, MentionUser: true})
+	e.SetAttentionNotify(AttentionNotifyCfg{Enabled: true, OnQuestion: true, MentionUser: true})
 	t.Cleanup(func() { _ = e.Stop() })
 	s := &permRecordingSession{controllableAgentSession: controllableAgentSession{
 		sessionID: "original-thread", alive: true, events: make(chan Event, 8), closed: make(chan struct{}),

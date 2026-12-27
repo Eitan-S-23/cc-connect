@@ -11,11 +11,37 @@ import (
 	"sync"
 )
 
+// NotifyTriggers stores the per-bot selection of attention notification
+// categories. Every field is explicit so an all-false selection can be
+// distinguished from an absent override.
+type NotifyTriggers struct {
+	TurnComplete bool `json:"turn_complete"`
+	Question     bool `json:"question"`
+	Permission   bool `json:"permission"`
+	Error        bool `json:"error"`
+	Interrupted  bool `json:"interrupted"`
+}
+
+func (t NotifyTriggers) any() bool {
+	return t.TurnComplete || t.Question || t.Permission || t.Error || t.Interrupted
+}
+
+func (t NotifyTriggers) all(enabled bool) NotifyTriggers {
+	return NotifyTriggers{
+		TurnComplete: enabled,
+		Question:     enabled,
+		Permission:   enabled,
+		Error:        enabled,
+		Interrupted:  enabled,
+	}
+}
+
 type projectStateData struct {
 	RefreshedModels         map[string]refreshedModelCatalog       `json:"refreshed_models,omitempty"`
 	RememberedModels        map[string][]string                    `json:"remembered_models,omitempty"`
 	AutoRetryEnabled        bool                                   `json:"auto_retry_enabled,omitempty"`
 	NotifyEnabled           *bool                                  `json:"notify_enabled,omitempty"`
+	NotifyTriggers          *NotifyTriggers                        `json:"notify_triggers,omitempty"`
 	CardMode                string                                 `json:"card_mode,omitempty"`
 	WorkDirOverride         string                                 `json:"work_dir_override,omitempty"`
 	WorkspaceDirOverrides   map[string]string                      `json:"workspace_dir_overrides,omitempty"`
@@ -45,6 +71,36 @@ func (ps *ProjectStateStore) NotifyEnabled() (enabled, overridden bool) {
 		return false, false
 	}
 	return *ps.state.NotifyEnabled, true
+}
+
+// NotifyTriggers returns the per-bot trigger selection when present. Legacy
+// notify_enabled values are not translated here; callers apply the
+// compatibility rule (true = all five enabled, false = all five disabled).
+func (ps *ProjectStateStore) NotifyTriggers() (triggers NotifyTriggers, overridden bool) {
+	ps.mu.RLock()
+	defer ps.mu.RUnlock()
+	if ps.state.NotifyTriggers == nil {
+		return NotifyTriggers{}, false
+	}
+	return *ps.state.NotifyTriggers, true
+}
+
+// SetNotifyTriggers publishes the selection only after it has been saved. The
+// legacy notify_enabled override is cleared so a single effective source wins.
+func (ps *ProjectStateStore) SetNotifyTriggers(triggers NotifyTriggers) error {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	previousTriggers := ps.state.NotifyTriggers
+	previousEnabled := ps.state.NotifyEnabled
+	selected := triggers
+	ps.state.NotifyTriggers = &selected
+	ps.state.NotifyEnabled = nil
+	if err := ps.saveLocked(); err != nil {
+		ps.state.NotifyTriggers = previousTriggers
+		ps.state.NotifyEnabled = previousEnabled
+		return err
+	}
+	return nil
 }
 
 func (ps *ProjectStateStore) AutoRetryEnabled() bool {
@@ -86,14 +142,19 @@ func (ps *ProjectStateStore) SetAutoRetryEnabled(enabled bool) error {
 	return nil
 }
 
-// SetNotifyEnabled publishes the override only after it has been saved.
+// SetNotifyEnabled publishes the legacy all-on/all-off override only after it
+// has been saved. A newer per-trigger selection is cleared so the legacy write
+// cannot be shadowed by an older selection.
 func (ps *ProjectStateStore) SetNotifyEnabled(enabled bool) error {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 	previous := ps.state.NotifyEnabled
+	previousTriggers := ps.state.NotifyTriggers
 	ps.state.NotifyEnabled = &enabled
+	ps.state.NotifyTriggers = nil
 	if err := ps.saveLocked(); err != nil {
 		ps.state.NotifyEnabled = previous
+		ps.state.NotifyTriggers = previousTriggers
 		return err
 	}
 	return nil

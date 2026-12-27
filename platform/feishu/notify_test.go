@@ -1,6 +1,8 @@
 package feishu
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/chenhg5/cc-connect/core"
@@ -128,5 +130,61 @@ func TestDisplayCardCallbackActorAndAllowList(t *testing.T) {
 		} else if calls != 0 || resp != nil {
 			t.Fatal("unverified display actor reached handler")
 		}
+	}
+}
+
+func TestNotifyCardFormSubmitReturnsUpdatedCardInPlace(t *testing.T) {
+	f := newNativeFormFixture(t)
+	f.engine.SetProjectStateStore(core.NewProjectStateStore(t.TempDir() + "/state.json"))
+	f.engine.SetAttentionNotify(core.DefaultAttentionNotifyCfg())
+	card := f.command(t, "/notify")
+	form := nativeFormFind(card, func(item map[string]any) bool {
+		return item["tag"] == "form" && item["name"] == "notify"
+	})
+	if form == nil {
+		t.Fatal("form-capable platform did not render the notify form")
+	}
+	triggers := nativeFormFind(form, func(item map[string]any) bool { return item["name"] == "triggers" })
+	if triggers == nil || triggers["tag"] != "multi_select_static" {
+		t.Fatalf("missing triggers multi-select: %+v", triggers)
+	}
+	response := f.click(t, card, "/notify save", map[string]any{"triggers": []any{"turn_complete", "error"}})
+	if response.Card == nil {
+		t.Fatalf("save did not return the updated card: %+v", response.Toast)
+	}
+	updated := nativeFormJSON(t, response.Card.Data)
+	saved := nativeFormFind(updated, func(item map[string]any) bool { return item["name"] == "triggers" })
+	if saved == nil {
+		t.Fatal("updated card lost the form")
+	}
+	selected, _ := saved["selected_values"].([]any)
+	if len(selected) != 2 {
+		t.Fatalf("selected_values = %#v, want 2 entries", saved["selected_values"])
+	}
+	rendered, _ := json.Marshal(updated)
+	if !strings.Contains(string(rendered), "Attention alerts: **On**") {
+		t.Fatalf("saved selection did not render the enabled status: %s", rendered)
+	}
+	// The all-off action also updates in place and clears the selection.
+	allOff := f.click(t, updated, "/notify none", nil)
+	if allOff.Card == nil {
+		t.Fatalf("all-off did not update the card: %+v", allOff.Toast)
+	}
+	after := nativeFormJSON(t, allOff.Card.Data)
+	if form := nativeFormFind(after, func(item map[string]any) bool { return item["tag"] == "form" }); form == nil {
+		t.Fatal("all-off response lost the form")
+	}
+	rendered, _ = json.Marshal(after)
+	if !strings.Contains(string(rendered), "Attention alerts: **Off**") {
+		t.Fatalf("all-off did not render the disabled status: %s", rendered)
+	}
+	// The close button returns the card without writing.
+	closed := f.click(t, after, "/notify close", nil)
+	if closed.Card == nil {
+		t.Fatalf("close did not return the card: %+v", closed.Toast)
+	}
+	closedCard, _ := json.Marshal(nativeFormJSON(t, closed.Card.Data))
+	if !strings.Contains(string(closedCard), "Attention alerts: **Off**") {
+		t.Fatalf("close changed the rendered status: %s", closedCard)
 	}
 }

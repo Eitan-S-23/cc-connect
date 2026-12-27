@@ -3,6 +3,8 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/chenhg5/cc-connect/core"
@@ -94,5 +96,39 @@ func TestAppServerSession_SteerUserInputUsesActiveTurn(t *testing.T) {
 	s.currentTurn = ""
 	if steered, err := s.SteerUserInput("late answer"); err != nil || steered {
 		t.Fatalf("idle answer = %v, %v; want ordinary Send path", steered, err)
+	}
+}
+
+func TestAppServerSession_SteerUserInputWithAttachments(t *testing.T) {
+	dir := t.TempDir()
+	s := &appServerSession{ctx: context.Background(), currentTurn: "active", pending: make(map[int64]chan rpcResponseEnvelope), workDir: dir}
+	s.threadID.Store("parent")
+	w := &asyncSteerWriter{s: s}
+	s.stdin = w
+	images := []core.ImageAttachment{{MimeType: "image/png", Data: []byte("png")}}
+	files := []core.FileAttachment{{FileName: "notes.txt", Data: []byte("hello"), MimeType: "text/plain"}}
+	steered, err := s.SteerUserInputWithAttachments("look", "msg-1", images, files)
+	if err != nil || !steered {
+		t.Fatalf("SteerUserInputWithAttachments = %v, %v", steered, err)
+	}
+	if w.request.Method != "turn/steer" || w.request.Params["expectedTurnId"] != "active" {
+		t.Fatalf("request = %#v", w.request)
+	}
+	input := w.request.Params["input"].([]any)
+	text, _ := input[0].(map[string]any)["text"].(string)
+	if !strings.Contains(text, "look") || !strings.Contains(text, "notes.txt") {
+		t.Fatalf("text input = %q", text)
+	}
+	image, _ := input[1].(map[string]any)
+	if image["type"] != "localImage" {
+		t.Fatalf("image input = %#v", image)
+	}
+	imagePath, _ := image["path"].(string)
+	if _, err := os.Stat(imagePath); err != nil {
+		t.Fatalf("staged image missing: %v", err)
+	}
+	s.currentTurn = ""
+	if steered, err := s.SteerUserInputWithAttachments("late", "msg-2", images, files); err != nil || steered {
+		t.Fatalf("idle supplement = %v, %v; want ordinary Send path", steered, err)
 	}
 }

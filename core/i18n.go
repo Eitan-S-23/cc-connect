@@ -884,6 +884,21 @@ const (
 	MsgNotifyUsage                MsgKey = "notify_usage"
 	MsgNotifySaved                MsgKey = "notify_saved"
 	MsgNotifySaveFailed           MsgKey = "notify_save_failed"
+	MsgNotifyTriggerTurnComplete  MsgKey = "notify_trigger_turn_complete"
+	MsgNotifyTriggerQuestion      MsgKey = "notify_trigger_question"
+	MsgNotifyTriggerPermission    MsgKey = "notify_trigger_permission"
+	MsgNotifyTriggerError         MsgKey = "notify_trigger_error"
+	MsgNotifyTriggerInterrupted   MsgKey = "notify_trigger_interrupted"
+	MsgNotifyStateLine            MsgKey = "notify_state_line"
+	MsgNotifyStateOn              MsgKey = "notify_state_on"
+	MsgNotifyStateOff             MsgKey = "notify_state_off"
+	MsgNotifyTriggersLabel        MsgKey = "notify_triggers_label"
+	MsgNotifyTriggersPlaceholder  MsgKey = "notify_triggers_placeholder"
+	MsgNotifySave                 MsgKey = "notify_save"
+	MsgNotifyAllOn                MsgKey = "notify_all_on"
+	MsgNotifyAllOff               MsgKey = "notify_all_off"
+	MsgNotifyClose                MsgKey = "notify_close"
+	MsgNotifyMentionHint          MsgKey = "notify_mention_hint"
 	MsgBuiltinCmdNotify           MsgKey = "notify"
 	MsgBuiltinCmdRelay            MsgKey = "relay"
 	MsgRelayLiveTitle             MsgKey = "relay_live_title"
@@ -1820,11 +1835,11 @@ var messages = map[MsgKey]map[Language]string{
 		LangSpanish:            "No hay vínculo privado válido al destino. Usa /bind <project> en el chat de origen. Destinos disponibles: %s",
 	},
 	MsgNotifyStatus: {
-		LangEnglish:            "Bot/project: **%s**\nAttention alerts: **%s**\n\nApplies to all conversations of this bot only. Controls extra completion, blocked and error notices; normal replies, permission buttons and questions are unchanged.",
-		LangChinese:            "机器人/项目：**%s**\n主动提醒：**%s**\n\n仅影响该机器人的所有会话，其他机器人不受影响。控制完成、受阻、出错时的额外提醒；普通回复、权限按钮和提问不变。",
-		LangTraditionalChinese: "機器人/專案：**%s**\n主動提醒：**%s**\n\n僅影響此機器人的所有對話，其他機器人不受影響。控制完成、受阻、出錯時的額外提醒；一般回覆、權限按鈕和提問不變。",
-		LangJapanese:           "ボット/プロジェクト: **%s**\n通知: **%s**\n\nこのボットの全会話にのみ適用。他のボットには影響しません。完了・入力待ち・エラーの追加通知を制御し、通常の応答・承認ボタン・質問は変更しません。",
-		LangSpanish:            "Bot/proyecto: **%s**\nAvisos: **%s**\n\nSolo afecta a todas las conversaciones de este bot. Controla los avisos adicionales de finalización, bloqueo y error; no cambia las respuestas, los permisos ni las preguntas.",
+		LangEnglish:            "Bot/project: **%s**\nAttention alerts: **%s**\n\nApplies to all conversations of this bot only. Controls the extra completion, question, permission, error and timeout/interruption notices; normal replies, permission buttons and questions are unchanged.",
+		LangChinese:            "机器人/项目：**%s**\n主动提醒：**%s**\n\n仅影响该机器人的所有会话，其他机器人不受影响。控制完成、提问、权限请求、报错、超时或中断时的额外提醒；普通回复、权限按钮和提问不变。",
+		LangTraditionalChinese: "機器人/專案：**%s**\n主動提醒：**%s**\n\n僅影響此機器人的所有對話，其他機器人不受影響。控制完成、提問、權限請求、錯誤、逾時或中斷時的額外提醒；一般回覆、權限按鈕和提問不變。",
+		LangJapanese:           "ボット/プロジェクト: **%s**\n通知: **%s**\n\nこのボットの全会話にのみ適用。他のボットには影響しません。完了・質問・権限リクエスト・エラー・タイムアウト/中断の追加通知を制御し、通常の応答・承認ボタン・質問は変更しません。",
+		LangSpanish:            "Bot/proyecto: **%s**\nAvisos: **%s**\n\nSolo afecta a todas las conversaciones de este bot. Controla los avisos adicionales de finalización, pregunta, permiso, error y tiempo agotado/interrupción; no cambia las respuestas, los permisos ni las preguntas.",
 	},
 	MsgNotifyOn: {
 		LangEnglish:            "On",
@@ -1841,11 +1856,92 @@ var messages = map[MsgKey]map[Language]string{
 		LangSpanish:            "Desactivados",
 	},
 	MsgNotifyUsage: {
-		LangEnglish:            "Usage: /notify or /notify on|off. Changes require an admin, apply immediately, and survive restarts.",
-		LangChinese:            "用法：/notify 或 /notify on|off。开关需管理员操作，即时生效，重启后保留。",
-		LangTraditionalChinese: "用法：/notify 或 /notify on|off。開關需管理員操作，即時生效，重新啟動後保留。",
-		LangJapanese:           "使い方: /notify または /notify on|off。変更は管理者のみ。即時反映され、再起動後も保持します。",
-		LangSpanish:            "Uso: /notify o /notify on|off. Solo un administrador puede cambiarlo; se aplica al instante y persiste tras reinicios.",
+		LangEnglish:            "Usage: /notify or /notify on|off. Pick categories in the form and save; changes require an admin, apply immediately, and survive restarts.",
+		LangChinese:            "用法：/notify 或 /notify on|off。在卡片中勾选需要的通知类别后保存；修改需管理员操作，即时生效，重启后保留。",
+		LangTraditionalChinese: "用法：/notify 或 /notify on|off。在卡片中勾選需要的通知類別後儲存；修改需管理員操作，即時生效，重新啟動後保留。",
+		LangJapanese:           "使い方: /notify または /notify on|off。フォームでカテゴリを選択して保存します。変更は管理者のみ。即時反映され、再起動後も保持します。",
+		LangSpanish:            "Uso: /notify o /notify on|off. Elige las categorías en el formulario y guarda; solo un administrador puede cambiarlo, se aplica al instante y persiste tras reinicios.",
+	},
+	MsgNotifyTriggerTurnComplete: {
+		LangEnglish:            "Completion notices",
+		LangChinese:            "完成通知",
+		LangTraditionalChinese: "完成通知",
+		LangJapanese:           "完了通知",
+		LangSpanish:            "Avisos de finalización",
+	},
+	MsgNotifyTriggerQuestion: {
+		LangEnglish:            "Question notices",
+		LangChinese:            "提问通知",
+		LangTraditionalChinese: "提問通知",
+		LangJapanese:           "質問通知",
+		LangSpanish:            "Avisos de pregunta",
+	},
+	MsgNotifyTriggerPermission: {
+		LangEnglish:            "Permission request notices",
+		LangChinese:            "权限请求通知",
+		LangTraditionalChinese: "權限請求通知",
+		LangJapanese:           "権限リクエスト通知",
+		LangSpanish:            "Avisos de solicitud de permiso",
+	},
+	MsgNotifyTriggerError: {
+		LangEnglish:            "Error notices",
+		LangChinese:            "报错通知",
+		LangTraditionalChinese: "錯誤通知",
+		LangJapanese:           "エラー通知",
+		LangSpanish:            "Avisos de error",
+	},
+	MsgNotifyTriggerInterrupted: {
+		LangEnglish:            "Timeout or interruption notices",
+		LangChinese:            "超时或中断通知",
+		LangTraditionalChinese: "逾時或中斷通知",
+		LangJapanese:           "タイムアウト/中断通知",
+		LangSpanish:            "Avisos de tiempo agotado o interrupción",
+	},
+	MsgNotifyStateLine: {
+		LangEnglish:            "- %s: **%s**",
+		LangChinese:            "- %s：**%s**",
+		LangTraditionalChinese: "- %s：**%s**",
+		LangJapanese:           "- %s: **%s**",
+		LangSpanish:            "- %s: **%s**",
+	},
+	MsgNotifyStateOn: {
+		LangEnglish: "On", LangChinese: "开启", LangTraditionalChinese: "開啟", LangJapanese: "オン", LangSpanish: "Activado",
+	},
+	MsgNotifyStateOff: {
+		LangEnglish: "Off", LangChinese: "关闭", LangTraditionalChinese: "關閉", LangJapanese: "オフ", LangSpanish: "Desactivado",
+	},
+	MsgNotifyTriggersLabel: {
+		LangEnglish:            "Notification categories (checked = on)",
+		LangChinese:            "通知类别（勾选 = 开启）",
+		LangTraditionalChinese: "通知類別（勾選 = 開啟）",
+		LangJapanese:           "通知カテゴリ（チェック = オン）",
+		LangSpanish:            "Categorías de aviso (marcar = activar)",
+	},
+	MsgNotifyTriggersPlaceholder: {
+		LangEnglish:            "Select the categories to notify",
+		LangChinese:            "选择需要提醒的通知类别",
+		LangTraditionalChinese: "選擇需要提醒的通知類別",
+		LangJapanese:           "通知するカテゴリを選択",
+		LangSpanish:            "Selecciona las categorías a avisar",
+	},
+	MsgNotifySave: {
+		LangEnglish: "Save", LangChinese: "保存", LangTraditionalChinese: "儲存", LangJapanese: "保存", LangSpanish: "Guardar",
+	},
+	MsgNotifyAllOn: {
+		LangEnglish: "All on", LangChinese: "全部开启", LangTraditionalChinese: "全部開啟", LangJapanese: "すべてオン", LangSpanish: "Todo activado",
+	},
+	MsgNotifyAllOff: {
+		LangEnglish: "All off", LangChinese: "全部关闭", LangTraditionalChinese: "全部關閉", LangJapanese: "すべてオフ", LangSpanish: "Todo desactivado",
+	},
+	MsgNotifyClose: {
+		LangEnglish: "Close", LangChinese: "关闭", LangTraditionalChinese: "關閉", LangJapanese: "閉じる", LangSpanish: "Cerrar",
+	},
+	MsgNotifyMentionHint: {
+		LangEnglish:            "Enabled notices @-mention you by default; setting mention_user = false sends them without a mention.",
+		LangChinese:            "开启的提醒默认 @ 提及你；将 mention_user 设为 false 时改为普通消息，不带 @。",
+		LangTraditionalChinese: "開啟的提醒預設 @ 提及你；將 mention_user 設為 false 時改為一般訊息，不帶 @。",
+		LangJapanese:           "有効な通知は既定で @ メンションされます。mention_user = false にするとメンションなしの通常メッセージになります。",
+		LangSpanish:            "Los avisos activados te @-mencionan por defecto; con mention_user = false se envían sin mención.",
 	},
 	MsgNotifySaved: {
 		LangEnglish:            "Saved and applied to this bot only.",
@@ -1863,8 +1959,8 @@ var messages = map[MsgKey]map[Language]string{
 	},
 	MsgBuiltinCmdNotify: {
 		LangEnglish:            "Manage this bot's attention alerts (/notify [on|off])",
-		LangChinese:            "当前机器人主动提醒开关（/notify [on|off]）",
-		LangTraditionalChinese: "目前機器人主動提醒開關（/notify [on|off]）",
+		LangChinese:            "当前机器人主动提醒设置（/notify [on|off]）",
+		LangTraditionalChinese: "目前機器人主動提醒設定（/notify [on|off]）",
 		LangJapanese:           "このボットの通知設定（/notify [on|off]）",
 		LangSpanish:            "Gestionar avisos de este bot (/notify [on|off])",
 	},
@@ -2153,7 +2249,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/cron [add|list|exec|del|enable|disable]\n  Manage scheduled tasks\n\n" +
 			"/timer [add|list|del|mute|unmute]\n  Manage one-shot timers\n\n" +
 			"/heartbeat [status|pause|resume|run|interval]\n  Manage heartbeat\n\n" +
-			"/notify [on|off]\n  Manage attention alerts for this bot only\n\n" +
+			"/notify [on|off]\n  Manage the five attention alert categories for this bot (form on card platforms)\n\n" +
 			"/autoretry [on|off]\n  Automatic rate-limit continuation for this bot\n\n" +
 			"/commands [add|del]\n  Manage custom slash commands\n\n" +
 			"/alias [add|del]\n  Manage command aliases (e.g. 帮助 → /help)\n\n" +
@@ -2202,7 +2298,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/cron [add|list|exec|del|enable|disable]\n  管理定时任务\n\n" +
 			"/timer [add|list|del|mute|unmute]\n  管理一次性定时器\n\n" +
 			"/heartbeat [status|pause|resume|run|interval]\n  管理心跳\n\n" +
-			"/notify [on|off]\n  当前机器人主动提醒开关\n\n" +
+			"/notify [on|off]\n  设置当前机器人的五类主动提醒（卡片平台提供勾选表单）\n\n" +
 			"/autoretry [on|off]\n  当前机器人限流自动续跑开关\n\n" +
 			"/commands [add|del]\n  管理自定义命令\n\n" +
 			"/alias [add|del]\n  管理命令别名（如 帮助 → /help）\n\n" +
@@ -2250,7 +2346,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/cron [add|list|exec|del|enable|disable]\n  管理定時任務\n\n" +
 			"/timer [add|list|del|mute|unmute]\n  管理一次性定時器\n\n" +
 			"/heartbeat [status|pause|resume|run|interval]\n  管理心跳\n\n" +
-			"/notify [on|off]\n  目前機器人主動提醒開關\n\n" +
+			"/notify [on|off]\n  設定目前機器人的五類主動提醒（卡片平台提供勾選表單）\n\n" +
 			"/autoretry [on|off]\n  目前機器人限流自動續跑開關\n\n" +
 			"/commands [add|del]\n  管理自訂命令\n\n" +
 			"/alias [add|del]\n  管理命令別名（如 幫助 → /help）\n\n" +
@@ -2297,7 +2393,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/cron [add|list|exec|del|enable|disable]\n  スケジュールタスク管理\n\n" +
 			"/timer [add|list|del|mute|unmute]\n  ワンショットタイマー管理\n\n" +
 			"/heartbeat [status|pause|resume|run|interval]\n  ハートビート管理\n\n" +
-			"/notify [on|off]\n  このボットの通知設定\n\n" +
+			"/notify [on|off]\n  このボットの 5 種類の通知カテゴリを設定（カード対応環境ではフォームで選択）\n\n" +
 			"/autoretry [on|off]\n  レート制限の自動再試行\n\n" +
 			"/commands [add|del]\n  カスタムコマンド管理\n\n" +
 			"/alias [add|del]\n  コマンドエイリアス管理（例: ヘルプ → /help）\n\n" +
@@ -2344,7 +2440,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/cron [add|list|exec|del|enable|disable]\n  Gestionar tareas programadas\n\n" +
 			"/timer [add|list|del|mute|unmute]\n  Gestionar temporizadores de uso único\n\n" +
 			"/heartbeat [status|pause|resume|run|interval]\n  Gestionar heartbeat\n\n" +
-			"/notify [on|off]\n  Gestionar avisos de este bot\n\n" +
+			"/notify [on|off]\n  Gestionar las cinco categorías de avisos de este bot (formulario en plataformas con tarjetas)\n\n" +
 			"/autoretry [on|off]\n  Reintento automático por límite de tasa\n\n" +
 			"/commands [add|del]\n  Gestionar comandos personalizados\n\n" +
 			"/alias [add|del]\n  Gestionar alias de comandos (ej. ayuda → /help)\n\n" +

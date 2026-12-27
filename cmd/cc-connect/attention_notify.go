@@ -16,10 +16,12 @@ func attentionNotifyConfig(cfg config.AttentionNotifyConfig) core.AttentionNotif
 		an.OnTurnComplete = *cfg.OnTurnComplete
 	}
 	if cfg.OnBlocked != nil {
-		an.OnBlocked = *cfg.OnBlocked
+		an.OnQuestion = *cfg.OnBlocked
+		an.OnPermission = *cfg.OnBlocked
 	}
 	if cfg.OnError != nil {
 		an.OnError = *cfg.OnError
+		an.OnInterrupted = *cfg.OnError
 	}
 	if cfg.MentionUser != nil {
 		an.MentionUser = *cfg.MentionUser

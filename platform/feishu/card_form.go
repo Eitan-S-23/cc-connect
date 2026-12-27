@@ -173,7 +173,7 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 		}
 		values["providers"] = strings.Join(tokens, ",")
 	}
-	if (strings.HasPrefix(action, "cmd:/relay ") || strings.HasPrefix(action, "cmd:/project ") || strings.HasPrefix(action, "cmd:/provider manage push-")) && core.IsNativeFormCommand(strings.TrimPrefix(action, "cmd:")) {
+	if (strings.HasPrefix(action, "cmd:/relay ") || strings.HasPrefix(action, "cmd:/project ") || strings.HasPrefix(action, "cmd:/provider manage push-") || strings.HasPrefix(action, "cmd:/notify ")) && core.IsNativeFormCommand(strings.TrimPrefix(action, "cmd:")) {
 		for name, v := range event.Event.Action.FormValue {
 			if text, ok := v.(string); ok {
 				values[name] = text

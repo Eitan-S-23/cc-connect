@@ -216,6 +216,48 @@ func SaveFilesToDisk(workDir, messageID string, files []FileAttachment) []string
 	return paths
 }
 
+// SaveImagesToDisk saves image attachments to disk and returns the list of
+// absolute file paths. The layout mirrors SaveFilesToDisk so images and files
+// from the same message share a per-message directory:
+//
+//	messageID == "": <workDir>/.cc-connect/attachments/img_<ms>_<i><ext>
+//	messageID != "": <workDir>/.cc-connect/attachments/<messageID>/img_<ms>_<i><ext>
+//
+// Images never overwrite an existing file; a unique suffix is added on collision.
+func SaveImagesToDisk(workDir, messageID string, images []ImageAttachment) []string {
+	if len(images) == 0 {
+		return nil
+	}
+	absWorkDir, err := filepath.Abs(workDir)
+	if err != nil {
+		absWorkDir = workDir
+		slog.Warn("SaveImagesToDisk: filepath.Abs failed, using raw workDir", "workDir", workDir, "error", err)
+	}
+	attachDir := filepath.Join(absWorkDir, ".cc-connect", "attachments")
+	if messageID != "" {
+		if safeMid := sanitizeAttachmentFileName(messageID); safeMid != "" {
+			attachDir = filepath.Join(attachDir, safeMid)
+		} else {
+			slog.Warn("SaveImagesToDisk: messageID sanitized to empty, falling back to flat layout", "messageID", messageID)
+		}
+	}
+	if err := os.MkdirAll(attachDir, 0o755); err != nil {
+		slog.Warn("SaveImagesToDisk: mkdir failed", "dir", attachDir, "error", err)
+	}
+	now := time.Now().UnixMilli()
+	var paths []string
+	for i, img := range images {
+		name := fmt.Sprintf("img_%d_%d%s", now, i, ExtFromMime(img.MimeType))
+		path, ok := writeUniqueNoOverwrite(attachDir, name, img.Data)
+		if !ok {
+			continue
+		}
+		paths = append(paths, path)
+		slog.Debug("SaveImagesToDisk: image saved", "path", path, "mime", img.MimeType, "size", len(img.Data))
+	}
+	return paths
+}
+
 // writeUniqueNoOverwrite creates a new file without replacing an existing name.
 // A numeric suffix is added when the sanitized name is already present.
 func writeUniqueNoOverwrite(dir, name string, data []byte) (string, bool) {

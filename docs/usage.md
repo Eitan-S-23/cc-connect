@@ -66,7 +66,7 @@ The default is 100 tasks per conversation; override it with `max_depth` in `[que
 Editing holds that task. Save long prompts in sections; reopen or resume expired edits after 15 minutes.
 Choose a delay or a specific time (UTC+8). Due tasks wait for an idle session. Paused and future tasks do not block the queue.
 Set 1–999 total runs including prior attempts, with an optional interval after each completion. Errors pause the remaining runs by default.
-Canceling repeats does not stop a running turn. Confirming a text-only `/ps` sends once and removes remaining runs on success.
+Canceling repeats does not stop a running turn. Confirming a `/ps` sends once and removes remaining runs on success; tasks with attachments can be steered directly, and queued attachment tasks expose a text form in the queue card so you can add or edit the caption before sending.
 
 Only the original sender manages their tasks. Protect the data directory: prompts, attachments and progress are stored under `queues`.
 Unconfirmed sends are held for review across restarts. A session switch never transfers pending work to another conversation.

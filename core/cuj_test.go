@@ -3100,7 +3100,7 @@ func TestCUJ_J1_AttentionNotifyReachesUserOnCompleteAndBlock(t *testing.T) {
 	e.SetAttentionNotify(AttentionNotifyCfg{
 		Enabled:        true,
 		OnTurnComplete: true,
-		OnBlocked:      true,
+		OnPermission:   true,
 		MentionUser:    true,
 	})
 

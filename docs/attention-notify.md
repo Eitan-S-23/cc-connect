@@ -35,9 +35,23 @@ The global configuration is applied to each project engine:
     mention_user = true
     min_duration_secs = 0
 
-The whole feature defaults to disabled. When enabled, all three triggers and
-mentions default to true. Explicit false values survive config saves.
-`content` overrides only the successful turn-completion notice.
+The whole feature defaults to disabled. When enabled, all five notification
+categories and mentions default to true. Explicit false values survive config
+saves. `content` overrides only the successful turn-completion notice.
+
+The five categories are:
+
+| Category | Trigger |
+| --- | --- |
+| Completion | Successful turn-complete notice, subject to `min_duration_secs` |
+| Question | Structured question (`Questions` payload, question tool, `notify_user` with `BlockedOnUser`) |
+| Permission request | Permission request waiting for a human decision |
+| Error | Failed start, failed send, failed turn or failed delivery |
+| Timeout or interruption | Idle/turn timeout, unexpected process exit or explicit interruption |
+
+Legacy configuration compatibility: `on_blocked` sets the default for both
+question and permission request notices; `on_error` sets the default for both
+error and timeout/interruption notices. The TOML field names remain unchanged.
 
 Platform capability:
 
@@ -52,64 +66,90 @@ selects an ordinary send instead of canceling the notification.
 
 ## Per-Bot `/notify` Switch
 
-`/notify` displays the effective state and On/Off buttons. `/notify on` and
-`/notify off` set an explicit state, never invert it. These writes require
-the project's existing `admin_from` authorization. Viewing the state is
-allowed unless `notify` is disabled by project or user-role policy.
+`/notify` displays the effective state, the five category states and, on
+platforms that support native forms, a multi-select form with five options:
+completion, question, permission request, error, and timeout/interruption.
+Checked means enabled; unchecked means disabled. Saving updates the per-bot
+selection. The card also provides All on, All off and Close buttons. The Close
+button (the form cancel action) returns the current card without writing.
+
+`/notify on` and `/notify off` remain supported and mean all five categories on
+or all five off; they set an explicit state and never invert it. These writes
+require the project's existing `admin_from` authorization. Viewing the state
+is allowed unless `notify` is disabled by project or user-role policy.
 
 The switch applies to the current project engine (the bot), across all its
 conversations and workspaces. Other project engines are unaffected. It controls
-extra completion, blocked and error notices, including heartbeat notices, not
-normal replies, permission buttons or questions. Existing trigger, mention,
-content and duration options are preserved. A bot bound to multiple platform
-accounts shares one project switch; use separate projects for independent bots.
+the five extra notification categories, including heartbeat notices, not
+normal replies, permission buttons or questions. Existing mention, content
+and duration options are preserved. A bot bound to multiple platform accounts
+shares one project switch; use separate projects for independent bots.
+
+Mention behavior is unchanged: enabled notifications @-mention the user by
+default (`mention_user = true`). Setting `mention_user = false` sends ordinary
+messages without a mention. The five category switches only control whether a
+notice is sent; they do not change whether it mentions the user.
 
 ### Signatures and Storage
 
+    ProjectStateStore.NotifyTriggers() (triggers NotifyTriggers, overridden bool)
+    ProjectStateStore.SetNotifyTriggers(triggers NotifyTriggers) error
     ProjectStateStore.NotifyEnabled() (enabled, overridden bool)
     ProjectStateStore.SetNotifyEnabled(enabled bool) error
     AuthenticatedCardNavigationHandler(action, sessionKey, userID string) *Card
 
-The existing per-project state JSON stores `"notify_enabled": true|false`.
-An absent field inherits global `attention_notify.enabled`; explicit false
-must not be omitted. No global TOML setting is changed. The setter saves
-atomically under the state lock and rolls back the in-memory override on error.
-Newly enabled bots retain the default triggers even when the global feature
-was disabled at startup. Notification send paths consult the effective state
-at delivery time, including after rate-limit waits. An API request already
-in flight when the switch changes cannot be recalled.
+The per-project state JSON stores the five-category selection as
+`"notify_triggers": {"turn_complete":bool,"question":bool,"permission":bool,"error":bool,"interrupted":bool}`.
+When no trigger selection exists, the legacy `"notify_enabled": true|false`
+maps to all five enabled or all five disabled. Both fields are absent when the
+bot inherits the global `attention_notify` configuration. Writing one override
+clears the other so a single effective source wins. No global TOML setting is
+changed. Setters save atomically under the state lock and roll back the
+in-memory override on error. Newly enabled bots retain the default categories
+even when the global feature was disabled at startup. Notification send paths
+consult the effective state at delivery time, including after rate-limit waits.
+An API request already in flight when the switch changes cannot be recalled.
 
 ### Validation and Error Matrix
 
 | Input / condition | Result |
 | --- | --- |
-| `/notify` | Current state and buttons; no write |
-| `/notify on` or `/notify off` from an admin | Save and apply to this bot immediately |
+| `/notify` | Current state, category states and form/buttons; no write |
+| Form save from an admin | Save the selected five categories and apply immediately |
+| All on / All off from an admin | Save all five enabled / disabled |
+| Close / cancel | Return current card; no write |
+| `/notify on` or `/notify off` from an admin | Save all five enabled / disabled and apply immediately |
 | Repeated on/off | Same explicit state; no inversion |
 | Unknown or extra arguments | Usage and current state; no write |
-| Non-admin on/off or button click | Authorization error; no write |
+| Plain-text `/notify save` without a form | Usage and current state; no write |
+| Non-admin save/all/none/on/off or button click | Authorization error; no write |
 | Disabled command, including role policy | Rejected in text and card paths |
 | Failed state write | Error shown, previous state retained |
-| Restart after explicit off | Off restored even when the global default is on |
+| Restart after explicit selection | Selection restored even when the global default differs |
 
 ### Card Identity and Tests
 
 Feishu returns the updated card through the existing callback response. The
 authenticated navigation capability passes the verified callback operator ID;
-the session key is routing context, not authorization. Platforms without this
-capability use normal command buttons (or a text fallback), not unsafe `act:`
-mutations. Other card navigation behavior is unchanged.
+the session key is routing context, not authorization. On form-capable
+platforms the form submit actions (`cmd:/notify save`, `cmd:/notify all`,
+`cmd:/notify none`, `cmd:/notify close`) are native form commands and return the
+updated card in place. Platforms without form capability use the existing
+On/Off buttons (or a text fallback), not unsafe `act:` mutations. Other card
+navigation behavior is unchanged.
 
-Good: bot A is disabled from any of its chats while bot B keeps notifying.
+Good: bot A disables only question notices from any of its chats while bot B
+keeps notifying and bot A still sends completion notices.
 Base: no override exists and the global default remains effective.
 Bad: derive the clicker's permissions from the card owner's session key.
 Correct: authorize the callback operator, persist the project override, then
 render the effective state. Do not optimistically claim success before saving.
 
 Tests cover isolation, all-conversation scope, restart persistence, repeated
-commands, disabled global defaults, retained trigger options, invalid input,
-authorization in shared chats, storage failure rollback, all extra alert
-paths, concurrent access, localization, command menus and Feishu card updates.
+commands, disabled global defaults, retained trigger options, independent
+category switches, legacy state compatibility, invalid input, authorization in
+shared chats, storage failure rollback, all extra alert paths, concurrent
+access, localization, command menus, Feishu form routing and in-place updates.
 
 ## Heartbeat Completion Policy
 
@@ -147,8 +187,8 @@ notice still reach the conversation.
 | Heartbeat outcome | Extra notification |
 | --- | --- |
 | Successful terminal result + nonempty, non-silent reply | One completion notice; real mention when enabled and resolvable, with no marker requirement |
-| Structured question or permission request | Ordinary blocked notice when enabled; never a mention |
-| Startup/send error, terminal failure, timeout, cancellation, or unexpected exit | Ordinary error notice when enabled; never a mention |
+| Structured question or permission request | Ordinary question/permission notice when that category is enabled; never a mention |
+| Startup/send error, terminal failure, timeout, cancellation, or unexpected exit | Ordinary error or timeout/interruption notice when that category is enabled; never a mention |
 | `NO_REPLY`, empty result, or marker without a summary | None |
 | Queued/subsequent ordinary user message | Existing user-message policy, with its own sender |
 
@@ -198,19 +238,20 @@ and a later manual task to verify both policies in the same conversation.
 
 ## Event and Error Matrix
 
-| Input / condition | Notification |
+| Input / condition | Notification category |
 | --- | --- |
 | Successful terminal result | Completion, subject to minimum duration |
 | Bare `NO_REPLY` / silent successful result | None |
-| Structured question or permission request | Waiting for input |
-| Agent error, including an empty/unknown error | Failure |
-| Terminal result carrying an error | Failure, never completion |
-| Claude `is_error` or an `error_*` result subtype | Failure |
-| Failed session startup or prompt send | Startup/send failure |
-| Configured event-idle timeout or maximum turn duration | Timeout |
-| Process/event stream closes before a terminal result | Unexpected exit |
-| Explicit interruption/cancellation | Stopped |
-| Final reply cannot be delivered | Delivery failure, not success |
+| Structured question (`Questions` payload or explicit question tool) | Question |
+| Permission request | Permission request |
+| Agent error, including an empty/unknown error | Error |
+| Terminal result carrying an error | Error, never completion |
+| Claude `is_error` or an `error_*` result subtype | Error |
+| Failed session startup or prompt send | Error |
+| Configured event-idle timeout or maximum turn duration | Timeout or interruption |
+| Process/event stream closes before a terminal result | Timeout or interruption |
+| Explicit interruption/cancellation | Timeout or interruption |
+| Final reply cannot be delivered | Error, not success |
 | Ordinary failed tool result while the agent continues | None |
 | Non-terminal compaction result | None |
 | Codex error explicitly marked `willRetry: true` | None; retain the active turn |

@@ -27,10 +27,21 @@ func queueSummary(v queueItem, limit int) string {
 func (e *Engine) queueAdmission(v queueItem, pos int) *Card {
 	t := e.i18n.T
 	cb := NewCard().Title(e.i18n.Tf(qAdded, pos), "blue").Note(queueSummary(v, 110))
+	media := len(v.Files)+len(v.Images) > 0
+	if media {
+		cb.Note(t(qAttachQueued))
+	}
 	cb.ButtonsCompact(DangerBtn(t(qDelete), queueActionValue("delete "+v.ref())), DefaultBtn(t(qEdit), queueActionValue("edit "+v.ref())))
 	cb.ButtonsCompact(DefaultBtn(t(qTime), queueActionValue("time "+v.ref())), DefaultBtn(t(qCount), queueActionValue("count "+v.ref())))
-	if len(v.Files)+len(v.Images) == 0 {
-		cb.ButtonsEqual(DefaultBtn(t(qPS), queueActionValue("ps "+v.ref())))
+	cb.ButtonsEqual(DefaultBtn(t(qPS), queueActionValue("ps "+v.ref())))
+	if media {
+		// 带附件的条目允许在入队卡片内补充文字，保存后原位刷新卡片。
+		cb.Form(CardForm{
+			ID:     v.Revision,
+			Fields: []CardFormField{{Name: "prompt", Label: t(qAttachLabel), Placeholder: t(qAttachHint), DefaultValue: v.Prompt, Multiline: true, MaxLength: 1000}},
+			Submit: PrimaryBtn(t(qSave), queueActionValue("prompt "+v.ref())),
+			Cancel: DefaultBtn(t(qBack), queueActionValue("show "+v.ID)),
+		})
 	}
 	return cb.ButtonsEqual(PrimaryBtn(t(qTitle), queueActionValue("show "+v.ID))).Build()
 }
@@ -124,10 +135,7 @@ func (e *Engine) queueCard(items []queueItem, selected, filter string, notice Ms
 					cb.ButtonsCompact(move(qDown, "down"), move(qLast, "last"))
 				}
 			}
-			row := []CardButton{action(qMove, "move")}
-			if len(v.Files)+len(v.Images) == 0 {
-				row = append(row, action(qPS, "ps"))
-			}
+			row := []CardButton{action(qMove, "move"), action(qPS, "ps")}
 			cb.ButtonsCompact(row...)
 		}
 		remove := DangerBtn(t(qDelete), queueActionValue("delete "+v.ref()))

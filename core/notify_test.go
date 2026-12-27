@@ -51,7 +51,7 @@ func TestNotifyOnWithDisabledGlobalDefaults(t *testing.T) {
 	}
 	card := e.notifyCommandCard([]string{"ON"}, "admin", true)
 	cfg := e.effectiveAttentionNotify()
-	if !cfg.Enabled || !cfg.OnTurnComplete || !cfg.OnBlocked || !cfg.OnError || !cfg.MentionUser {
+	if !cfg.Enabled || !cfg.OnTurnComplete || !cfg.OnQuestion || !cfg.OnPermission || !cfg.OnError || !cfg.OnInterrupted || !cfg.MentionUser {
 		t.Fatalf("on must enable the default triggers: %+v", cfg)
 	}
 	if !strings.Contains(card.RenderText(), e.i18n.T(MsgNotifySaved)) {
@@ -65,11 +65,13 @@ func TestNotifyPreservesTriggerOptions(t *testing.T) {
 	e.SetAttentionNotify(cfg)
 	e.notifyCommandCard([]string{"on"}, "admin", true)
 	cfg.Enabled = true
+	cfg.OnTurnComplete, cfg.OnQuestion, cfg.OnPermission, cfg.OnError, cfg.OnInterrupted = true, true, true, true, true
 	if got := e.effectiveAttentionNotify(); got != cfg {
 		t.Fatalf("toggle changed trigger settings: got %+v, want %+v", got, cfg)
 	}
 	e.notifyCommandCard([]string{"off"}, "admin", true)
 	cfg.Enabled = false
+	cfg.OnTurnComplete, cfg.OnQuestion, cfg.OnPermission, cfg.OnError, cfg.OnInterrupted = false, false, false, false, false
 	if got := e.effectiveAttentionNotify(); got != cfg {
 		t.Fatalf("off changed trigger settings: %+v", got)
 	}
@@ -262,8 +264,225 @@ func TestNotifyConcurrentToggleAndReads(t *testing.T) {
 	wg.Wait()
 }
 
+func TestNotifyTriggerFormSaveAllNoneClose(t *testing.T) {
+	e := newNotifyTestEngine(t, "bot")
+	e.SetAttentionNotify(DefaultAttentionNotifyCfg())
+	// Global default has the feature disabled; saving a selection turns it on.
+	card := e.notifyCommandCardWithForms([]string{"save"}, "admin", true, true, &CardFormSubmission{
+		ID:     "notify",
+		Values: map[string]string{"triggers": "turn_complete,error"},
+	})
+	cfg := e.effectiveAttentionNotify()
+	if !cfg.Enabled || !cfg.OnTurnComplete || cfg.OnQuestion || cfg.OnPermission || !cfg.OnError || cfg.OnInterrupted || !cfg.MentionUser {
+		t.Fatalf("form selection did not apply: %+v", cfg)
+	}
+	if !strings.Contains(card.RenderText(), e.i18n.T(MsgNotifySaved)) {
+		t.Fatal("form save should confirm persistence")
+	}
+	reloaded, overridden := NewProjectStateStore(e.projectState.storePath).NotifyTriggers()
+	if !overridden || reloaded != (NotifyTriggers{TurnComplete: true, Error: true}) {
+		t.Fatalf("selection did not persist: %+v overridden=%v", reloaded, overridden)
+	}
+	if _, legacy := NewProjectStateStore(e.projectState.storePath).NotifyEnabled(); legacy {
+		t.Fatal("new trigger selection must clear the legacy override")
+	}
+
+	e.notifyCommandCardWithForms([]string{"all"}, "admin", true, true, nil)
+	if got := e.effectiveAttentionNotify(); !got.Enabled || !got.OnTurnComplete || !got.OnQuestion || !got.OnPermission || !got.OnError || !got.OnInterrupted {
+		t.Fatalf("all must enable every category: %+v", got)
+	}
+	e.notifyCommandCardWithForms([]string{"none"}, "admin", true, true, nil)
+	if got := e.effectiveAttentionNotify(); got.Enabled || got.OnTurnComplete || got.OnQuestion || got.OnPermission || got.OnError || got.OnInterrupted {
+		t.Fatalf("none must disable every category: %+v", got)
+	}
+
+	e.notifyCommandCardWithForms([]string{"save"}, "admin", true, true, &CardFormSubmission{ID: "notify", Values: map[string]string{"triggers": "question"}})
+	before := e.effectiveAttentionNotify()
+	closed := e.notifyCommandCardWithForms([]string{"close"}, "admin", true, true, nil)
+	if got := e.effectiveAttentionNotify(); got != before {
+		t.Fatalf("close must not mutate state: %+v -> %+v", before, got)
+	}
+	if closed == nil || !strings.Contains(closed.RenderText(), "bot") {
+		t.Fatal("close must still render the current status")
+	}
+
+	// Empty selection means all five off and the feature is off.
+	e.notifyCommandCardWithForms([]string{"save"}, "admin", true, true, &CardFormSubmission{ID: "notify", Values: map[string]string{}})
+	if got := e.effectiveAttentionNotify(); got.Enabled || got.OnQuestion {
+		t.Fatalf("empty selection must disable everything: %+v", got)
+	}
+}
+
+func TestNotifyTriggerFormRequiresAdminAndForm(t *testing.T) {
+	e := newNotifyTestEngine(t, "bot")
+	e.SetAttentionNotify(DefaultAttentionNotifyCfg())
+	for _, args := range [][]string{{"save"}, {"all"}, {"none"}} {
+		form := &CardFormSubmission{ID: "notify", Values: map[string]string{"triggers": "question"}}
+		card := e.notifyCommandCardWithForms(args, "guest", true, true, form)
+		if !strings.Contains(card.RenderText(), e.i18n.Tf(MsgAdminRequired, "/notify")) {
+			t.Fatalf("%v by guest did not require admin", args)
+		}
+		if _, overridden := e.projectState.NotifyTriggers(); overridden {
+			t.Fatalf("%v by guest mutated state", args)
+		}
+		if _, overridden := e.projectState.NotifyEnabled(); overridden {
+			t.Fatalf("%v by guest mutated legacy state", args)
+		}
+	}
+	// Plain text /notify save without a submitted form must not guess a selection.
+	card := e.notifyCommandCardWithForms([]string{"save"}, "admin", true, true, nil)
+	if !strings.Contains(card.RenderText(), e.i18n.T(MsgNotifyUsage)) {
+		t.Fatal("formless save should explain usage")
+	}
+	if _, overridden := e.projectState.NotifyTriggers(); overridden {
+		t.Fatal("formless save mutated state")
+	}
+	// Invalid trigger values are rejected without writing.
+	card = e.notifyCommandCardWithForms([]string{"save"}, "admin", true, true, &CardFormSubmission{ID: "notify", Values: map[string]string{"triggers": "bogus"}})
+	if !strings.Contains(card.RenderText(), e.i18n.T(MsgNativeFormInvalid)) {
+		t.Fatal("invalid trigger value should be rejected")
+	}
+	if _, overridden := e.projectState.NotifyTriggers(); overridden {
+		t.Fatal("invalid trigger value mutated state")
+	}
+}
+
+func TestNotifyLegacyStateCompatibility(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		state   string
+		enabled bool
+	}{
+		{"legacy_on", `{"notify_enabled": true}`, true},
+		{"legacy_off", `{"notify_enabled": false}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			store := filepath.Join(dir, "state.json")
+			if err := os.WriteFile(store, []byte(tc.state), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			e := NewEngine("bot", nil, nil, filepath.Join(dir, "sessions.json"), LangEnglish)
+			e.SetProjectStateStore(NewProjectStateStore(store))
+			e.SetAttentionNotify(DefaultAttentionNotifyCfg())
+			t.Cleanup(e.cancel)
+			got := e.effectiveAttentionNotify()
+			if got.Enabled != tc.enabled || got.OnTurnComplete != tc.enabled || got.OnQuestion != tc.enabled ||
+				got.OnPermission != tc.enabled || got.OnError != tc.enabled || got.OnInterrupted != tc.enabled {
+				t.Fatalf("legacy notify_enabled=%v mapped to %+v", tc.enabled, got)
+			}
+			if !got.MentionUser {
+				t.Fatal("legacy mapping must keep the global mention setting")
+			}
+		})
+	}
+}
+
+func TestNotifyQuestionAndPermissionAreIndependent(t *testing.T) {
+	for _, tc := range []struct {
+		name                         string
+		cfg                          AttentionNotifyCfg
+		wantQuestion, wantPermission int
+	}{
+		{"question_only", AttentionNotifyCfg{Enabled: true, OnQuestion: true, MentionUser: true}, 1, 0},
+		{"permission_only", AttentionNotifyCfg{Enabled: true, OnPermission: true, MentionUser: true}, 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &attentionRecordingPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}}
+			e := newAttentionTestEngine(t, p, tc.cfg, LangEnglish)
+			n := e.newAttentionTurn(&interactiveState{platform: p, currentUserID: "alice"}, "ctx", time.Now())
+			n.notifyQuestion("q-1")
+			n.notifyBlocked("p-1", "Permission requested.")
+			got := p.getNotifications()
+			if len(got) != tc.wantQuestion+tc.wantPermission {
+				t.Fatalf("got %d notifications, want %d", len(got), tc.wantQuestion+tc.wantPermission)
+			}
+			if tc.wantQuestion == 1 && len(got) != 1 {
+				t.Fatalf("question alert missing: %+v", got)
+			}
+			if tc.wantPermission == 1 && (len(got) != 1 || !strings.Contains(got[0].text, "Permission")) {
+				t.Fatalf("permission alert missing: %+v", got)
+			}
+		})
+	}
+}
+
+func TestNotifyErrorAndInterruptedAreIndependent(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		cfg        AttentionNotifyCfg
+		failure    MsgKey
+		wantAlerts int
+	}{
+		{"error_on_interrupted_off", AttentionNotifyCfg{Enabled: true, OnError: true, MentionUser: true}, MsgAttentionIdleTimeout, 0},
+		{"error_on_interrupted_off_turn", AttentionNotifyCfg{Enabled: true, OnError: true, MentionUser: true}, MsgAttentionTurnFailed, 1},
+		{"error_off_interrupted_on_timeout", AttentionNotifyCfg{Enabled: true, OnInterrupted: true, MentionUser: true}, MsgAttentionTurnTimeout, 1},
+		{"error_off_interrupted_on_stop", AttentionNotifyCfg{Enabled: true, OnInterrupted: true, MentionUser: true}, MsgAttentionStopped, 1},
+		{"error_off_interrupted_on_exit", AttentionNotifyCfg{Enabled: true, OnInterrupted: true, MentionUser: true}, MsgAttentionProcessExited, 1},
+		{"error_off_interrupted_on_turn", AttentionNotifyCfg{Enabled: true, OnInterrupted: true, MentionUser: true}, MsgAttentionTurnFailed, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &attentionRecordingPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}}
+			e := newAttentionTestEngine(t, p, tc.cfg, LangEnglish)
+			n := e.newAttentionTurn(&interactiveState{platform: p, currentUserID: "alice"}, "ctx", time.Now())
+			n.failure = tc.failure
+			n.finish(false, false)
+			if got := len(p.getNotifications()) + len(p.getSent()); got != tc.wantAlerts {
+				t.Fatalf("failure %s: got %d alerts, want %d", tc.failure, got, tc.wantAlerts)
+			}
+		})
+	}
+}
+
+func TestNotifyCardFormOnFormCapablePlatform(t *testing.T) {
+	e := newNotifyTestEngine(t, "bot")
+	e.SetAttentionNotify(DefaultAttentionNotifyCfg())
+	card := e.renderNotifyCardWithForms(true, true, "")
+	var form *CardForm
+	for _, element := range card.Elements {
+		if f, ok := element.(CardForm); ok {
+			form = &f
+		}
+	}
+	if form == nil {
+		t.Fatal("form-capable platform did not receive a CardForm")
+	}
+	if form.ID != "notify" || len(form.Fields) != 1 || form.Fields[0].Name != "triggers" || !form.Fields[0].Multi {
+		t.Fatalf("unexpected form: %+v", form)
+	}
+	if len(form.Fields[0].Options) != 5 {
+		t.Fatalf("expected 5 trigger options, got %d", len(form.Fields[0].Options))
+	}
+	if form.Fields[0].DefaultValue != "turn_complete,question,permission,error,interrupted" {
+		t.Fatalf("default value = %q", form.Fields[0].DefaultValue)
+	}
+	if form.Submit.Value != "cmd:/notify save" || form.Cancel.Value != "cmd:/notify close" {
+		t.Fatalf("unexpected submit/cancel: %+v %+v", form.Submit, form.Cancel)
+	}
+	if len(form.ExtraSubmits) != 2 || form.ExtraSubmits[0].Value != "cmd:/notify all" || form.ExtraSubmits[1].Value != "cmd:/notify none" {
+		t.Fatalf("unexpected extra submits: %+v", form.ExtraSubmits)
+	}
+	if !form.StackButtons {
+		t.Fatal("four form buttons should stack on narrow screens")
+	}
+	// Non-form platform keeps the legacy two-button card.
+	legacy := e.renderNotifyCardWithForms(true, false, "")
+	for _, element := range legacy.Elements {
+		if _, ok := element.(CardForm); ok {
+			t.Fatal("non-form platform must not receive a CardForm")
+		}
+	}
+}
+
 func TestNotifyTranslations(t *testing.T) {
-	keys := []MsgKey{MsgNotifyTitle, MsgNotifyStatus, MsgNotifyOn, MsgNotifyOff, MsgNotifyUsage, MsgNotifySaved, MsgNotifySaveFailed, MsgBuiltinCmdNotify}
+	keys := []MsgKey{
+		MsgNotifyTitle, MsgNotifyStatus, MsgNotifyOn, MsgNotifyOff, MsgNotifyUsage,
+		MsgNotifySaved, MsgNotifySaveFailed, MsgBuiltinCmdNotify,
+		MsgNotifyTriggerTurnComplete, MsgNotifyTriggerQuestion, MsgNotifyTriggerPermission,
+		MsgNotifyTriggerError, MsgNotifyTriggerInterrupted, MsgNotifyStateLine,
+		MsgNotifyStateOn, MsgNotifyStateOff, MsgNotifyTriggersLabel, MsgNotifyTriggersPlaceholder,
+		MsgNotifySave, MsgNotifyAllOn, MsgNotifyAllOff, MsgNotifyClose, MsgNotifyMentionHint,
+	}
 	for _, lang := range []Language{LangEnglish, LangChinese, LangTraditionalChinese, LangJapanese, LangSpanish} {
 		if !strings.Contains(NewI18n(lang).T(MsgHelp), "/notify") {
 			t.Errorf("plain help is missing notify for %s", lang)

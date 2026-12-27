@@ -112,10 +112,25 @@ func (n *attentionTurn) finish(success, silent bool) {
 		n.send(MsgAttentionTurnComplete, text, true)
 		return
 	}
-	if cfg.Enabled && cfg.OnError {
+	if !isInterruptedAttentionFailure(n.failure) && cfg.Enabled && cfg.OnError {
 		// Raw errors may contain provider URLs, headers or credentials. The
 		// normal error reply has the details; the alert only names the category.
 		n.send(n.failure, n.engine.i18n.T(n.failure), n.heartbeat == nil)
+		return
+	}
+	if isInterruptedAttentionFailure(n.failure) && cfg.Enabled && cfg.OnInterrupted {
+		n.send(n.failure, n.engine.i18n.T(n.failure), n.heartbeat == nil)
+	}
+}
+
+// isInterruptedAttentionFailure reports whether the terminal failure was a
+// timeout, process exit or user interruption rather than an execution error.
+func isInterruptedAttentionFailure(kind MsgKey) bool {
+	switch kind {
+	case MsgAttentionIdleTimeout, MsgAttentionTurnTimeout, MsgAttentionProcessExited, MsgAttentionStopped:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -123,14 +138,14 @@ func (n *attentionTurn) notifyQuestion(requestID string) {
 	if n == nil {
 		return
 	}
-	n.notifyBlockedOnce(requestID, MsgAttentionBlockedQuestion, n.engine.i18n.T(MsgAttentionBlockedQuestion))
+	n.notifyBlockedOnce(requestID, MsgAttentionBlockedQuestion, n.engine.i18n.T(MsgAttentionBlockedQuestion), false)
 }
 
 func (n *attentionTurn) notifyBlocked(requestID, text string) {
-	n.notifyBlockedOnce(requestID, MsgAttentionBlockedPermission, text)
+	n.notifyBlockedOnce(requestID, MsgAttentionBlockedPermission, text, true)
 }
 
-func (n *attentionTurn) notifyBlockedOnce(requestID string, kind MsgKey, text string) {
+func (n *attentionTurn) notifyBlockedOnce(requestID string, kind MsgKey, text string, permission bool) {
 	if n == nil || n.finished {
 		return
 	}
@@ -143,7 +158,8 @@ func (n *attentionTurn) notifyBlockedOnce(requestID string, kind MsgKey, text st
 		}
 		n.blocked[requestID] = true
 	}
-	if n.engine.effectiveAttentionNotify().OnBlocked {
+	cfg := n.engine.effectiveAttentionNotify()
+	if permission && cfg.OnPermission || !permission && cfg.OnQuestion {
 		n.send(kind, text, n.heartbeat == nil)
 	}
 }
@@ -183,7 +199,7 @@ func (n *attentionTurn) notifyQuestionTool(event Event) {
 
 // Direct supervisor alerts are not synthetic scheduler turns.
 func (e *Engine) notifyBlocked(p Platform, replyCtx any, userID, userName, text string, allowMention bool) {
-	if e.effectiveAttentionNotify().OnBlocked {
+	if e.effectiveAttentionNotify().OnPermission {
 		n := attentionTurn{engine: e, platform: p, replyCtx: replyCtx, userID: userID, userName: userName}
 		n.send(MsgAttentionBlockedPermission, text, allowMention)
 	}

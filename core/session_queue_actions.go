@@ -164,6 +164,29 @@ func (e *Engine) queueAction(s queueScope, items []queueItem, args []string, for
 		v.EditingUntil = time.Time{}
 	case "ps", "send":
 		return e.queueSteer(v, args)
+	case "prompt":
+		// 带附件条目可在入队卡片里补充或修改随附文字；留空表示只发送附件。
+		if len(v.Images)+len(v.Files) == 0 || !v.EditingUntil.IsZero() {
+			return nil, qStale
+		}
+		text, ok := form.Values["prompt"]
+		if !ok || form.ID != v.Revision || !utf8.ValidString(text) || utf8.RuneCountInString(text) > 1000 {
+			return nil, MsgNativeFormInvalid
+		}
+		text = strings.TrimSpace(text)
+		if hasRelayInvitation(&Message{Content: text}) {
+			return nil, MsgNativeFormInvalid
+		}
+		if e.matchBannedWord(text) != "" {
+			return nil, MsgBannedWordBlocked
+		}
+		v.Prompt = text
+		v.Revision = queueToken()
+		after[i] = v
+		if reason := e.queue.change(s, items, after); reason != "" {
+			return nil, reason
+		}
+		return e.queueAdmission(v, i+1), ""
 	case "edit":
 		v.EditingUntil = time.Now().Add(15 * time.Minute)
 		v.Revision = queueToken()
@@ -335,7 +358,7 @@ func applyQueueSettings(v *queueItem, op string, f map[string]string, now time.T
 }
 
 func (e *Engine) queueSteer(v queueItem, args []string) (*Card, MsgKey) {
-	if len(v.Images)+len(v.Files) != 0 || strings.TrimSpace(v.Prompt) == "" || !v.EditingUntil.IsZero() {
+	if strings.TrimSpace(v.Prompt) == "" && len(v.Images)+len(v.Files) == 0 || !v.EditingUntil.IsZero() {
 		return nil, qTextOnly
 	}
 	if e.relayCommandDisabled("ps", v.Actor) {
@@ -378,7 +401,11 @@ func (e *Engine) queueSteer(v queueItem, args []string) (*Card, MsgKey) {
 	}
 	result, notice := queueFailed, MsgPsNoSession
 	if session.ownsTurn(gen) && sm.ActiveSessionID(v.Session) == v.Conversation && e.ctx.Err() == nil {
-		sent, sendErr := steerInput(as, v.Prompt)
+		workDir := v.WorkDir
+		if workDir == "" {
+			workDir = e.commandWorkDir(agent, v.message(nil))
+		}
+		sent, sendErr := steerQueuedInput(as, v.Prompt, v.Message, workDir, v.Images, v.Files)
 		switch {
 		case sendErr != nil:
 			result, notice = 0, qUnknown
@@ -398,4 +425,21 @@ func steerInput(as AgentSession, text string) (bool, error) {
 	}
 	err := as.Send(text, "", nil, nil)
 	return err == nil, err
+}
+
+// steerQueuedInput 把队列补充（可带图片/文件附件）送入正在运行的一轮。
+// 支持原生附件的适配器直接接收附件；其余适配器先把附件保存到工作目录，
+// 再把绝对路径引用拼进提示词后走普通补充通道。
+func steerQueuedInput(as AgentSession, prompt, messageID, workDir string, images []ImageAttachment, files []FileAttachment) (bool, error) {
+	if len(images) == 0 && len(files) == 0 {
+		return steerInput(as, prompt)
+	}
+	if live, ok := as.(AttachmentUserInputSteerer); ok {
+		return live.SteerUserInputWithAttachments(prompt, messageID, images, files)
+	}
+	filePaths := SaveFilesToDisk(workDir, messageID, files)
+	imagePaths := SaveImagesToDisk(workDir, messageID, images)
+	text := AppendImageRefs(prompt, imagePaths)
+	text = AppendFileRefs(text, filePaths)
+	return steerInput(as, text)
 }

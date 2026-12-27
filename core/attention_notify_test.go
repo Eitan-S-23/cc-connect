@@ -119,7 +119,7 @@ func TestAttentionNotifyBlockedOnPermissionRequest(t *testing.T) {
 		{Type: EventResult, Content: "done", Done: true},
 	}
 	e := NewEngine("test", agent, []Platform{plat}, t.TempDir()+"/sessions.json", LangChinese)
-	e.SetAttentionNotify(AttentionNotifyCfg{Enabled: true, OnBlocked: true, MentionUser: true})
+	e.SetAttentionNotify(AttentionNotifyCfg{Enabled: true, OnPermission: true, MentionUser: true})
 
 	e.ReceiveMessage(plat, &Message{
 		SessionKey: "test:carol", Platform: "test", MessageID: "m1",
@@ -160,7 +160,7 @@ func TestAttentionNotifyBlockedOnAskUserQuestion(t *testing.T) {
 		{Type: EventResult, Content: "done", Done: true},
 	}
 	e := NewEngine("test", agent, []Platform{plat}, t.TempDir()+"/sessions.json", LangChinese)
-	e.SetAttentionNotify(AttentionNotifyCfg{Enabled: true, OnBlocked: true, OnTurnComplete: true, MentionUser: true})
+	e.SetAttentionNotify(AttentionNotifyCfg{Enabled: true, OnQuestion: true, OnTurnComplete: true, MentionUser: true})
 
 	e.ReceiveMessage(plat, &Message{
 		SessionKey: "test:dave", Platform: "test", MessageID: "m1",

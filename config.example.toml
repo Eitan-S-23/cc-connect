@@ -306,14 +306,18 @@ level = "info" # debug, info, warn, error
 # [attention_notify]
 # enabled = false            # Master switch (default: false) / 总开关（默认 false）
 # on_turn_complete = true    # Alert after a turn finishes (default: true when enabled) / 完成一轮后提醒（默认 true）
-# on_blocked = true          # Alert while the agent waits for permission/answer (default: true) / 阻塞等人工时提醒（默认 true）
-# on_error = true            # Alert on any failed turn, failed start/send, timeout or interruption (default: true)
-#                           # Not an HTTP status allowlist; retrying requests and recoverable tool errors do not alert.
+# on_blocked = true          # Default for question AND permission request notices (default: true)
+#                            # 同时作为「提问通知」和「权限请求通知」的默认值（默认 true）
+# on_error = true            # Default for error AND timeout/interruption notices (default: true)
+#                            # 同时作为「报错通知」和「超时或中断通知」的默认值（默认 true）
+#                            # Not an HTTP status allowlist; retrying requests and recoverable tool errors do not alert.
 # mention_user = true        # @-mention the sender; required for the push to fire on Feishu
 #                            # @ 发送者；飞书上必须开启才能触发推送（默认 true）
 # content = ""               # Turn-complete body; empty = i18n default / 完成提醒文案；留空用 i18n 默认值
 # min_duration_secs = 0      # Skip turn-complete alerts for shorter turns; 0 = alert on every turn
 #                            # 短于该秒数的回合不提醒；0 表示每轮都提醒
+# Per-bot /notify lets an admin choose the five categories (turn complete, question, permission,
+# error, timeout/interruption) independently; legacy notify_enabled maps to all five on/off.
 # Errors and requests for human input bypass min_duration_secs. Alerts never repeat raw provider errors.
 # See docs/attention-notify.md for event coverage, cancellation and delivery limitations.
 

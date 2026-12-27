@@ -1078,26 +1078,18 @@ func (cs *claudeSession) Send(prompt string, messageID string, images []core.Ima
 		})
 	}
 
-	attachDir := filepath.Join(cs.workDir, ".cc-connect", "attachments")
-	if err := os.MkdirAll(attachDir, 0o755); err != nil {
-		slog.Warn("claudeSession: mkdir attachments failed", "error", err, "path", attachDir)
-	}
+	return cs.writeJSON(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": cs.userContent(prompt, messageID, images, files)},
+	})
+}
 
+// userContent 构造携带图片/文件附件的多模态内容数组：图片以 base64 块发送并落盘，
+// 文件保存后以绝对路径引用，供 Claude Code 内置工具读取。
+func (cs *claudeSession) userContent(prompt, messageID string, images []core.ImageAttachment, files []core.FileAttachment) []map[string]any {
 	var parts []map[string]any
-	var savedPaths []string
-
-	// Save and encode images
-	for i, img := range images {
-		ext := core.ExtFromMime(img.MimeType)
-		fname := fmt.Sprintf("img_%d_%d%s", time.Now().UnixMilli(), i, ext)
-		fpath := filepath.Join(attachDir, fname)
-		if err := os.WriteFile(fpath, img.Data, 0o644); err != nil {
-			slog.Error("claudeSession: save image failed", "error", err)
-			continue
-		}
-		savedPaths = append(savedPaths, fpath)
-		slog.Debug("claudeSession: image saved", "path", fpath, "size", len(img.Data))
-
+	savedPaths := core.SaveImagesToDisk(cs.workDir, messageID, images)
+	for _, img := range images {
 		mimeType := img.MimeType
 		if mimeType == "" {
 			mimeType = "image/png"
@@ -1128,12 +1120,7 @@ func (cs *claudeSession) Send(prompt string, messageID string, images []core.Ima
 	if len(filePaths) > 0 {
 		textPart += "\n\n(Files saved locally, please read them: " + strings.Join(filePaths, ", ") + ")"
 	}
-	parts = append(parts, map[string]any{"type": "text", "text": textPart})
-
-	return cs.writeJSON(map[string]any{
-		"type":    "user",
-		"message": map[string]any{"role": "user", "content": parts},
-	})
+	return append(parts, map[string]any{"type": "text", "text": textPart})
 }
 
 // SteerUserInput supplements the active native turn without starting another
@@ -1149,7 +1136,24 @@ func (cs *claudeSession) SteerUserInput(prompt string) (bool, error) {
 	return err == nil, err
 }
 
+// SteerUserInputWithAttachments 把带图片/文件的补充送入正在运行的原生回合，
+// 内容格式与 Send 的多模态数组一致；空闲或不在回合内时返回 false。
+func (cs *claudeSession) SteerUserInputWithAttachments(prompt, messageID string, images []core.ImageAttachment, files []core.FileAttachment) (bool, error) {
+	if len(images) == 0 && len(files) == 0 {
+		return cs.SteerUserInput(prompt)
+	}
+	if !cs.alive.Load() || !cs.RetryTurnActive() {
+		return false, nil
+	}
+	err := cs.writeJSON(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": cs.userContent(prompt, messageID, images, files)},
+	})
+	return err == nil, err
+}
+
 var _ core.UserInputSteerer = (*claudeSession)(nil)
+var _ core.AttachmentUserInputSteerer = (*claudeSession)(nil)
 
 // RespondPermission writes a control_response to the Claude process stdin.
 func (cs *claudeSession) RespondPermission(requestID string, result core.PermissionResult) error {

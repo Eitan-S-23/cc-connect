@@ -132,7 +132,7 @@ func TestRelayHumanReviewEscalationMentionsOriginalAdministrator(t *testing.T) {
 	p := &relayReviewAttentionPlatform{f.pa, make(chan attentionCall, 4)}
 	f.a.platforms[0] = p
 	f.a.platformReady[p] = true
-	f.a.SetAttentionNotify(AttentionNotifyCfg{Enabled: true, OnBlocked: true, MentionUser: true})
+	f.a.SetAttentionNotify(AttentionNotifyCfg{Enabled: true, OnQuestion: true, MentionUser: true})
 	done := f.send()
 	liveAwaitPrompt(t, f.as)
 	f.as.events <- reviewTool("go version")

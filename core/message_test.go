@@ -392,3 +392,31 @@ func TestAppendFileRefs_AbsoluteInputsPassthrough(t *testing.T) {
 		}
 	}
 }
+
+func TestSaveImagesToDisk_ScopedAndUnique(t *testing.T) {
+	dir := t.TempDir()
+	img := ImageAttachment{MimeType: "image/png", Data: []byte("png-bytes")}
+	paths := SaveImagesToDisk(dir, "msg-1", []ImageAttachment{img, img})
+	if len(paths) != 2 {
+		t.Fatalf("SaveImagesToDisk returned %d paths, want 2: %v", len(paths), paths)
+	}
+	wantDir := filepath.Join(dir, ".cc-connect", "attachments", "msg-1")
+	for _, p := range paths {
+		if filepath.Dir(p) != wantDir {
+			t.Errorf("path %q not in message-scoped dir %q", p, wantDir)
+		}
+		if data, err := os.ReadFile(p); err != nil || string(data) != "png-bytes" {
+			t.Errorf("saved image %q = %q, %v", p, data, err)
+		}
+	}
+	if paths[0] == paths[1] {
+		t.Errorf("duplicate image names collided: %v", paths)
+	}
+	flat := SaveImagesToDisk(dir, "", []ImageAttachment{img})
+	if len(flat) != 1 || filepath.Dir(flat[0]) != filepath.Join(dir, ".cc-connect", "attachments") {
+		t.Errorf("flat layout = %v", flat)
+	}
+	if got := SaveImagesToDisk(dir, "msg-2", nil); got != nil {
+		t.Errorf("empty images = %v, want nil", got)
+	}
+}

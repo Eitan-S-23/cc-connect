@@ -47,7 +47,7 @@ func newHeartbeatAttentionEngine(t *testing.T, agent Agent) (*Engine, *heartbeat
 	}
 	e := NewEngine("heartbeat-attention", agent, []Platform{p}, t.TempDir()+"/sessions.json", LangEnglish)
 	e.SetAttentionNotify(AttentionNotifyCfg{
-		Enabled: true, OnTurnComplete: true, OnBlocked: true, OnError: true, MentionUser: true,
+		Enabled: true, OnTurnComplete: true, OnQuestion: true, OnPermission: true, OnError: true, OnInterrupted: true, MentionUser: true,
 	})
 	t.Cleanup(func() { _ = e.Stop() })
 	return e, p

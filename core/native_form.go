@@ -37,6 +37,7 @@ func IsNativeFormCommand(command string) bool {
 		"/provider manage delete-preview", "/provider manage delete-confirm", "/provider manage cancel",
 		"/relay peer submit", "/relay peer cancel",
 		"/upgrade auth submit", "/upgrade auth cancel",
+		"/notify save", "/notify all", "/notify none", "/notify close",
 		"/relay manage compose-submit", "/relay manage select-preview",
 		"/relay manage steer-preview",
 		"/relay manage share-preview", "/relay manage share-all", "/relay manage share-dir-preview",

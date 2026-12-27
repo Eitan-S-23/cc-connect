@@ -65,6 +65,9 @@ const (
 	qSide         MsgKey = "session_queue_side"
 	qBefore       MsgKey = "session_queue_before"
 	qAfter        MsgKey = "session_queue_after"
+	qAttachLabel  MsgKey = "session_queue_attach_label"
+	qAttachHint   MsgKey = "session_queue_attach_hint"
+	qAttachQueued MsgKey = "session_queue_attach_queued"
 )
 
 var queueMessages = map[MsgKey]map[Language]string{
@@ -77,7 +80,7 @@ var queueMessages = map[MsgKey]map[Language]string{
 	qUnknown:      relayWords("Outcome unknown. Paused. Check history before retrying.", "结果不明，已暂停。重试前请核对历史。", "結果不明，已暫停。重試前請核對歷史。", "結果不明で停止中。再試行前に履歴を確認してください。", "Resultado desconocido. En pausa. Revisa el historial."),
 	qInvalid:      relayWords("Check position, time, or count (1–999).", "请核对位置、时间或次数（1 至 999）。", "請核對位置、時間或次數（1 至 999）。", "位置・時刻・回数（1〜999）を確認してください。", "Revisa posición, hora o repeticiones (1 a 999)."),
 	qInvalidTime:  relayWords("Choose a valid time in the future. The schedule was not changed.", "请选择晚于当前时间的有效日期和时间，原定时设置未更改。", "請選擇晚於目前時間的有效日期和時間，原排程未變更。", "現在より後の有効な日時を選んでください。予約は変更されていません。", "Elige una fecha y hora futuras válidas. No se cambió la programación."),
-	qTextOnly:     relayWords("Only unedited, pending text without attachments can be sent.", "仅支持未在编辑的纯文本排队任务。", "僅支援未在編輯的純文字排隊工作。", "編集中ではないテキストのみ対応。", "Solo texto sin adjuntos y fuera de edición."),
+	qTextOnly:     relayWords("Only unedited, pending tasks can be sent; tasks without attachments still need text.", "仅支持未在编辑的排队任务；无附件的任务仍需填写文字。", "僅支援未在編輯的排隊工作；無附件的仍需要文字。", "編集中でない待機タスクのみ対応。添付なしはテキストが必要です。", "Solo tareas pendientes fuera de edición; sin adjuntos aún requieren texto."),
 	qClearWarn:    relayWords("Remove all your queued tasks and remaining repeats here? The running turn continues.", "清空本会话中你的任务和剩余次数？正在运行的这一轮不会中断。", "清空此對話中你的工作和剩餘次數？執行中的回合不會中斷。", "自分の待機分と残りの反復を削除しますか？実行中の処理は続きます。", "¿Eliminar tus tareas pendientes y repeticiones? La actual continúa."),
 	qDeleteWarn:   relayWords("Cancel this task and all remaining runs? A started run will finish.", "取消这项任务和全部剩余次数？已开始的一轮会继续。", "取消這項工作和全部剩餘次數？已開始的回合會繼續。", "このタスクの残りを削除しますか？実行中の処理は続きます。", "¿Eliminar todas las repeticiones pendientes? La actual continúa."),
 	qRetryWarn:    relayWords("This may repeat work. Confirm you checked the prior attempt and want to retry.", "可能重复执行。已核对上次记录，确认重新执行？", "可能重複執行。已核對上次記錄，確認重新執行？", "重複の可能性があります。履歴を確認して再試行しますか？", "Puede duplicarse. ¿Revisaste el historial y quieres reintentar?"),
@@ -132,4 +135,7 @@ var queueMessages = map[MsgKey]map[Language]string{
 	qSide:         relayWords("Insert", "插入位置", "插入位置", "挿入", "Insertar"),
 	qBefore:       relayWords("Before", "之前", "之前", "前", "Antes"),
 	qAfter:        relayWords("After", "之后", "之後", "後", "Después"),
+	qAttachLabel:  relayWords("Caption (optional)", "随附文字（可选）", "隨附文字（可選）", "添付テキスト（任意）", "Texto adjunto (opcional)"),
+	qAttachHint:   relayWords("Enter text to send with the attachments. Leave empty to send attachments only.", "可输入随附件一起发送的文字；留空则只发送附件。", "可輸入隨附件一起傳送的文字；留空則只傳送附件。", "添付と一緒に送るテキストを入力。空欄なら添付のみ送信。", "Escribe el texto que acompaña a los adjuntos; vacío envía solo los adjuntos."),
+	qAttachQueued: relayWords("No text needed; this task runs in the queue even if left empty.", "无需填写文字也会排队执行。", "無需填寫文字也會排隊執行。", "空欄でもキューで実行されます。", "Sin texto también se ejecuta en cola."),
 }

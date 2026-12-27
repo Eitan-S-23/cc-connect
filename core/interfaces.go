@@ -472,6 +472,14 @@ type UserInputSteerer interface {
 	SteerUserInput(prompt string) (bool, error)
 }
 
+// AttachmentUserInputSteerer delivers a supplement carrying images and/or files
+// to the active turn. Implementations attach the payload natively when the
+// protocol supports it (for example base64 image blocks or localImage input);
+// adapters without such support must fall back to saved absolute paths.
+type AttachmentUserInputSteerer interface {
+	SteerUserInputWithAttachments(prompt, messageID string, images []ImageAttachment, files []FileAttachment) (bool, error)
+}
+
 // ToolAuthorizer is an optional interface for agents that support dynamic tool authorization.
 type ToolAuthorizer interface {
 	AddAllowedTools(tools ...string) error

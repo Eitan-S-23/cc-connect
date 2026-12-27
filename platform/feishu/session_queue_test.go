@@ -126,3 +126,51 @@ func TestSessionQueueNativeDropdownAndEdit(t *testing.T) {
 	selectBox = nativeFormFind(removed, func(m map[string]any) bool { return m["tag"] == "select_static" })
 	require.Len(t, selectBox["options"], 99)
 }
+
+func TestSessionQueueNativeAttachmentCaption(t *testing.T) {
+	f := newNativeFormFixture(t)
+	s := f.engine.GetSessions().GetOrCreateActive(f.key)
+	gen, ok := s.TryLock()
+	require.True(t, ok)
+	defer s.Unlock(gen)
+	done := make(chan cardFormResult, 1)
+	f.engine.ReceiveMessage(f.p, &core.Message{
+		Platform: "feishu", UserID: "admin-a", SessionKey: f.key, MessageID: "msg-media",
+		Files:    []core.FileAttachment{{FileName: "a.txt", Data: []byte("body")}},
+		ReplyCtx: replyContext{messageID: "msg-media", sessionKey: f.key, chatID: "chat-a", privateChat: true, formResult: done},
+	})
+	var card map[string]any
+	select {
+	case receipt := <-done:
+		require.NotNil(t, receipt.card, receipt.message)
+		card = nativeFormJSON(t, renderCardMap(receipt.card, f.key))
+	case <-time.After(time.Second):
+		t.Fatal("no admission card")
+	}
+	field := nativeFormFind(card, func(m map[string]any) bool { return m["name"] == "prompt" })
+	require.NotNil(t, field)
+	require.Equal(t, "multiline_text", field["input_type"])
+	ps := nativeFormFind(card, func(m map[string]any) bool {
+		v, _ := m["value"].(map[string]any)
+		action, _ := v["action"].(string)
+		return strings.HasPrefix(action, "cmd:/queue ps ")
+	})
+	require.NotNil(t, ps, "带附件条目也必须提供“转为 /ps”按钮")
+	submit := nativeFormFind(card, func(m map[string]any) bool {
+		v, _ := m["value"].(map[string]any)
+		action, _ := v["action"].(string)
+		return strings.HasPrefix(action, "cmd:/queue prompt ")
+	})
+	require.NotNil(t, submit)
+	op := strings.TrimPrefix(submit["value"].(map[string]any)["action"].(string), "cmd:")
+	resp := f.click(t, card, op, map[string]any{"prompt": "说明文字"})
+	require.NotNil(t, resp.Card, "%+v", resp.Toast)
+	next := nativeFormJSON(t, resp.Card.Data)
+	require.NotNil(t, nativeFormFind(next, func(m map[string]any) bool {
+		content, _ := m["content"].(string)
+		return strings.Contains(content, "说明文字")
+	}))
+	stale := f.click(t, card, op, map[string]any{"prompt": "late"})
+	require.Nil(t, stale.Card)
+	require.NotNil(t, stale.Toast)
+}
