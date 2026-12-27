@@ -49,6 +49,7 @@ type remoteDescription struct {
 	Node, Project, Generation, Inbox string
 	HighWater                        int64
 	Supervision                      bool
+	Handoff                          bool
 }
 type relayWireRequest struct {
 	SourceGeneration string            `json:"source_generation,omitempty"`
@@ -511,6 +512,9 @@ func (rm *RelayManager) reconcileRemote(ctx context.Context, node, target string
 }
 
 func (rm *RelayManager) handlePeer(ctx context.Context, c *relaypeer.Connection, op string, data json.RawMessage) (any, error) {
+	if strings.HasPrefix(op, "handoff_") {
+		return rm.handlePeerHandoff(ctx, c, op, data)
+	}
 	if op == "task_review" {
 		var request relayReviewRequest
 		if json.Unmarshal(data, &request) != nil || !rm.peers.Current(c) {
@@ -643,7 +647,7 @@ func (rm *RelayManager) handlePeer(ctx context.Context, c *relaypeer.Connection,
 			if err != nil {
 				return err
 			}
-			result = remoteDescription{rm.tasks.Node, req.Target, rm.tasks.Generation, gen, h, true}
+			result = remoteDescription{Node: rm.tasks.Node, Project: req.Target, Generation: rm.tasks.Generation, Inbox: gen, HighWater: h, Supervision: true, Handoff: true}
 			return nil
 		case "submit":
 			if err := validateRemoteRequest(req); err != nil {

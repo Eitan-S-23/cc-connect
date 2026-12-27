@@ -186,7 +186,7 @@ func (e *Engine) queueAction(s queueScope, items []queueItem, args []string, for
 		if reason := e.queue.change(s, items, after); reason != "" {
 			return nil, reason
 		}
-		return e.queueAdmission(v, i+1), ""
+		return e.queueAdmissionForm(v, i+1, false), ""
 	case "edit":
 		v.EditingUntil = time.Now().Add(15 * time.Minute)
 		v.Revision = queueToken()

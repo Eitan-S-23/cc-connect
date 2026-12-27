@@ -62,7 +62,9 @@ type RelayManager struct {
 	timeout               time.Duration
 	visibility            string
 	live                  relayLiveState
-	handoffs              map[string]*sessionHandoff // pending local invitations, protected by mu
+	handoffs              map[string]*sessionHandoff        // pending local invitations, protected by mu
+	handoffTransfers      map[string]*remoteHandoffTransfer // bounded incoming snapshots, protected by mu
+	outgoingHandoffs      map[string]*outgoingHandoff       // source-side authorization and receipts, protected by mu
 	livePath              string
 	liveError             error
 	liveDefault           bool

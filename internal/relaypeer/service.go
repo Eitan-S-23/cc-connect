@@ -365,7 +365,22 @@ func (s *Service) guardOperationLocked(c *Connection, source, target, op, bindin
 	if c == nil || s.conns[c.Node] != c || c.epoch == 0 {
 		return errors.New("relay: stale connection")
 	}
-	p, ok := s.state.Peers[c.Node]
+	if err := s.checkOperationLocked(c.Node, source, target, op, bindingID, exact); err != nil {
+		return err
+	}
+	return fn()
+}
+
+// CheckBindingOperation rechecks an invitation after its receiving RPC ended.
+// It uses the same exact grant and deny rules without retaining a socket.
+func (s *Service) CheckBindingOperation(node, source, target, op, bindingID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.checkOperationLocked(node, source, target, op, bindingID, true)
+}
+
+func (s *Service) checkOperationLocked(node, source, target, op, bindingID string, exact bool) error {
+	p, ok := s.state.Peers[node]
 	if !ok {
 		return errors.New("relay: peer revoked")
 	}
@@ -394,7 +409,7 @@ func (s *Service) guardOperationLocked(c *Connection, source, target, op, bindin
 	if !allowed || exact && !bound {
 		return errors.New("relay: project operation not authorized")
 	}
-	return fn()
+	return nil
 }
 
 func scopeMatches(g Scope, source, target string) bool {

@@ -37,7 +37,7 @@ type Connection struct {
 func (c *Connection) close() { c.once.Do(func() { close(c.done); _ = c.ws.Close() }) }
 func (c *Connection) enqueue(ctx context.Context, f frame) error {
 	q := c.control
-	if f.Operation == "file_chunk" || f.Operation == "file_read" || f.Operation == "share_read" || f.Operation == "share_lines" || f.Operation == "share_grep" || f.Operation == "share_search" || f.Operation == "result_text" {
+	if f.Operation == "handoff_chunk" || f.Operation == "file_chunk" || f.Operation == "file_read" || f.Operation == "share_read" || f.Operation == "share_lines" || f.Operation == "share_grep" || f.Operation == "share_search" || f.Operation == "result_text" {
 		q = c.data
 	}
 	select {
@@ -199,7 +199,7 @@ func (c *Connection) readLoop() {
 		}
 		slots := c.service.rpcSlots
 		switch f.Operation {
-		case "file_begin", "file_chunk", "file_seal", "file_abort", "file_read", "share_list", "share_stat", "share_open", "share_read", "share_info", "share_lines", "share_grep", "share_search", "share_manifest", "share_manifest_get", "share_discover", "share_capabilities", "result_text":
+		case "handoff_begin", "handoff_chunk", "handoff_commit", "handoff_abort", "file_begin", "file_chunk", "file_seal", "file_abort", "file_read", "share_list", "share_stat", "share_open", "share_read", "share_info", "share_lines", "share_grep", "share_search", "share_manifest", "share_manifest_get", "share_discover", "share_capabilities", "result_text":
 			slots = c.service.fileSlots
 		}
 		select {

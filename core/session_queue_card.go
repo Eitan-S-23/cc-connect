@@ -25,8 +25,15 @@ func queueSummary(v queueItem, limit int) string {
 }
 
 func (e *Engine) queueAdmission(v queueItem, pos int) *Card {
+	return e.queueAdmissionForm(v, pos, true)
+}
+
+func (e *Engine) queueAdmissionForm(v queueItem, pos int, showForm bool) *Card {
 	t := e.i18n.T
 	cb := NewCard().Title(e.i18n.Tf(qAdded, pos), "blue").Note(queueSummary(v, 110))
+	if !showForm {
+		cb.Note(t(qSaved))
+	}
 	media := len(v.Files)+len(v.Images) > 0
 	if media {
 		cb.Note(t(qAttachQueued))
@@ -34,7 +41,7 @@ func (e *Engine) queueAdmission(v queueItem, pos int) *Card {
 	cb.ButtonsCompact(DangerBtn(t(qDelete), queueActionValue("delete "+v.ref())), DefaultBtn(t(qEdit), queueActionValue("edit "+v.ref())))
 	cb.ButtonsCompact(DefaultBtn(t(qTime), queueActionValue("time "+v.ref())), DefaultBtn(t(qCount), queueActionValue("count "+v.ref())))
 	cb.ButtonsEqual(DefaultBtn(t(qPS), queueActionValue("ps "+v.ref())))
-	if media {
+	if media && showForm {
 		// 带附件的条目允许在入队卡片内补充文字，保存后原位刷新卡片。
 		cb.Form(CardForm{
 			ID:     v.Revision,

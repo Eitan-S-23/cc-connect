@@ -4273,7 +4273,14 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 		}
 	}()
 
-	if e.ctx.Err() != nil || (turn != nil && !turn.active()) || !e.queueDispatchAllowed(msg, session, sessions, lockGen) || !e.handoffTurnAllowed(p, msg, session) {
+	if e.ctx.Err() != nil || (turn != nil && !turn.active()) || !e.queueDispatchAllowed(msg, session, sessions, lockGen) {
+		return
+	}
+	if !e.handoffTurnAllowed(p, msg, session) {
+		if msg.queueReceipt != nil {
+			msg.queueReceipt.result.Store(queueNotSent)
+			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgHandoffUnavailable))
+		}
 		return
 	}
 

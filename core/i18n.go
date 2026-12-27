@@ -248,6 +248,10 @@ const (
 	MsgHandoffAcceptButton       MsgKey = "handoff_accept_button"
 	MsgHandoffSent               MsgKey = "handoff_sent"
 	MsgHandoffName               MsgKey = "handoff_name"
+	MsgHandoffRemoteUpgrade      MsgKey = "handoff_remote_upgrade"
+	MsgHandoffRemoteOffline      MsgKey = "handoff_remote_offline"
+	MsgHandoffRemoteTimeout      MsgKey = "handoff_remote_timeout"
+	MsgHandoffAccepted           MsgKey = "handoff_accepted"
 	MsgRecoveryTitle             MsgKey = "recovery_title"
 	MsgRecoveryDescription       MsgKey = "recover"
 	MsgRecoveryOffer             MsgKey = "recovery_offer"
@@ -1472,18 +1476,18 @@ var messages = map[MsgKey]map[Language]string{
 		LangSpanish:            "❌ Error: %v",
 	},
 	MsgHandoff: {
-		LangEnglish:            "Offer a session work-log snapshot to a bound local project",
-		LangChinese:            "将会话工作记录快照转交给本机已绑定项目",
-		LangTraditionalChinese: "將會話工作記錄快照轉交給本機已綁定專案",
-		LangJapanese:           "セッションの作業ログのスナップショットを連携済みのローカルプロジェクトに引き継ぐ",
-		LangSpanish:            "Transferir una instantánea del registro de trabajo de la sesión a un proyecto local vinculado",
+		LangEnglish:            "Offer a session work-log snapshot to a bound local or remote project",
+		LangChinese:            "将会话工作记录快照转交给本机或跨实例已绑定项目",
+		LangTraditionalChinese: "將會話工作記錄快照轉交給本機或跨實例已綁定專案",
+		LangJapanese:           "セッションの作業ログを連携済みのローカルまたは別インスタンスのプロジェクトに引き継ぐ",
+		LangSpanish:            "Transferir una instantánea del registro de trabajo a un proyecto vinculado local o remoto",
 	},
 	MsgHandoffUsage: {
-		LangEnglish:            "/handoff <project> [list number] offers a snapshot of the session work log (visible messages, tool progress/results and native summaries). The recipient must accept in private. Available projects: %s",
-		LangChinese:            "/handoff <项目名> [列表序号] 转交会话工作记录快照（含可见消息、工具进展/结果和原生摘要），默认当前会话。对方需在私聊中确认。可用项目：%s",
-		LangTraditionalChinese: "/handoff <專案名> [列表序號] 轉交會話工作記錄快照（含可見訊息、工具進展/結果和原生摘要），預設目前會話。對方需在私聊中確認。可用專案：%s",
-		LangJapanese:           "/handoff <プロジェクト> [一覧番号] でセッションの作業ログのスナップショット（表示メッセージ、ツールの進捗/結果、ネイティブ要約を含む）を送信します。受信側の個別チャットで承認が必要です。候補：%s",
-		LangSpanish:            "/handoff <proyecto> [número de lista] ofrece una instantánea del registro de trabajo de la sesión (mensajes visibles, progreso/resultados de herramientas y resúmenes nativos). El destinatario debe aceptar en privado. Proyectos: %s",
+		LangEnglish:            "/handoff <project[@instance]> [list number] offers a snapshot of the session work log (visible messages, tool progress/results and native summaries). The recipient must accept in private. Available projects: %s",
+		LangChinese:            "/handoff <项目名[@实例]> [列表序号] 转交会话工作记录快照（含可见消息、工具进展/结果和原生摘要），默认当前会话。对方需在私聊中确认。可用项目：%s",
+		LangTraditionalChinese: "/handoff <專案名[@實例]> [列表序號] 轉交會話工作記錄快照（含可見訊息、工具進展/結果和原生摘要），預設目前會話。對方需在私聊中確認。可用專案：%s",
+		LangJapanese:           "/handoff <プロジェクト[@インスタンス]> [一覧番号] でセッションの作業ログのスナップショット（表示メッセージ、ツールの進捗/結果、ネイティブ要約を含む）を送信します。受信側の個別チャットで承認が必要です。候補：%s",
+		LangSpanish:            "/handoff <proyecto[@instancia]> [número de lista] ofrece una instantánea del registro de trabajo de la sesión (mensajes visibles, progreso/resultados de herramientas y resúmenes nativos). El destinatario debe aceptar en privado. Proyectos: %s",
 	},
 	MsgHandoffSetup: {
 		LangEnglish:            "To set up handoff:\n1. An admin sends `/relay on`.\n2. In the target project's private chat, send `/bind here`.\n3. In this source project's private chat, send `/bind <target project>`. Then use `/handoff` to choose a target.",
@@ -1540,6 +1544,34 @@ var messages = map[MsgKey]map[Language]string{
 		LangTraditionalChinese: "來自 %s 的轉交",
 		LangJapanese:           "%s からの引き継ぎ",
 		LangSpanish:            "Transferencia de %s",
+	},
+	MsgHandoffRemoteUpgrade: {
+		LangEnglish:            "The receiving instance must be upgraded to support cross-instance /handoff. No session was changed.",
+		LangChinese:            "对方实例需要升级后才能使用跨实例 /handoff。没有切换任何会话。",
+		LangTraditionalChinese: "對方實例需要升級後才能使用跨實例 /handoff。沒有切換任何會話。",
+		LangJapanese:           "別インスタンスへの /handoff には受信側の更新が必要です。セッションは変更されていません。",
+		LangSpanish:            "Actualiza la instancia receptora para usar /handoff entre instancias. No se cambió ninguna sesión.",
+	},
+	MsgHandoffRemoteOffline: {
+		LangEnglish:            "The handoff peer is offline or disconnected. Check the invitation and reconnect before retrying. No task starts automatically.",
+		LangChinese:            "交接对方离线或连接中断。请核对邀请状态并恢复连接后再重试，不会自动执行任务。",
+		LangTraditionalChinese: "交接對方離線或連線中斷。請核對邀請狀態並恢復連線後再重試，不會自動執行任務。",
+		LangJapanese:           "引き継ぎ先がオフラインまたは切断されています。招待を確認し、再接続後に再試行してください。タスクは自動実行されません。",
+		LangSpanish:            "La instancia está desconectada. Comprueba la invitación y vuelve a conectarla antes de reintentar. Ninguna tarea se inicia automáticamente.",
+	},
+	MsgHandoffRemoteTimeout: {
+		LangEnglish:            "Handoff confirmation timed out. Check the invitation and connection before retrying. No task was started automatically.",
+		LangChinese:            "交接确认超时。请先核对邀请和连接状态再重试，没有自动执行任务。",
+		LangTraditionalChinese: "交接確認逾時。請先核對邀請和連線狀態再重試，沒有自動執行任務。",
+		LangJapanese:           "引き継ぎの確認がタイムアウトしました。再試行前に招待と接続を確認してください。タスクは自動実行されていません。",
+		LangSpanish:            "La confirmación agotó el tiempo. Comprueba la invitación y la conexión antes de reintentar. No se inició ninguna tarea automáticamente.",
+	},
+	MsgHandoffAccepted: {
+		LangEnglish:            "%s accepted the handoff and prepared a new session. Your source conversation is unchanged.",
+		LangChinese:            "%s 已同意交接并准备好新会话。你的来源会话保持不变。",
+		LangTraditionalChinese: "%s 已同意交接並準備好新會話。你的來源會話保持不變。",
+		LangJapanese:           "%s が引き継ぎを承認し、新しいセッションを準備しました。元の会話は変更されていません。",
+		LangSpanish:            "%s aceptó la transferencia y preparó una sesión nueva. La conversación de origen no cambia.",
 	},
 	MsgRecoveryTitle: {
 		LangEnglish:            "Session Recovery",
@@ -2225,7 +2257,7 @@ var messages = map[MsgKey]map[Language]string{
 		LangEnglish: "📖 Available Commands\n\n" +
 			"/new [name]\n  Start a new session\n\n" +
 			"/recover [number|id-prefix|current-session-id]\n  Start fresh with readable context from that session; preserve original records\n\n" +
-			"/handoff <project> [#]\n  Offer a recorded conversation to a bound local project\n\n" +
+			"/handoff <project[@instance]> [#]\n  Offer a recorded conversation to a bound local or remote project\n\n" +
 			"/list\n  List agent sessions\n\n" +
 			"/search <keyword>\n  Search sessions by name or ID\n\n" +
 			"/switch <number>\n  Resume a session by its list number\n\n" +
@@ -2274,7 +2306,7 @@ var messages = map[MsgKey]map[Language]string{
 		LangChinese: "📖 可用命令\n\n" +
 			"/new [名称]\n  创建新会话\n\n" +
 			"/recover [序号|ID前缀|当前会话ID]\n  保留原始记录，将该会话的可读上下文迁入新会话\n\n" +
-			"/handoff <project> [#]\n  将已记录的会话转交给本机已绑定项目\n\n" +
+			"/handoff <project[@instance]> [#]\n  将已记录的会话转交给本机或跨实例已绑定项目\n\n" +
 			"/list\n  列出 Agent 会话列表\n\n" +
 			"/search <关键词>\n  搜索会话名称或 ID\n\n" +
 			"/switch <序号>\n  按列表序号切换会话\n\n" +
@@ -2323,7 +2355,7 @@ var messages = map[MsgKey]map[Language]string{
 		LangTraditionalChinese: "📖 可用命令\n\n" +
 			"/new [名稱]\n  建立新會話\n\n" +
 			"/recover [序號|ID前綴|目前會話ID]\n  保留原始記錄，將該會話的可讀上下文遷入新會話\n\n" +
-			"/handoff <project> [#]\n  將已記錄的會話轉交給本機已綁定專案\n\n" +
+			"/handoff <project[@instance]> [#]\n  將已記錄的會話轉交給本機或跨實例已綁定專案\n\n" +
 			"/list\n  列出 Agent 會話列表\n\n" +
 			"/search <關鍵詞>\n  搜尋會話名稱或 ID\n\n" +
 			"/switch <序號>\n  按列表序號切換會話\n\n" +
@@ -2371,7 +2403,7 @@ var messages = map[MsgKey]map[Language]string{
 		LangJapanese: "📖 利用可能なコマンド\n\n" +
 			"/new [名前]\n  新しいセッションを開始\n\n" +
 			"/recover [番号|ID接頭辞|現在のセッションID]\n  そのセッションの読み取り可能な文脈で、元の記録を保って新規開始\n\n" +
-			"/handoff <project> [#]\n  記録した会話を連携済みのローカルプロジェクトに引き継ぐ\n\n" +
+			"/handoff <project[@instance]> [#]\n  記録した会話を連携済みのローカルまたは別インスタンスのプロジェクトに引き継ぐ\n\n" +
 			"/list\n  エージェントセッション一覧\n\n" +
 			"/switch <番号>\n  リスト番号でセッションを切り替え\n\n" +
 			"/delete <番号>|1,2,3|3-7|1,3-5,8\n  リスト番号でセッションを単体/複数削除\n\n" +
@@ -2418,7 +2450,7 @@ var messages = map[MsgKey]map[Language]string{
 		LangSpanish: "📖 Comandos disponibles\n\n" +
 			"/new [nombre]\n  Iniciar una nueva sesión\n\n" +
 			"/recover [número|prefijo-de-id|id-de-sesión-actual]\n  Iniciar con contexto legible de esa sesión y conservar los registros originales\n\n" +
-			"/handoff <project> [#]\n  Transferir una conversación registrada a un proyecto local vinculado\n\n" +
+			"/handoff <project[@instance]> [#]\n  Transferir una conversación registrada a un proyecto vinculado local o remoto\n\n" +
 			"/list\n  Listar sesiones del agente\n\n" +
 			"/switch <número>\n  Reanudar sesión por su número en la lista\n\n" +
 			"/delete <número>|1,2,3|3-7|1,3-5,8\n  Eliminar una o varias sesiones por número de lista\n\n" +

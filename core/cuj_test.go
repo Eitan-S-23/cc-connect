@@ -42,6 +42,14 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func TestCUJ_Handoff1_QueuedRecipientMessage(t *testing.T) {
+	runHandoffQueuedRecipientJourney(t)
+}
+
+func TestCUJ_Handoff2_RemoteConsentAndNextUserTurn(t *testing.T) {
+	runRemoteHandoffJourney(t)
+}
+
 func TestCUJ_Q1_QueueEditMoveAndRepeat(t *testing.T) {
 	p := &queueTestPlatform{stubPlatformEngine: &stubPlatformEngine{n: "test"}, cards: make(chan *Card, 16)}
 	as := newCUJAgentSession()

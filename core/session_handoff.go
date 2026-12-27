@@ -26,9 +26,15 @@ type sessionHandoff struct {
 	ref      string
 	history  SessionRecoveryContext
 	expires  time.Time
+	outbound *remoteBinding
+	remote   *remoteHandoffTransfer
 }
 
 func (h *sessionHandoff) linkedLocked(rm *RelayManager) bool {
+	if h.remote != nil {
+		return h.to != nil && rm.engines[h.to.name] == h.to && rm.live.Inboxes[h.to.name] == h.link.Target &&
+			rm.live.InboxGenerations[h.to.name] == h.remote.header.Inbox
+	}
 	if h.from == nil || h.to == nil || h.from == h.to || h.link.Disabled || operationDenied(h.link.DeniedOperations, "submit") {
 		return false
 	}
@@ -51,12 +57,19 @@ func (e *Engine) allowsHandoff(user string) bool {
 }
 
 func (h *sessionHandoff) allowedLocked(rm *RelayManager) bool {
+	if h.remote != nil {
+		return rm.liveEnabledLocked() && h.linkedLocked(rm) && h.to.allowsHandoff(h.link.Target.UserID)
+	}
 	return rm.liveEnabledLocked() && h.linkedLocked(rm) && h.from.allowsHandoff(h.link.Source.UserID) && h.to.allowsHandoff(h.link.Target.UserID)
 }
 
 func privateHandoffMessage(p Platform, msg *Message) bool {
+	return msg.queueReceipt == nil && privateHandoffUserMessage(p, msg)
+}
+
+func privateHandoffUserMessage(p Platform, msg *Message) bool {
 	detector, ok := p.(PrivateChatDetector)
-	return ok && msg.SessionKey != "" && msg.UserID != "" && msg.schedule == nil && !msg.FromHeartbeat && msg.queueReceipt == nil &&
+	return ok && msg.SessionKey != "" && msg.UserID != "" && msg.schedule == nil && !msg.FromHeartbeat &&
 		msg.relayTurn == nil && msg.relaySetup == nil && msg.relayFollowup == nil && detector.IsPrivateChat(msg.ReplyCtx)
 }
 
@@ -64,7 +77,24 @@ func (e *Engine) handoffTurnAllowed(p Platform, msg *Message, s *Session) bool {
 	s.mu.Lock()
 	user := s.HandoffUserID
 	s.mu.Unlock()
-	return user == "" || (msg.UserID == user && privateHandoffMessage(p, msg) && e.allowsHandoff(user))
+	if user == "" {
+		return true
+	}
+	if msg.UserID != user || !privateHandoffUserMessage(p, msg) || !e.allowsHandoff(user) {
+		return false
+	}
+	if receipt := msg.queueReceipt; receipt != nil {
+		// A genuine user's queued turn is not an automatic replay of the handoff.
+		e.queue.mu.Lock()
+		defer e.queue.mu.Unlock()
+		i := queueIndex(e.queue.items, receipt.id)
+		if i < 0 {
+			return false
+		}
+		v := e.queue.items[i]
+		return v.Claim == "run" && !v.Paused && v.Actor == user && v.Platform == p.Name() && v.Session == msg.SessionKey && v.Conversation == s.ID
+	}
+	return true
 }
 
 func (e *Engine) handoffCard(p Platform, targets []string) *Card {
@@ -127,6 +157,7 @@ func (e *Engine) cmdHandoff(p Platform, msg *Message, args []string) {
 			}
 		}
 		rm.mu.RUnlock()
+		targets = append(targets, rm.remoteHandoffTargets(e, actor)...)
 		sort.Strings(targets)
 		e.replyWithCard(p, msg.ReplyCtx, e.handoffCard(p, targets))
 		return
@@ -218,11 +249,19 @@ func handoffFilterEntries(entries []HistoryEntry, providers []ProviderConfig, na
 func (e *Engine) offerHandoff(actor relayInbox, args []string, agent Agent, sm *SessionManager) string {
 	rm := e.relayManager
 	denied := e.i18n.T(MsgHandoffUnavailable)
-	rm.mu.RLock()
-	link := rm.live.Links[relaySourceKey(e.name, actor.SessionKey)][args[0]]
-	h := &sessionHandoff{from: e, to: rm.engines[args[0]], link: link, store: sm}
-	ok := link.Source == actor && h.allowedLocked(rm)
-	rm.mu.RUnlock()
+	var h *sessionHandoff
+	var ok bool
+	if strings.Contains(args[0], "@") {
+		_, binding, bound := rm.findRemoteBinding(e.name, actor.SessionKey, args[0])
+		ok = bound && rm.remoteHandoffAllowed(e, actor, binding)
+		h = &sessionHandoff{from: e, store: sm, outbound: &binding, link: relayLiveLink{Source: actor}}
+	} else {
+		rm.mu.RLock()
+		link := rm.live.Links[relaySourceKey(e.name, actor.SessionKey)][args[0]]
+		h = &sessionHandoff{from: e, to: rm.engines[args[0]], link: link, store: sm}
+		ok = link.Source == actor && h.allowedLocked(rm)
+		rm.mu.RUnlock()
+	}
 	if !ok {
 		return denied
 	}
@@ -257,6 +296,9 @@ func (e *Engine) offerHandoff(actor relayInbox, args []string, agent Agent, sm *
 }
 
 func (h *sessionHandoff) deliver(rm *RelayManager) string {
+	if h.outbound != nil {
+		return h.deliverRemote(rm)
+	}
 	denied := h.from.i18n.T(MsgHandoffUnavailable)
 	p := h.to.platformForName(h.link.Target.Platform)
 	rc, ok := p.(ReplyContextReconstructor)
@@ -326,6 +368,9 @@ func (e *Engine) acceptHandoff(actor relayInbox, code string, agent Agent, sm *S
 	rm.mu.RUnlock()
 	if !ok {
 		return denied
+	}
+	if h.remote != nil {
+		return e.acceptRemoteHandoff(actor, code, agent, sm, key, h)
 	}
 	if starter, ok := agent.(RecoverySessionStarter); ok && starter.ValidateRecoverySession() != nil {
 		return denied
