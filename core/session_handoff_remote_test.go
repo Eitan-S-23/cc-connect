@@ -269,3 +269,71 @@ func TestRemoteHandoffCancellationAfterSourceUnbind(t *testing.T) {
 	require.Zero(t, count, "source cancellation left a usable target invitation")
 	require.Equal(t, prior, right.b.sessions.GetOrCreateActive(handoffTargetKey))
 }
+
+func TestRemoteHandoffRequiresExactManagedGrant(t *testing.T) {
+	left, right, card, _, prior := remoteHandoffFixture(t)
+	left.rm.peersMu.Lock()
+	for name, binding := range left.rm.remote.Bindings[relaySourceKey(left.b.name, handoffTargetKey)] {
+		binding.BindingID = "managed-handoff"
+		left.rm.remote.Bindings[relaySourceKey(left.b.name, handoffTargetKey)][name] = binding
+	}
+	left.rm.peersMu.Unlock()
+	grant := relaypeer.Scope{Source: "b", Target: "b", Operations: []string{"submit"}, BindingID: "managed-handoff", Preset: "full"}
+	require.NoError(t, right.rm.peers.SetGrants(left.rm.tasks.Node, []relaypeer.Scope{grant}, func([]relaypeer.Scope) error { return nil }))
+	confirm := remoteHandoffInvite(t, left, card)
+	grant.BindingID = ""
+	require.NoError(t, right.rm.peers.SetGrants(left.rm.tasks.Node, []relaypeer.Scope{grant}, func([]relaypeer.Scope) error { return nil }))
+	remoteHandoffCommand(right, card, confirm)
+	require.Equal(t, prior, right.b.sessions.GetOrCreateActive(handoffTargetKey), "broad submit revived a revoked exact binding")
+	require.Zero(t, right.agent.starts.Load())
+}
+
+func TestRemoteHandoffDirectedBindingNeedsNoReverseRoute(t *testing.T) {
+	left, right, card, _, prior := remoteHandoffFixture(t)
+	require.NoError(t, right.rm.removeRemoteBinding(right.b.name, handoffTargetKey, "b@left"))
+	confirm := remoteHandoffInvite(t, left, card)
+	remoteHandoffCommand(right, card, confirm)
+	require.NotEqual(t, prior, right.b.sessions.GetOrCreateActive(handoffTargetKey))
+	require.Zero(t, right.agent.starts.Load())
+}
+
+func TestRemoteHandoffUsesFilteredNativeSnapshot(t *testing.T) {
+	left, right, card, source, prior := remoteHandoffFixture(t)
+	source.SetAgentSessionID("native-source", "stub")
+	left.b.agent = &nativeWorkLogAgent{liveTestAgent: left.agent, log: SessionWorkLog{Entries: []HistoryEntry{
+		{Role: "user", Content: "NATIVE_REMOTE_REQUIREMENT"},
+		{Role: "tool result", Content: "NATIVE_REMOTE_PROGRESS"},
+		{Role: "context", Content: "NATIVE_REMOTE_SUMMARY"},
+		{Role: "user", Content: "Authorization: Bearer native-remote-secret"},
+	}}}
+	confirm := remoteHandoffInvite(t, left, card)
+	remoteHandoffCommand(right, card, confirm)
+	prepared := right.b.sessions.GetOrCreateActive(handoffTargetKey)
+	require.NotEqual(t, prior, prepared)
+	for _, text := range []string{"NATIVE_REMOTE_REQUIREMENT", "NATIVE_REMOTE_PROGRESS", "NATIVE_REMOTE_SUMMARY"} {
+		require.Contains(t, prepared.RecoveryContext, text)
+	}
+	for _, text := range []string{"native-remote-secret", "native-source", "REMOTE_WORK_DONE"} {
+		require.NotContains(t, prepared.RecoveryContext, text)
+	}
+	require.NotContains(t, strings.Join(right.pb.getSent(), "\n"), right.b.i18n.T(MsgRecoveryChatOnly))
+	require.Zero(t, right.agent.starts.Load())
+}
+
+func TestRemoteHandoffExpiredPartialSnapshotIsCleaned(t *testing.T) {
+	left, right, card, _, prior := remoteHandoffFixture(t)
+	text := []byte("partial")
+	sum := sha256.Sum256(text)
+	expires := time.Now().Add(2 * time.Second)
+	req := relayHandoffWire{remoteHandoffHeader: remoteHandoffHeader{ID: rand.Text(), Source: "b", Target: "b", Inbox: right.rm.inboxGeneration("b"),
+		Generation: left.rm.tasks.Generation, Bytes: len(text), SHA256: hex.EncodeToString(sum[:]), Expires: expires.UnixMilli()}}
+	require.NoError(t, left.rm.peers.Call(context.Background(), right.rm.tasks.Node, "handoff_begin", req, nil))
+	time.Sleep(time.Until(expires) + 20*time.Millisecond)
+	right.rm.pollHandoffs()
+	right.rm.mu.RLock()
+	count := len(right.rm.handoffTransfers)
+	right.rm.mu.RUnlock()
+	require.Zero(t, count)
+	require.Empty(t, card.inviteCards())
+	require.Equal(t, prior, right.b.sessions.GetOrCreateActive(handoffTargetKey))
+}
