@@ -59,9 +59,7 @@ type outgoingHandoff struct {
 }
 
 func handoffWireID(id string) bool {
-	return len(id) >= 20 && len(id) <= 64 && strings.IndexFunc(id, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-')
-	}) < 0
+	return len(id) >= 20 && len(id) <= 64 && strings.Trim(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == ""
 }
 
 func (rm *RelayManager) remoteHandoffAllowed(e *Engine, actor relayInbox, expected remoteBinding) bool {
@@ -286,7 +284,8 @@ func (rm *RelayManager) handlePeerHandoff(ctx context.Context, c *relaypeer.Conn
 			if t == nil {
 				return errors.New("handoff: unknown offer")
 			}
-			if t.state == "receiving" {
+			switch t.state {
+			case "receiving":
 				sum := sha256.Sum256(t.data)
 				if len(t.data) != req.Bytes || hex.EncodeToString(sum[:]) != req.SHA256 || !utf8.Valid(t.data) {
 					return errors.New("handoff: incomplete or corrupt snapshot")
@@ -300,7 +299,7 @@ func (rm *RelayManager) handlePeerHandoff(ctx context.Context, c *relaypeer.Conn
 				}
 				rm.handoffs[t.code] = t.invite
 				invite = t.invite
-			} else if t.state == "delivering" {
+			case "delivering":
 				return errors.New("handoff: invitation delivery pending")
 			}
 		case "handoff_status":
