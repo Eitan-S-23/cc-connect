@@ -24,12 +24,13 @@ const (
 
 // Headers are immutable for the lifetime of an offer. Routes, provider keys
 // and backend resume identifiers never cross this protocol.
+// PairGeneration pins the pairing; ReceiverGeneration pins the journal epoch.
 type remoteHandoffHeader struct {
-	ID, Source, Target, BindingID, Inbox, Generation string
-	Bytes                                            int
-	SHA256                                           string
-	Expires                                          int64
-	ChatOnly, Truncated                              bool
+	ID, Source, Target, BindingID, Inbox, PairGeneration, ReceiverGeneration string
+	Bytes                                                                    int
+	SHA256                                                                   string
+	Expires                                                                  int64
+	ChatOnly, Truncated                                                      bool
 }
 
 type relayHandoffWire struct {
@@ -134,13 +135,13 @@ func (h *sessionHandoff) deliverRemote(rm *RelayManager) string {
 	if !description.Handoff {
 		return h.from.i18n.T(MsgHandoffRemoteUpgrade)
 	}
-	if description.Node != b.Node || description.Project != b.Project || description.Generation != b.PeerGeneration || description.Inbox != b.Inbox || !rm.remoteHandoffAllowed(h.from, b.Source, b) {
+	if description.Node != b.Node || description.Project != b.Project || description.Generation == "" || description.Inbox != b.Inbox || !rm.remoteHandoffAllowed(h.from, b.Source, b) {
 		return denied
 	}
 	sum := sha256.Sum256([]byte(h.history.Text))
 	h.expires = time.Now().Add(handoffTTL)
 	header := remoteHandoffHeader{ID: rand.Text(), Source: b.SourceProject, Target: b.Project, BindingID: b.BindingID,
-		Inbox: b.Inbox, Generation: rm.tasks.Generation, Bytes: len(h.history.Text), SHA256: hex.EncodeToString(sum[:]),
+		Inbox: b.Inbox, PairGeneration: b.PeerGeneration, ReceiverGeneration: description.Generation, Bytes: len(h.history.Text), SHA256: hex.EncodeToString(sum[:]),
 		Expires: h.expires.UnixMilli(), ChatOnly: h.history.ChatOnly, Truncated: h.history.Truncated}
 	out := &outgoingHandoff{header: header, handoff: h}
 	rm.mu.Lock()
@@ -225,7 +226,7 @@ func (rm *RelayManager) handlePeerHandoff(ctx context.Context, c *relaypeer.Conn
 		return rm.handleSourceHandoff(ctx, c, op, req)
 	}
 	peer, ok := rm.peers.Peer(c.Node)
-	if !ok || peer.Generation != req.Generation || !relaypeer.ValidAlias(req.Source) || !relaypeer.ValidAlias(req.Target) {
+	if !ok || peer.Generation != req.PairGeneration || req.ReceiverGeneration != rm.tasks.Generation || !relaypeer.ValidAlias(req.Source) || !relaypeer.ValidAlias(req.Target) {
 		return nil, errors.New("handoff: peer or project changed")
 	}
 	project := rm.localProject(req.Target)
@@ -427,7 +428,7 @@ func (e *Engine) acceptRemoteHandoff(actor relayInbox, code string, agent Agent,
 	denied := e.i18n.T(MsgHandoffUnavailable)
 	t := h.remote
 	peer, ok := rm.peers.Peer(t.node)
-	if !ok || peer.Paused || peer.Generation != t.header.Generation || rm.peers.CheckBindingOperation(t.node, t.header.Source, t.header.Target, "submit", t.header.BindingID) != nil {
+	if !ok || peer.Paused || peer.Generation != t.header.PairGeneration || t.header.ReceiverGeneration != rm.tasks.Generation || rm.peers.CheckBindingOperation(t.node, t.header.Source, t.header.Target, "submit", t.header.BindingID) != nil {
 		return denied
 	}
 	ctx, cancel := rm.taskContext(e.ctx, 5*time.Second)
@@ -455,7 +456,7 @@ func (e *Engine) acceptRemoteHandoff(actor relayInbox, code string, agent Agent,
 	e.interactiveMu.Unlock()
 	// Recheck after the remote round trip and claim once. No peer RPC runs under mu.
 	peer, ok = rm.peers.Peer(t.node)
-	if !ok || peer.Paused || peer.Generation != t.header.Generation || rm.peers.CheckBindingOperation(t.node, t.header.Source, t.header.Target, "submit", t.header.BindingID) != nil {
+	if !ok || peer.Paused || peer.Generation != t.header.PairGeneration || t.header.ReceiverGeneration != rm.tasks.Generation || rm.peers.CheckBindingOperation(t.node, t.header.Source, t.header.Target, "submit", t.header.BindingID) != nil {
 		return denied
 	}
 	rm.mu.Lock()
@@ -516,7 +517,7 @@ func (rm *RelayManager) pollHandoffs() {
 	rm.mu.RUnlock()
 	for _, t := range incoming {
 		peer, ok := rm.peers.Peer(t.node)
-		authorized := ok && !peer.Paused && peer.Generation == t.header.Generation &&
+		authorized := ok && !peer.Paused && peer.Generation == t.header.PairGeneration && t.header.ReceiverGeneration == rm.tasks.Generation &&
 			rm.peers.CheckBindingOperation(t.node, t.header.Source, t.header.Target, "submit", t.header.BindingID) == nil
 		rm.mu.Lock()
 		if t.header.Expires <= time.Now().UnixMilli() {

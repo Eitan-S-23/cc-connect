@@ -67,6 +67,7 @@ func runHandoffQueuedRecipientJourney(t *testing.T) {
 	p := &handoffQueuePlatform{f.pb}
 	f.b.platforms = []Platform{p}
 	f.b.platformLifecycleMu.Lock()
+	delete(f.b.platformReady, f.pb)
 	f.b.platformReady[p] = true
 	f.b.platformLifecycleMu.Unlock()
 	gen, locked := prepared.TryLock()

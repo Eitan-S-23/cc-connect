@@ -22,6 +22,7 @@ func remoteHandoffFixture(t *testing.T) (*liveFixture, *liveFixture, *handoffCar
 	card := &handoffCardPlatform{liveTestPlatform: right.pb}
 	right.b.platforms = []Platform{card}
 	right.b.platformLifecycleMu.Lock()
+	delete(right.b.platformReady, right.pb)
 	right.b.platformReady[card] = true
 	right.b.platformLifecycleMu.Unlock()
 	source := left.b.sessions.GetOrCreateActive(handoffTargetKey)
@@ -38,7 +39,7 @@ func remoteHandoffInvite(t *testing.T, left *liveFixture, card *handoffCardPlatf
 	t.Helper()
 	left.command(left.b, left.pb, "b-chat", "/handoff b@right")
 	cards := card.inviteCards()
-	require.Len(t, cards, 1, "remote invitation was not delivered exactly once")
+	require.Len(t, cards, 1, "remote invitation was not delivered exactly once; source notice: %s", strings.Join(left.pb.getSent(), "\n"))
 	for _, element := range cards[0].Elements {
 		if actions, ok := element.(CardActions); ok {
 			for _, button := range actions.Buttons {
@@ -172,8 +173,10 @@ func TestRemoteHandoffWireIntegrityAndIdempotency(t *testing.T) {
 	left, right, card, _, prior := remoteHandoffFixture(t)
 	text := []byte("[user]\nWIRE_REFERENCE_ONLY")
 	sum := sha256.Sum256(text)
+	peer, paired := left.rm.peers.Peer(right.rm.tasks.Node)
+	require.True(t, paired)
 	req := relayHandoffWire{remoteHandoffHeader: remoteHandoffHeader{ID: rand.Text(), Source: "b", Target: "b", Inbox: right.rm.inboxGeneration("b"),
-		Generation: left.rm.tasks.Generation, Bytes: len(text), SHA256: hex.EncodeToString(sum[:]), Expires: time.Now().Add(handoffTTL).UnixMilli(), ChatOnly: true}}
+		PairGeneration: peer.Generation, ReceiverGeneration: right.rm.tasks.Generation, Bytes: len(text), SHA256: hex.EncodeToString(sum[:]), Expires: time.Now().Add(handoffTTL).UnixMilli(), ChatOnly: true}}
 	call := func(op string, packet relayHandoffWire) (remoteHandoffReply, error) {
 		var reply remoteHandoffReply
 		err := left.rm.peers.Call(context.Background(), right.rm.tasks.Node, op, packet, &reply)
@@ -325,8 +328,10 @@ func TestRemoteHandoffExpiredPartialSnapshotIsCleaned(t *testing.T) {
 	text := []byte("partial")
 	sum := sha256.Sum256(text)
 	expires := time.Now().Add(2 * time.Second)
+	peer, paired := left.rm.peers.Peer(right.rm.tasks.Node)
+	require.True(t, paired)
 	req := relayHandoffWire{remoteHandoffHeader: remoteHandoffHeader{ID: rand.Text(), Source: "b", Target: "b", Inbox: right.rm.inboxGeneration("b"),
-		Generation: left.rm.tasks.Generation, Bytes: len(text), SHA256: hex.EncodeToString(sum[:]), Expires: expires.UnixMilli()}}
+		PairGeneration: peer.Generation, ReceiverGeneration: right.rm.tasks.Generation, Bytes: len(text), SHA256: hex.EncodeToString(sum[:]), Expires: expires.UnixMilli()}}
 	require.NoError(t, left.rm.peers.Call(context.Background(), right.rm.tasks.Node, "handoff_begin", req, nil))
 	time.Sleep(time.Until(expires) + 20*time.Millisecond)
 	right.rm.pollHandoffs()

@@ -33,7 +33,7 @@ type sessionHandoff struct {
 func (h *sessionHandoff) linkedLocked(rm *RelayManager) bool {
 	if h.remote != nil {
 		return h.to != nil && rm.engines[h.to.name] == h.to && rm.live.Inboxes[h.to.name] == h.link.Target &&
-			rm.live.InboxGenerations[h.to.name] == h.remote.header.Inbox
+			rm.live.InboxGenerations[h.to.name] == h.remote.header.Inbox && rm.tasks != nil && rm.tasks.Generation == h.remote.header.ReceiverGeneration
 	}
 	if h.from == nil || h.to == nil || h.from == h.to || h.link.Disabled || operationDenied(h.link.DeniedOperations, "submit") {
 		return false
