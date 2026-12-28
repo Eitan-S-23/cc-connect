@@ -12,6 +12,9 @@ func TestManagedSkillClaudeRelayLimits(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if len(guide) > 2000 {
+			t.Errorf("reference %q exceeds the 2000-byte CLI guide budget: %d", reference, len(guide))
+		}
 		guide = strings.Join(strings.Fields(guide), " ")
 		for _, required := range []string{"Claude", "--limit full", "--limit readonly", "--limit workspace", "authorization", "authorized task scope", "Never silently"} {
 			if !strings.Contains(strings.ToLower(guide), strings.ToLower(required)) {
