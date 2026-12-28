@@ -40,6 +40,7 @@ type projectStateData struct {
 	RefreshedModels         map[string]refreshedModelCatalog       `json:"refreshed_models,omitempty"`
 	RememberedModels        map[string][]string                    `json:"remembered_models,omitempty"`
 	AutoRetryEnabled        bool                                   `json:"auto_retry_enabled,omitempty"`
+	EncryptedCleanupAuto    bool                                   `json:"encrypted_cleanup_auto,omitempty"`
 	NotifyEnabled           *bool                                  `json:"notify_enabled,omitempty"`
 	NotifyTriggers          *NotifyTriggers                        `json:"notify_triggers,omitempty"`
 	CardMode                string                                 `json:"card_mode,omitempty"`
@@ -107,6 +108,24 @@ func (ps *ProjectStateStore) AutoRetryEnabled() bool {
 	ps.mu.RLock()
 	defer ps.mu.RUnlock()
 	return ps.state.AutoRetryEnabled
+}
+
+func (ps *ProjectStateStore) EncryptedCleanupAutoEnabled() bool {
+	ps.mu.RLock()
+	defer ps.mu.RUnlock()
+	return ps.state.EncryptedCleanupAuto
+}
+
+func (ps *ProjectStateStore) SetEncryptedCleanupAuto(enabled bool) error {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	previous := ps.state.EncryptedCleanupAuto
+	ps.state.EncryptedCleanupAuto = enabled
+	if err := ps.saveLocked(); err != nil {
+		ps.state.EncryptedCleanupAuto = previous
+		return err
+	}
+	return nil
 }
 
 func (ps *ProjectStateStore) CardMode() string {

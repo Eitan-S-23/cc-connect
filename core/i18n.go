@@ -212,6 +212,32 @@ func (i *I18n) SetLang(lang Language) {
 type MsgKey string
 
 const (
+	MsgCleanEncrypted                MsgKey = "clean-encrypted"
+	MsgEncryptedCleanupButton        MsgKey = "encrypted_cleanup_button"
+	MsgEncryptedCleanupOffer         MsgKey = "encrypted_cleanup_offer"
+	MsgEncryptedCleanupUsage         MsgKey = "encrypted_cleanup_usage"
+	MsgEncryptedCleanupUnsupported   MsgKey = "encrypted_cleanup_unsupported"
+	MsgEncryptedCleanupNoSession     MsgKey = "encrypted_cleanup_no_session"
+	MsgEncryptedCleanupStale         MsgKey = "encrypted_cleanup_stale"
+	MsgEncryptedCleanupSuccess       MsgKey = "encrypted_cleanup_success"
+	MsgEncryptedCleanupUnchanged     MsgKey = "encrypted_cleanup_unchanged"
+	MsgEncryptedCleanupFailed        MsgKey = "encrypted_cleanup_failed"
+	MsgEncryptedCleanupTitle         MsgKey = "encrypted_cleanup_title"
+	MsgEncryptedCleanupMenu          MsgKey = "encrypted_cleanup_menu"
+	MsgEncryptedCleanupEnable        MsgKey = "encrypted_cleanup_enable"
+	MsgEncryptedCleanupDisable       MsgKey = "encrypted_cleanup_disable"
+	MsgEncryptedCleanupEnabled       MsgKey = "encrypted_cleanup_enabled"
+	MsgEncryptedCleanupDisabled      MsgKey = "encrypted_cleanup_disabled"
+	MsgEncryptedCleanupAutoStart     MsgKey = "encrypted_cleanup_auto_start"
+	MsgEncryptedCleanupAutoDone      MsgKey = "encrypted_cleanup_auto_done"
+	MsgEncryptedCleanupAutoExhausted MsgKey = "encrypted_cleanup_auto_exhausted"
+	MsgEncryptedCleanupBackup        MsgKey = "encrypted_cleanup_backup"
+	MsgEncryptedQueuePaused          MsgKey = "encrypted_queue_paused"
+	MsgEncryptedQueueHeld            MsgKey = "encrypted_queue_held"
+	MsgEncryptedQueueResumeFailed    MsgKey = "encrypted_queue_resume_failed"
+)
+
+const (
 	MsgStarting                  MsgKey = "starting"
 	MsgThinking                  MsgKey = "thinking"
 	MsgTool                      MsgKey = "tool"
@@ -1573,6 +1599,167 @@ var messages = map[MsgKey]map[Language]string{
 		LangJapanese:           "%s が引き継ぎを承認し、新しいセッションを準備しました。元の会話は変更されていません。",
 		LangSpanish:            "%s aceptó la transferencia y preparó una sesión nueva. La conversación de origen no cambia.",
 	},
+	MsgCleanEncrypted: {
+		LangEnglish:            "Clean encrypted history without changing the Codex thread",
+		LangChinese:            "清理加密历史，保留原 Codex 会话",
+		LangTraditionalChinese: "清理加密歷史，保留原 Codex 會話",
+		LangJapanese:           "元の Codex セッションを保って暗号化履歴を除去",
+		LangSpanish:            "Limpiar historial cifrado sin cambiar la sesión Codex",
+	},
+	MsgEncryptedCleanupButton: {
+		LangEnglish:            "Clean Encrypted Fields",
+		LangChinese:            "清理加密字段",
+		LangTraditionalChinese: "清理加密欄位",
+		LangJapanese:           "暗号化フィールドを除去",
+		LangSpanish:            "Limpiar campos cifrados",
+	},
+	MsgEncryptedCleanupOffer: {
+		LangEnglish:            "Encrypted history was rejected. Clean Encrypted Fields backs up and removes ALL historical reasoning ciphertext while keeping thread %s and readable history. Alternatively, recover into a fresh session while leaving the original file intact. Automatic cleanup and continuation are OFF by default; configure /clean-encrypted. No task is automatically replayed by the manual button.",
+		LangChinese:            "后端拒绝了加密历史。点击“清理加密字段”将先备份，再删除全部历史推理密文，保留线程 %s 和可读上下文；也可保留原文件并恢复到新会话。自动清理并继续默认关闭，可用 /clean-encrypted 设置。手动按钮不会自动重跑任务。",
+		LangTraditionalChinese: "後端拒絕了加密歷史。清理按鈕會先備份，再刪除全部歷史推理密文，保留執行緒 %s 與可讀上下文；也可保留原檔並恢復到新會話。自動清理並繼續預設關閉，使用 /clean-encrypted 設定。手動清理不會重跑任務。",
+		LangJapanese:           "暗号化履歴が拒否されました。除去ボタンはバックアップ後に過去の推論暗号文をすべて削除し、スレッド %s と可読履歴を保持します。新規セッションへの復旧も選べます。自動除去と続行は初期状態で無効です。/clean-encrypted で設定できます。手動操作ではタスクを再実行しません。",
+		LangSpanish:            "El servidor rechazó el historial cifrado. Limpiar crea una copia y elimina todo el texto cifrado de razonamiento, conservando el hilo %s y el historial legible. Recuperar crea una sesión nueva sin modificar el original. La limpieza y continuación automáticas están desactivadas por defecto; configure /clean-encrypted. El botón manual no repite tareas.",
+	},
+	MsgEncryptedCleanupUsage: {
+		LangEnglish:            "Usage: /clean-encrypted opens the menu; /clean-encrypted now [current-thread-id] cleans immediately; on/off controls automatic cleanup and continuation (default OFF).",
+		LangChinese:            "用法：/clean-encrypted 打开菜单；/clean-encrypted now [当前线程ID] 立即清理；on/off 设置自动清理并继续（默认关闭）。",
+		LangTraditionalChinese: "用法：/clean-encrypted 開啟選單；now [目前執行緒ID] 立即清理；on/off 設定自動清理並繼續（預設關閉）。",
+		LangJapanese:           "/clean-encrypted でメニュー、now [現在のID] で除去、on/off で自動除去と続行を設定します（初期状態は無効）。",
+		LangSpanish:            "/clean-encrypted abre el menú; now [id-actual] limpia; on/off controla la limpieza y continuación automáticas (desactivadas por defecto).",
+	},
+	MsgEncryptedCleanupUnsupported: {
+		LangEnglish:            "This agent does not support in-place encrypted-history cleanup. Use /recover if available.",
+		LangChinese:            "当前 Agent 不支持原地清理加密历史，可使用 /recover 恢复到新会话。",
+		LangTraditionalChinese: "目前 Agent 不支援原地清理加密歷史，可使用 /recover。",
+		LangJapanese:           "このエージェントは暗号化履歴の直接修復に対応していません。/recover を使用してください。",
+		LangSpanish:            "Este agente no admite limpieza cifrada en el mismo hilo. Use /recover si está disponible.",
+	},
+	MsgEncryptedCleanupNoSession: {
+		LangEnglish:            "There is no native thread to clean. Automatic mode may be enabled for future conversations.",
+		LangChinese:            "当前没有可清理的原生线程。可先设置自动开关，用于后续正常对话。",
+		LangTraditionalChinese: "目前沒有可清理的原生執行緒，可設定後續對話的自動開關。",
+		LangJapanese:           "除去対象のネイティブスレッドがありません。今後の会話用に自動設定は変更できます。",
+		LangSpanish:            "No hay hilo nativo que limpiar. Puede configurar el modo automático para conversaciones futuras.",
+	},
+	MsgEncryptedCleanupStale: {
+		LangEnglish:            "The active conversation or thread changed. No encrypted history was modified; reopen /clean-encrypted.",
+		LangChinese:            "当前会话或线程已经改变，未修改历史。请重新打开 /clean-encrypted。",
+		LangTraditionalChinese: "目前會話或執行緒已變更，未修改歷史。請重新開啟 /clean-encrypted。",
+		LangJapanese:           "現在の会話が変わったため履歴を変更しませんでした。/clean-encrypted を開き直してください。",
+		LangSpanish:            "La conversación cambió. No se modificó el historial; vuelva a abrir /clean-encrypted.",
+	},
+	MsgEncryptedCleanupSuccess: {
+		LangEnglish:            "Removed %d encrypted reasoning fields. Original thread: %s. Readable history and record offsets are unchanged. Backup: %s. Continue in this chat; no task was replayed.",
+		LangChinese:            "已清理 %d 个加密推理字段。原线程：%s。可读上下文和记录偏移未变。备份：%s。请在本窗口继续；未自动重跑任务。",
+		LangTraditionalChinese: "已清理 %d 個加密推理欄位。原執行緒：%s。可讀上下文與偏移未變。備份：%s。請在本視窗繼續，未重跑任務。",
+		LangJapanese:           "暗号化推論フィールド %d 件を除去しました。元のスレッド: %s。可読履歴とオフセットは保持されています。バックアップ: %s。このチャットで続けてください。タスクは再実行していません。",
+		LangSpanish:            "Se eliminaron %d campos cifrados. Hilo original: %s. Historial legible y posiciones conservados. Copia: %s. Continúe en este chat; no se repitió la tarea.",
+	},
+	MsgEncryptedCleanupUnchanged: {
+		LangEnglish:            "No encrypted reasoning fields remain. Thread %s is preserved and its runtime was refreshed. Continue in this chat.",
+		LangChinese:            "未发现剩余加密推理字段。保留线程 %s，已刷新对应运行会话，请在本窗口继续。",
+		LangTraditionalChinese: "沒有剩餘加密推理欄位。保留執行緒 %s 並刷新執行會話，請在本視窗繼續。",
+		LangJapanese:           "暗号化推論フィールドは残っていません。スレッド %s を保持して実行状態を更新しました。このチャットで続けてください。",
+		LangSpanish:            "No quedan campos cifrados. Se conservó el hilo %s y se renovó su proceso. Continúe en este chat.",
+	},
+	MsgEncryptedCleanupFailed: {
+		LangEnglish:            "Encrypted-history cleanup failed: %s. The thread binding was not changed; do not automatically replay the task.",
+		LangChinese:            "加密历史清理失败：%s。未更改线程绑定，不自动重跑任务。",
+		LangTraditionalChinese: "加密歷史清理失敗：%s。未變更執行緒綁定，不重跑任務。",
+		LangJapanese:           "暗号化履歴の修復に失敗しました: %s。スレッドの紐付けは変更していません。タスクを自動再実行しないでください。",
+		LangSpanish:            "Falló la limpieza: %s. No se cambió el hilo; no repita la tarea automáticamente.",
+	},
+	MsgEncryptedCleanupTitle: {
+		LangEnglish:            "Encrypted History Cleanup",
+		LangChinese:            "加密字段清理",
+		LangTraditionalChinese: "加密欄位清理",
+		LangJapanese:           "暗号化履歴の除去",
+		LangSpanish:            "Limpieza de historial cifrado",
+	},
+	MsgEncryptedCleanupBackup: {
+		LangEnglish:            "Backup: %s",
+		LangChinese:            "备份：%s",
+		LangTraditionalChinese: "備份：%s",
+		LangJapanese:           "バックアップ: %s",
+		LangSpanish:            "Copia de seguridad: %s",
+	},
+	MsgEncryptedQueuePaused: {
+		LangEnglish:            "Encrypted history blocked this conversation. Pending messages are retained in order and paused until cleanup succeeds; tasks you paused yourself stay paused.",
+		LangChinese:            "加密历史错误已阻塞当前会话。待处理消息已按原顺序保留并暂停，清理成功后恢复；原本手动暂停的任务仍保持暂停。",
+		LangTraditionalChinese: "加密歷史錯誤已阻塞目前會話。待處理訊息按原順序保留並暫停，清理成功後恢復；手動暫停的任務不受影響。",
+		LangJapanese:           "暗号化履歴エラーで会話が停止しました。待機メッセージは順番を保持し、修復成功まで保留します。手動停止したタスクは再開しません。",
+		LangSpanish:            "El historial cifrado bloqueó la conversación. Los mensajes pendientes conservan su orden hasta limpiar; las pausas manuales se mantienen.",
+	},
+	MsgEncryptedQueueHeld: {
+		LangEnglish:            "Paused: encrypted history",
+		LangChinese:            "已暂停：加密历史错误",
+		LangTraditionalChinese: "已暫停：加密歷史錯誤",
+		LangJapanese:           "暗号化履歴エラーで保留",
+		LangSpanish:            "En pausa: historial cifrado",
+	},
+	MsgEncryptedQueueResumeFailed: {
+		LangEnglish:            "The pending queue remains paused: %s. The original thread is preserved; reopen /clean-encrypted to finish recovery.",
+		LangChinese:            "待处理队列仍保持暂停：%s。保留原线程，请重新打开 /clean-encrypted 完成修复。",
+		LangTraditionalChinese: "待處理佇列仍暫停：%s。保留原執行緒，請重新開啟 /clean-encrypted 完成修復。",
+		LangJapanese:           "待機キューは保留中です: %s。元のスレッドは保持されています。/clean-encrypted で修復を完了してください。",
+		LangSpanish:            "La cola sigue en pausa: %s. Se conserva el hilo original; vuelva a abrir /clean-encrypted para completar la reparación.",
+	},
+	MsgEncryptedCleanupMenu: {
+		LangEnglish:            "Immediate cleanup removes ALL reasoning ciphertext after a complete backup, preserving the current thread and readable history. Automatic cleanup and continuation: %s. When enabled, a matching error is repaired once and the original Codex receives a continuation request in this same chat.",
+		LangChinese:            "立即清理会先完整备份，再删除全部推理密文，保留原线程和可读历史。自动清理并继续：%s。开启后遇到对应错误，每轮最多修复一次，并在原聊天窗口向原 Codex 发送“请继续之前的工作”。",
+		LangTraditionalChinese: "立即清理會先完整備份，再刪除全部推理密文，保留原執行緒與可讀歷史。自動清理並繼續：%s。開啟後每輪最多修復一次，並在原視窗請原 Codex 繼續工作。",
+		LangJapanese:           "完全バックアップ後に推論暗号文をすべて除去し、元のスレッドと履歴を保持します。自動除去と続行: %s。有効時は各ターンで一度だけ修復し、このチャットの元の Codex に続行を依頼します。",
+		LangSpanish:            "La limpieza copia el historial y elimina todo el razonamiento cifrado, conservando el hilo. Limpieza y continuación automáticas: %s. Repara una vez por turno y pide continuar al Codex original en este mismo chat.",
+	},
+	MsgEncryptedCleanupEnable: {
+		LangEnglish:            "Enable Auto Cleanup + Continue",
+		LangChinese:            "开启自动清理并继续",
+		LangTraditionalChinese: "開啟自動清理並繼續",
+		LangJapanese:           "自動除去と続行を有効化",
+		LangSpanish:            "Activar limpieza y continuación",
+	},
+	MsgEncryptedCleanupDisable: {
+		LangEnglish:            "Disable Auto Cleanup + Continue",
+		LangChinese:            "关闭自动清理并继续",
+		LangTraditionalChinese: "關閉自動清理並繼續",
+		LangJapanese:           "自動除去と続行を無効化",
+		LangSpanish:            "Desactivar limpieza y continuación",
+	},
+	MsgEncryptedCleanupEnabled: {
+		LangEnglish:            "ON",
+		LangChinese:            "开启",
+		LangTraditionalChinese: "開啟",
+		LangJapanese:           "有効",
+		LangSpanish:            "Activadas",
+	},
+	MsgEncryptedCleanupDisabled: {
+		LangEnglish:            "OFF (default)",
+		LangChinese:            "关闭（默认）",
+		LangTraditionalChinese: "關閉（預設）",
+		LangJapanese:           "無効（初期状態）",
+		LangSpanish:            "Desactivadas (por defecto)",
+	},
+	MsgEncryptedCleanupAutoStart: {
+		LangEnglish:            "Automatically backing up and cleaning the original thread. This chat and thread ID will not change.",
+		LangChinese:            "正在自动备份并清理原线程，不改变当前聊天窗口和会话 ID。",
+		LangTraditionalChinese: "正在自動備份並清理原執行緒，不變更聊天視窗或會話 ID。",
+		LangJapanese:           "元のスレッドを自動バックアップ・修復中です。チャットとスレッド ID は変わりません。",
+		LangSpanish:            "Copiando y limpiando automáticamente el hilo original. No cambiarán el chat ni su ID.",
+	},
+	MsgEncryptedCleanupAutoDone: {
+		LangEnglish:            "Automatically removed %d encrypted fields from original thread %s. Continuing the previous work in this same chat.",
+		LangChinese:            "已自动清理 %d 个加密字段，保留原线程 %s。将在原聊天窗口继续之前的工作。",
+		LangTraditionalChinese: "已自動清理 %d 個加密欄位，保留原執行緒 %s，將在原視窗繼續工作。",
+		LangJapanese:           "暗号化フィールド %d 件を自動除去しました。元のスレッド %s をこのチャットで続行します。",
+		LangSpanish:            "Se limpiaron automáticamente %d campos del hilo original %s. Se continuará el trabajo en este mismo chat.",
+	},
+	MsgEncryptedCleanupAutoExhausted: {
+		LangEnglish:            "The error persisted after one automatic cleanup and continuation. Automatic repair stopped for this turn; use the manual button or /recover.",
+		LangChinese:            "自动清理并继续一次后仍然报错，本轮已停止自动修复。可使用手动清理按钮或 /recover。",
+		LangTraditionalChinese: "自動清理並繼續一次後仍報錯，本輪已停止自動修復。可手動清理或 /recover。",
+		LangJapanese:           "一度の自動修復と続行後もエラーが残りました。このターンの自動修復は停止しました。手動ボタンまたは /recover を使用してください。",
+		LangSpanish:            "El error persiste tras una limpieza y continuación. Se detuvo la reparación de este turno; use el botón manual o /recover.",
+	},
 	MsgRecoveryTitle: {
 		LangEnglish:            "Session Recovery",
 		LangChinese:            "会话恢复",
@@ -2257,6 +2444,7 @@ var messages = map[MsgKey]map[Language]string{
 		LangEnglish: "📖 Available Commands\n\n" +
 			"/new [name]\n  Start a new session\n\n" +
 			"/recover [number|id-prefix|current-session-id]\n  Start fresh with readable context from that session; preserve original records\n\n" +
+			"/clean-encrypted [now|on|off]\n  Clean all reasoning ciphertext in the same Codex thread; optional auto cleanup + continue (default OFF, admin only)\n\n" +
 			"/handoff <project[@instance]> [#]\n  Offer a recorded conversation to a bound local or remote project\n\n" +
 			"/list\n  List agent sessions\n\n" +
 			"/search <keyword>\n  Search sessions by name or ID\n\n" +
@@ -2306,6 +2494,7 @@ var messages = map[MsgKey]map[Language]string{
 		LangChinese: "📖 可用命令\n\n" +
 			"/new [名称]\n  创建新会话\n\n" +
 			"/recover [序号|ID前缀|当前会话ID]\n  保留原始记录，将该会话的可读上下文迁入新会话\n\n" +
+			"/clean-encrypted [now|on|off]\n  清理全部推理密文并保留原 Codex 线程；可设置自动清理并继续（默认关闭，仅管理员）\n\n" +
 			"/handoff <project[@instance]> [#]\n  将已记录的会话转交给本机或跨实例已绑定项目\n\n" +
 			"/list\n  列出 Agent 会话列表\n\n" +
 			"/search <关键词>\n  搜索会话名称或 ID\n\n" +
@@ -2355,6 +2544,7 @@ var messages = map[MsgKey]map[Language]string{
 		LangTraditionalChinese: "📖 可用命令\n\n" +
 			"/new [名稱]\n  建立新會話\n\n" +
 			"/recover [序號|ID前綴|目前會話ID]\n  保留原始記錄，將該會話的可讀上下文遷入新會話\n\n" +
+			"/clean-encrypted [now|on|off]\n  清理全部推理密文並保留原 Codex 執行緒；可自動清理並繼續（預設關閉，僅管理員）\n\n" +
 			"/handoff <project[@instance]> [#]\n  將已記錄的會話轉交給本機或跨實例已綁定專案\n\n" +
 			"/list\n  列出 Agent 會話列表\n\n" +
 			"/search <關鍵詞>\n  搜尋會話名稱或 ID\n\n" +
@@ -2403,6 +2593,7 @@ var messages = map[MsgKey]map[Language]string{
 		LangJapanese: "📖 利用可能なコマンド\n\n" +
 			"/new [名前]\n  新しいセッションを開始\n\n" +
 			"/recover [番号|ID接頭辞|現在のセッションID]\n  そのセッションの読み取り可能な文脈で、元の記録を保って新規開始\n\n" +
+			"/clean-encrypted [now|on|off]\n  元の Codex スレッドの推論暗号文をすべて除去。自動除去と続行は初期状態で無効（管理者のみ）\n\n" +
 			"/handoff <project[@instance]> [#]\n  記録した会話を連携済みのローカルまたは別インスタンスのプロジェクトに引き継ぐ\n\n" +
 			"/list\n  エージェントセッション一覧\n\n" +
 			"/switch <番号>\n  リスト番号でセッションを切り替え\n\n" +
@@ -2450,6 +2641,7 @@ var messages = map[MsgKey]map[Language]string{
 		LangSpanish: "📖 Comandos disponibles\n\n" +
 			"/new [nombre]\n  Iniciar una nueva sesión\n\n" +
 			"/recover [número|prefijo-de-id|id-de-sesión-actual]\n  Iniciar con contexto legible de esa sesión y conservar los registros originales\n\n" +
+			"/clean-encrypted [now|on|off]\n  Limpiar todo el razonamiento cifrado en el hilo Codex original; modo automático desactivado por defecto (solo administrador)\n\n" +
 			"/handoff <project[@instance]> [#]\n  Transferir una conversación registrada a un proyecto vinculado local o remoto\n\n" +
 			"/list\n  Listar sesiones del agente\n\n" +
 			"/switch <número>\n  Reanudar sesión por su número en la lista\n\n" +

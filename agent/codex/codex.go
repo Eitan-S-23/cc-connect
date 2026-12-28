@@ -34,26 +34,27 @@ func init() {
 //   - "full-auto": --sandbox workspace-write + approval_policy=never
 //   - "yolo":      --dangerously-bypass-approvals-and-sandbox
 type Agent struct {
-	relayRoot         *os.Root
-	relayDirectory    string
-	workDir           string
-	model             string
-	reasoningEffort   string
-	speedMode         string
-	mode              string // "suggest" | "auto-edit" | "full-auto" | "yolo"
-	backend           string // "exec" | "app_server"
-	appServerURL      string
-	permissionProfile string
-	codexHome         string
-	systemPrompt      string
-	appendPrompt      string
-	cmd               string   // explicit CLI command; empty enables discovery
-	cliExtraArgs      []string // extra args parsed from cmd after the binary
-	providers         []core.ProviderConfig
-	activeIdx         int      // -1 = no provider set
-	configEnv         []string // env vars from [projects.agent.options.env] — persists across SetSessionEnv calls
-	sessionEnv        []string
-	mu                sync.RWMutex
+	relayRoot          *os.Root
+	relayDirectory     string
+	workDir            string
+	model              string
+	reasoningEffort    string
+	speedMode          string
+	mode               string // "suggest" | "auto-edit" | "full-auto" | "yolo"
+	backend            string // "exec" | "app_server"
+	appServerURL       string
+	permissionProfile  string
+	codexHome          string
+	systemPrompt       string
+	appendPrompt       string
+	cmd                string   // explicit CLI command; empty enables discovery
+	cliExtraArgs       []string // extra args parsed from cmd after the binary
+	providers          []core.ProviderConfig
+	activeIdx          int      // -1 = no provider set
+	configEnv          []string // env vars from [projects.agent.options.env] — persists across SetSessionEnv calls
+	sessionEnv         []string
+	mu                 sync.RWMutex
+	encryptedCleanupMu sync.Mutex
 
 	// requestUserInputTimeout is the app_server AskUserQuestion wait
 	// (request_user_input_timeout_mins); always > 0 after New.

@@ -105,11 +105,20 @@ func (e *Engine) sendSessionRecoveryOffer(p Platform, replyCtx any, agent Agent,
 	if !ok || id == "" || !recovery.CanRecoverSession(err) {
 		return false
 	}
-	card := NewCard().Title(e.i18n.T(MsgRecoveryTitle), "orange").
-		Markdown(message).
-		Markdown(e.i18n.Tf(MsgRecoveryOffer, id)).
-		Buttons(PrimaryBtn(e.i18n.T(MsgRecoveryButton), recoveryAction(id, session))).Build()
-	e.sendWithCard(p, replyCtx, card)
+	cb := NewCard().Title(e.i18n.T(MsgRecoveryTitle), "orange").Markdown(message)
+	e.userRolesMu.RLock()
+	disabled := e.disabledCmds["clean-encrypted"]
+	e.userRolesMu.RUnlock()
+	if _, ok := agent.(SessionEncryptedContentCleaner); ok && !disabled {
+		cb.Markdown(e.i18n.Tf(MsgEncryptedCleanupOffer, id)).Buttons(
+			PrimaryBtn(e.i18n.T(MsgEncryptedCleanupButton), encryptedCleanupAction(id, session)),
+			DefaultBtn(e.i18n.T(MsgRecoveryButton), recoveryAction(id, session)),
+		)
+	} else {
+		cb.Markdown(e.i18n.Tf(MsgRecoveryOffer, id)).
+			Buttons(PrimaryBtn(e.i18n.T(MsgRecoveryButton), recoveryAction(id, session)))
+	}
+	e.sendWithCard(p, replyCtx, cb.Build())
 	return true
 }
 

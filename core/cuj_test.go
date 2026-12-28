@@ -46,6 +46,18 @@ func TestCUJ_Handoff1_QueuedRecipientMessage(t *testing.T) {
 	runHandoffQueuedRecipientJourney(t)
 }
 
+func TestCUJ_EC1_MenuAndSameWindowContinuation(t *testing.T) {
+	runEncryptedCleanupContinuationJourney(t)
+}
+
+func TestCUJ_EC2_QueuedOriginalTurnGetsOwnRepairBudget(t *testing.T) {
+	runEncryptedCleanupQueuedBudgetJourney(t)
+}
+
+func TestCUJ_EC3_PendingQueueWaitsForEncryptedHistoryRepair(t *testing.T) {
+	runEncryptedCleanupPendingQueueJourney(t)
+}
+
 func TestCUJ_Handoff2_RemoteConsentAndNextUserTurn(t *testing.T) {
 	runRemoteHandoffJourney(t)
 }

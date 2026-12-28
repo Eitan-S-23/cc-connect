@@ -71,6 +71,9 @@ func (e *Engine) cmdQueue(p Platform, msg *Message, args []string) {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(reason))
 		return
 	}
+	if e.encryptedQueueScopeBlocked(s) {
+		card.Elements = append(card.Elements, CardNote{Text: e.i18n.T(MsgEncryptedQueuePaused)})
+	}
 	e.replyWithCard(p, msg.ReplyCtx, card)
 }
 
@@ -86,6 +89,9 @@ func (e *Engine) queueAction(s queueScope, items []queueItem, args []string, for
 		return nil, qStale
 	}
 	op := args[0]
+	if e.encryptedQueueScopeBlocked(s) && (op == "resume" || op == "resumeall" || op == "retry" || op == "ps" || op == "send") {
+		return nil, MsgEncryptedQueuePaused
+	}
 	if op == "search" {
 		return e.queueForm(qSearch, queueToken(), "filter", "", []CardFormField{{Name: "keyword", Label: e.i18n.T(qSearch), MaxLength: 120}}), ""
 	}
@@ -119,6 +125,7 @@ func (e *Engine) queueAction(s queueScope, items []queueItem, args []string, for
 				v.Total = v.Done + 1
 			}
 			v.Paused = op != "resumeall"
+			v.EncryptedHold = false
 			v.Revision = queueToken()
 			v.EditingUntil = time.Time{}
 			after = append(after, v)
@@ -161,6 +168,7 @@ func (e *Engine) queueAction(s queueScope, items []queueItem, args []string, for
 		v.Paused = false
 	case "pause", "resume":
 		v.Paused = op == "pause"
+		v.EncryptedHold = false
 		v.EditingUntil = time.Time{}
 	case "ps", "send":
 		return e.queueSteer(v, args)
@@ -280,6 +288,13 @@ func (e *Engine) queueAction(s queueScope, items []queueItem, args []string, for
 }
 
 func (e *Engine) saveQueueView(s queueScope, before, after []queueItem, selected string, notice MsgKey) (*Card, MsgKey) {
+	if e.encryptedQueueScopeBlocked(s) {
+		for i := range after {
+			if !after[i].Paused {
+				after[i].Paused, after[i].EncryptedHold = true, true
+			}
+		}
+	}
 	if reason := e.queue.change(s, before, after); reason != "" {
 		return nil, reason
 	}

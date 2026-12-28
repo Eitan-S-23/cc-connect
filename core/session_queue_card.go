@@ -31,6 +31,9 @@ func (e *Engine) queueAdmission(v queueItem, pos int) *Card {
 func (e *Engine) queueAdmissionForm(v queueItem, pos int, showForm bool) *Card {
 	t := e.i18n.T
 	cb := NewCard().Title(e.i18n.Tf(qAdded, pos), "blue").Note(queueSummary(v, 110))
+	if v.EncryptedHold {
+		cb.Note(t(MsgEncryptedQueuePaused))
+	}
 	if !showForm {
 		cb.Note(t(qSaved))
 	}
@@ -57,6 +60,8 @@ func (v queueItem) status() MsgKey {
 	switch {
 	case v.Uncertain:
 		return qUnknown
+	case v.EncryptedHold:
+		return MsgEncryptedQueueHeld
 	case v.Claim == "steer":
 		return qSending
 	case v.Claim == "run" && v.Paused:

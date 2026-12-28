@@ -1,6 +1,23 @@
 # Supervising live tasks
 
-Use requested targets from cc-connect relay share targets. For independent branches issue one cc-connect relay send --to TARGET --async --limit readonly --message "bounded task and expected result" per target. Choose a supported limit appropriate to the approved scope, never broaden after rejection. Use --message-file PATH or --message-file - for multiline UTF-8. Provide authorized inputs or a granted share, not a sender-local path. Avoid overlapping writes. Record each task ID and state separately.
+Use requested targets from cc-connect relay share targets. Before dispatch, check
+the target's advertised capabilities and existing authorization, and select a
+supported execution limit appropriate to the approved scope.
+
+The current Claude/Claude Code adapter supports ONLY --limit full (inherited
+native conversation permissions), NOT --limit readonly or --limit workspace.
+Full does not expand the authorized task scope or bypass native approval. Do not
+try workspace/readonly on Claude as a routine first attempt. If an enforced
+restricted boundary was requested, obtain approval for inherited execution or use
+a capable target; never silently retry a rejected task as full.
+
+For independent branches issue one cc-connect relay send --to TARGET --async
+--limit SUPPORTED_LIMIT --message "bounded task and expected result" per target.
+Use readonly/workspace only where supported and authorized. Keep explicit task
+restrictions (for example, read text only; no install, edits or screenshots) even
+when the supported limit is full. Use --message-file PATH or --message-file - for
+multiline UTF-8. Provide authorized inputs or a granted share, not a sender-local
+path. Avoid overlapping writes. Record each task ID and state separately.
 
 An accepted asynchronous task may wake the original conversation. Do not block that wake by waiting indefinitely. Check cc-connect relay query TASK_ID. Answer a current question with cc-connect relay answer TASK_ID QUESTION_ID "answer"; tool authorization is separate. Escalate decisions outside your authority.
 

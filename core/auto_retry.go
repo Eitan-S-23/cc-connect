@@ -19,15 +19,19 @@ type RateLimitRetrySession interface {
 }
 
 type autoRetryRun struct {
-	mu        sync.Mutex
-	ctx       context.Context
-	cancel    context.CancelFunc
-	userKey   string
-	threadID  string
-	attempts  int
-	next      time.Time
-	delays    [3]time.Duration
-	completed []Event // late native completion, replayed without sending another prompt
+	mu                       sync.Mutex
+	ctx                      context.Context
+	cancel                   context.CancelFunc
+	userKey                  string
+	sourceKey                string
+	threadID                 string
+	selection                time.Time
+	attempts                 int
+	next                     time.Time
+	delays                   [3]time.Duration
+	completed                []Event // late native completion, replayed without sending another prompt
+	encryptedRepairAttempted bool
+	encryptedBarrierPrepared bool
 }
 
 func (e *Engine) resetAutoRetryForQueued(r *autoRetryRun) {
@@ -40,6 +44,8 @@ func (e *Engine) resetAutoRetryForQueued(r *autoRetryRun) {
 	r.ctx, r.cancel = context.WithCancel(e.ctx)
 	r.mu.Lock()
 	r.attempts, r.next = 0, time.Time{}
+	r.encryptedRepairAttempted = false
+	r.encryptedBarrierPrepared = false
 	r.mu.Unlock()
 }
 
@@ -51,15 +57,19 @@ func (e *Engine) cancelAutoRetry(userKey string) {
 	e.autoRetryMu.Lock()
 	defer e.autoRetryMu.Unlock()
 	for _, r := range e.autoRetryRuns {
-		if userKey == "" || r.userKey == userKey {
+		if userKey == "" || r.userKey == userKey || r.sourceKey == userKey {
 			r.cancel()
 		}
 	}
 }
 
-func (e *Engine) beginAutoRetry(key string, session *Session, sessions *SessionManager) *autoRetryRun {
+func (e *Engine) beginAutoRetry(key string, session *Session, sessions *SessionManager, sourceKeys ...string) *autoRetryRun {
 	ctx, cancel := context.WithCancel(e.ctx)
 	r := &autoRetryRun{ctx: ctx, cancel: cancel, threadID: session.GetAgentSessionID(), delays: [3]time.Duration{0, 15 * time.Second, 60 * time.Second}}
+	r.selection = session.GetExplicitActivatedAt()
+	if len(sourceKeys) > 0 {
+		r.sourceKey = sourceKeys[0]
+	}
 	sessions.mu.RLock()
 	for userKey, id := range sessions.activeSession {
 		if id == session.ID {
@@ -93,6 +103,16 @@ func (r *autoRetryRun) progressText(text string) {
 	r.mu.Unlock()
 }
 
+func (r *autoRetryRun) claimEncryptedRepair() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.encryptedRepairAttempted {
+		return false
+	}
+	r.encryptedRepairAttempted = true
+	return true
+}
+
 func (r *autoRetryRun) observe(event Event) {
 	if r == nil || event.Error != nil || event.Synthetic {
 		return
@@ -123,7 +143,7 @@ func retryToolSucceeded(event Event) bool {
 }
 
 func (e *Engine) retryStillCurrent(r *autoRetryRun, state *interactiveState, session *Session, sessions *SessionManager, as AgentSession) bool {
-	if r.ctx.Err() != nil || !e.autoRetryEnabled() || r.userKey == "" || !as.Alive() {
+	if r.ctx.Err() != nil || !e.autoRetryEnabled() || r.userKey == "" || !as.Alive() || session.encryptedHistoryBlocked() {
 		return false
 	}
 	state.mu.Lock()
@@ -361,17 +381,23 @@ func (e *Engine) processInteractiveEvents(state *interactiveState, session *Sess
 	as := state.agentSession
 	setup := state.activeSetup
 	agent := state.agent
+	sourceKey := state.ccSessionKey
 	state.mu.Unlock()
 	policy, supported := as.(RateLimitRetrySession)
 	var accounting sumTurn
 	accounting.begin(e, agent, as, session, turnStart)
 	defer accounting.finish()
 	var r *autoRetryRun
-	if supported && setup == nil {
-		r = e.beginAutoRetry(sessionKey, session, sessions)
-		policy.SetRetryProgressHandler(r.progressText)
+	_, canClean := agent.(SessionEncryptedContentCleaner)
+	if (supported || canClean) && setup == nil {
+		r = e.beginAutoRetry(sessionKey, session, sessions, sourceKey)
+		if policy != nil {
+			policy.SetRetryProgressHandler(r.progressText)
+		}
 		defer func() {
-			policy.SetRetryProgressHandler(nil)
+			if policy != nil {
+				policy.SetRetryProgressHandler(nil)
+			}
 			r.cancel()
 			e.autoRetryMu.Lock()
 			if e.autoRetryRuns[sessionKey] == r {
@@ -386,7 +412,39 @@ func (e *Engine) processInteractiveEvents(state *interactiveState, session *Sess
 			buffered, r.completed = r.completed, nil
 		}
 		err := e.processInteractiveAttempt(state, session, sessions, sessionKey, msgID, turnStart, stopTyping, sendDone, replyCtx, r, lockGen, buffered, &accounting, turn)
-		if r == nil || !e.waitAutoRetry(r, state, session, sessions, as, policy, err) {
+		state.mu.Lock()
+		replyCtx = state.replyCtx
+		state.mu.Unlock()
+		if canClean && r != nil && err != nil && turn == nil && e.encryptedCleanupAutoEnabled() {
+			if recovery, ok := agent.(SessionRecoveryProvider); ok && recovery.CanRecoverSession(err) {
+				if r.claimEncryptedRepair() {
+					if policy != nil {
+						policy.SetRetryProgressHandler(nil)
+					}
+					restored, cleaned := e.repairEncryptedAttempt(r, state, session, sessions, sessionKey, lockGen, as)
+					if restored != nil {
+						as = restored
+						policy, supported = as.(RateLimitRetrySession)
+						if policy != nil {
+							policy.SetRetryProgressHandler(r.progressText)
+						}
+					}
+					if cleaned {
+						if next := e.dispatchEncryptedContinuation(r, state, session, sessions, sessionKey, lockGen, as); next != nil {
+							sendDone, msgID, turnStart, stopTyping = next, "", time.Now(), nil
+							accounting.retry(turnStart)
+							continue
+						}
+					}
+				} else {
+					state.mu.Lock()
+					platform := state.platform
+					state.mu.Unlock()
+					e.send(platform, replyCtx, e.i18n.T(MsgEncryptedCleanupAutoExhausted))
+				}
+			}
+		}
+		if r == nil || !supported || !e.waitAutoRetry(r, state, session, sessions, as, policy, err) {
 			if err == nil {
 				err = fmt.Errorf("%s", e.i18n.T(MsgRelayLiveInterrupted))
 			}

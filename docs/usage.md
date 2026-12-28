@@ -37,6 +37,7 @@ Each user gets an independent session with full conversation context. Manage ses
 |---------|-------------|
 | `/new [name]` | Start a new session |
 | `/recover [number\|id-prefix\|name]` | Prepare a fresh agent session (all agents) with readable context from that session, preserving original records and ciphertext |
+| `/clean-encrypted [now\|on\|off]` | Clean all reasoning ciphertext in the current Codex thread; configure automatic cleanup and continuation (default OFF, administrator only) |
 | `/list` | List all agent sessions for this project |
 | `/switch <id>` | Switch to a different session |
 | `/current` | Show current session info |
@@ -76,7 +77,7 @@ This is separate from `/relay queue`, `/timer` and `/cron`.
 
 `/recover` works with every agent. A dedicated recovery exporter is preferred, followed by native chat history, then the conversation CC-Connect recorded for the current chat. Errors from a dedicated exporter (such as damaged history or a missing parent) are reported, without silently substituting an incomplete export. Native listing/history errors still allow recovery of accessible local records, including conversations without a backend ID. Chat-only exports disclose their limits: tool details, attachments and backend state may be missing, and unrecorded messages cannot be restored. For tmux, configure an executable `init_command` that starts a fresh agent and allow enough `startup_wait_ms` for startup. Recovery creates a separate window and preserves its identity on re-entry. If that window disappears, the user must explicitly recover again. A missing tmux session also requires `auto_create = true`.
 
-For Codex `invalid_encrypted_content`, use the error card's **Keep History and Start Fresh** button or `/recover`. This prepares a fresh session with readable user/assistant messages and historical tool results, including the saved parent prefix of paginated forks. Original transcripts, ciphertext, and the old chat binding remain unchanged. Historical tool calls are reference data, not replayed actions.
+For Codex `invalid_encrypted_content`, the error card offers **Clean Encrypted Fields** to keep the original thread, or **Keep History and Start Fresh** / `/recover` to create a separate session. Recovery prepares readable user/assistant messages and historical tool results, including the saved parent prefix of paginated forks. Original transcripts, ciphertext, and the old chat binding remain unchanged when using recovery. Historical tool calls are reference data, not replayed actions.
 
 To recover a **different** session there are two ways:
 
@@ -86,6 +87,47 @@ To recover a **different** session there are two ways:
 Buttons keep acting on the session they were rendered for, and a recovery that loses the active selection while exporting is discarded instead of overwriting a newer choice. An unmatched target is reported without changing the current session.
 
 The next message carries the recovered context. No model request or task retry happens when clicking the button, so preparation is not a connectivity check. The pending context survives restarts and failed first turns and is consumed after a successful turn has a backend session ID; a readable reference remains in the local history for later recovery. Recovery is bounded to 128 KiB total and 16 KiB per chat entry (up to 64 KiB for an existing recovered context), prioritizing the initial request and recent context. Truncation or previous compaction is disclosed. Provider-side errors can still recur; missing or unreadable history leaves the current chat unchanged.
+
+### Clean encrypted history (Codex)
+
+`/clean-encrypted` opens two controls: immediate cleanup and an automatic-cleanup
+toggle. `/clean-encrypted now [current-thread-id]` cleans the current thread;
+`on` / `off` persist the automatic policy per project/robot. All controls require
+the bot's administrator, respect disabled commands, and default to OFF.
+
+Cleanup closes only the matching managed runtime, creates a complete unique
+backup under the effective Codex home (`CODEX_HOME/repair-backups`, normally
+`~/.codex/repair-backups`), then atomically removes ALL supported historical
+reasoning `encrypted_content` fields. It preserves the native thread ID, bridge
+binding, readable messages, reasoning summaries, tool records and record byte
+offsets. Hidden reasoning ciphertext is discarded, not decrypted; readable
+history is retained, but this does not recover missing or previously compacted
+content. Backups contain the original private history and are not auto-deleted.
+
+When automatic mode is ON, a matching error is repaired at most once per original
+turn and the original Codex receives exactly **请继续之前的工作**. Platform, bot,
+chat/topic, reply context and thread remain the same. New input, stop, selection
+changes or disabling the policy cancel pending continuation. Heartbeat, scheduled,
+relay and setup turns do not automatically continue. No fresh-session fallback
+or unbounded retry is allowed.
+
+An encrypted error freezes pending messages before they can consume more turns.
+Existing order, attachments and queue counters are retained. Successful repair
+releases only this error's holds; manually paused tasks stay paused. With automatic
+mode OFF, a failed repair, or a repeated error, the queue remains paused until
+manual cleanup succeeds. New input is retained behind that barrier, not sent to
+the broken thread. Feishu/Lark queues and the blocked-thread marker persist across
+restart; other platforms' in-memory queues retain their existing restart limits.
+The manual button does not replay the failed original prompt, but may resume
+messages the user already submitted.
+
+Cleanup refuses busy/unsafe processes, linked paths, ambiguous rollouts, malformed
+history, unsupported opaque fields, referenced parent history and files over
+128 MiB. Unmanaged external holders must be released separately. Windows uses an
+exclusive data handle; Linux also checks other process descriptors; macOS relies
+on locking and snapshot verification. Unsupported history can use `/recover`
+instead. Cleanup is independent of `/autoretry` and does not prove the next API
+request will succeed.
 
 ### Automatic retry (all agents)
 
@@ -1095,6 +1137,16 @@ Trends use the last 31 recorded dates. Gaps or a single date use separate column
 ## Multi-Bot Relay
 
 Cross-platform bot communication in group chats.
+
+For agent-side guidance use `cc-connect skills get relay` and its `delegation`
+and `permissions` references. The current Claude adapter supports ONLY
+`--limit full`, meaning inherited native conversation permissions, not
+`--limit readonly` or `--limit workspace`. Check advertised capabilities and
+existing authorization before dispatch. Never silently widen a rejected limit;
+full does not expand the authorized task scope or bypass native approval.
+Managed skills update on normal service composition only when their ownership
+digest still matches. Custom skills are preserved; `skills get` always reads
+the current executable's embedded guide.
 
 ### Live Delegation in Private Chats
 

@@ -46,6 +46,7 @@ type queueItem struct {
 	Interval                      time.Duration
 	Due, EditingUntil             time.Time
 	Paused, Continue, Uncertain   bool
+	EncryptedHold                 bool   `json:"encrypted_hold,omitempty"`
 	Claim                         string // run or steer; written before dispatch, never automatically replayed
 }
 
@@ -198,6 +199,9 @@ func (e *Engine) enqueueSessionMessage(p Platform, msg *Message, session *Sessio
 		Prompt: msg.Content, WorkDir: e.commandWorkDir(agent, msg), Agent: agent.Name(),
 		Images: msg.Images, Files: msg.Files, Voice: msg.FromVoice, CreatedMS: msg.UserMessageTimeMs, Total: 1,
 	}
+	if session.encryptedHistoryBlocked() {
+		v.Paused, v.EncryptedHold = true, true
+	}
 	pos, reason := e.queue.add(v, e.maxQueuedMessages)
 	if reason != "" {
 		reply := e.i18n.T(reason)
@@ -243,6 +247,7 @@ func (e *Engine) pauseQueueForStop(session, actor string) {
 			next = slices.Clone(q.items)
 		}
 		next[i].Paused = true
+		next[i].EncryptedHold = false
 		next[i].Revision = queueToken()
 		next[i].EditingUntil = time.Time{}
 	}
@@ -272,7 +277,7 @@ func (e *Engine) queueDispatchAllowed(msg *Message, session *Session, sm *Sessio
 	if receipt == nil {
 		return true
 	}
-	if session.ownsTurn(gen) && sm.ActiveSessionID(msg.SessionKey) == session.ID && e.ctx.Err() == nil {
+	if !session.encryptedHistoryBlocked() && session.ownsTurn(gen) && sm.ActiveSessionID(msg.SessionKey) == session.ID && e.ctx.Err() == nil {
 		q := &e.queue
 		q.mu.Lock()
 		defer q.mu.Unlock()
@@ -415,7 +420,7 @@ func (e *Engine) tryQueueTurn(v queueItem) {
 		return
 	}
 	session := sm.FindByID(v.Conversation)
-	if session == nil || session.Busy() {
+	if session == nil || session.Busy() || session.encryptedHistoryBlocked() {
 		return
 	}
 	rc, err := p.QueueReplyContext(v.Session, v.Actor, v.Message)

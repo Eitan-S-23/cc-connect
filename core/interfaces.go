@@ -499,6 +499,18 @@ type SessionRecoveryProvider interface {
 	GetSessionRecoveryContext(ctx context.Context, sessionID string) (SessionRecoveryContext, error)
 }
 
+// EncryptedContentCleanupResult reports an in-place history repair, never a new thread.
+type EncryptedContentCleanupResult struct {
+	Removed    int
+	BackupPath string
+}
+
+// SessionEncryptedContentCleaner removes opaque reasoning after the owning runtime
+// has been closed. Implementations must back up first and preserve readable history.
+type SessionEncryptedContentCleaner interface {
+	CleanSessionEncryptedContent(ctx context.Context, sessionID string) (EncryptedContentCleanupResult, error)
+}
+
 // SessionWorkLog is a readable work-log snapshot exported for handoff:
 // visible messages, tool calls/results and native compaction summaries.
 type SessionWorkLog struct {

@@ -34,7 +34,7 @@ func NewManagedSkills(version string) *ManagedSkills {
 
 var bridgeSkills = []Skill{
 	{Name: "cc-connect", Description: "Send chat attachments and messages or schedule reminders and jobs in a CC Connect session.", Prompt: "Use cc-connect skills get cc-connect for the current chat tools."},
-	{Name: "cc-connect-relay", Description: "Delegate to bound agents, coordinate workers, supervise questions, queue follow-ups and recover CC Connect tasks.", Prompt: "Use cc-connect skills get relay, then --reference delegation, worker, permissions, queue or recovery as needed."},
+	{Name: "cc-connect-relay", Description: "Delegate to bound agents, coordinate workers, supervise questions, queue follow-ups and recover CC Connect tasks.", Prompt: "Use cc-connect skills get relay, then --reference delegation, worker, permissions, queue or recovery as needed. Claude currently supports only --limit full (inherited native permissions), not --limit readonly or --limit workspace. Check capabilities and existing authorization first. Full does not expand the authorized task scope; never silently broaden after rejection."},
 }
 
 func bridgeSkillBody(s Skill) string {

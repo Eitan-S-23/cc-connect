@@ -663,6 +663,8 @@ type interactiveState struct {
 	platform                 Platform
 	replyCtx                 any
 	currentMessageID         string
+	ccSessionKey             string
+	encryptedQueueHeld       bool
 	lastRecallProbeMessageID string
 	lastRecallProbeAt        time.Time
 	recallProbeInFlight      bool
@@ -1409,15 +1411,16 @@ func (e *Engine) SetAdminFrom(adminFrom string) {
 
 // privilegedCommands are commands that require admin_from authorization.
 var privilegedCommands = map[string]bool{
-	"handoff": true,
-	"shell":   true,
-	"show":    true,
-	"dir":     true,
-	"restart": true,
-	"upgrade": true,
-	"web":     true,
-	"diff":    true,
-	"project": true,
+	"clean-encrypted": true,
+	"handoff":         true,
+	"shell":           true,
+	"show":            true,
+	"dir":             true,
+	"restart":         true,
+	"upgrade":         true,
+	"web":             true,
+	"diff":            true,
+	"project":         true,
 }
 
 // isPrivilegedCommandInvocation extends the privilegedCommands map to
@@ -3429,6 +3432,13 @@ func (e *Engine) handleMessage(p Platform, msg *Message) {
 	session := sessions.GetOrCreateActive(msg.SessionKey)
 	sessions.UpdateUserMeta(msg.SessionKey, msg.UserName, msg.ChatName)
 	managed := supportsSessionQueue(p, msg)
+	if session.encryptedHistoryBlocked() {
+		if msg.FromHeartbeat || msg.schedule != nil || msg.relayTurn != nil || msg.relaySetup != nil || msg.relayFollowup != nil {
+			return
+		}
+		e.enqueueEncryptedBlockedMessage(p, msg, session, agent, interactiveKey, managed)
+		return
+	}
 	if managed && e.queue.hasReady(interactiveKey, session.ID) {
 		e.enqueueSessionMessage(p, msg, session, agent, interactiveKey)
 		return
@@ -3665,7 +3675,7 @@ func (e *Engine) queueMessageForBusySession(p Platform, msg *Message, interactiv
 
 	// Allow queueing when agentSession is nil (session is starting up,
 	// issue #565). Only reject if the session was established and died.
-	if state.agentSession != nil && !state.agentSession.Alive() {
+	if state.agentSession != nil && !state.agentSession.Alive() && !state.encryptedQueueHeld {
 		return false
 	}
 
@@ -3728,7 +3738,11 @@ func (e *Engine) queueMessageForBusySession(p Platform, msg *Message, interactiv
 		"user", msg.UserName,
 		"queue_depth", queueDepth,
 	)
-	e.reply(p, msg.ReplyCtx, e.i18n.T(MsgMessageQueued))
+	if state.encryptedQueueHeld {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgEncryptedQueuePaused))
+	} else {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgMessageQueued))
+	}
 	return true
 }
 
@@ -4283,6 +4297,10 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 		}
 		return
 	}
+	if session.encryptedHistoryBlocked() {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgEncryptedQueuePaused))
+		return
+	}
 
 	turnStart := time.Now()
 
@@ -4321,6 +4339,10 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 	}
 	state.platform = p
 	state.replyCtx = msg.ReplyCtx
+	state.ccSessionKey = ccSessionKey
+	if state.ccSessionKey == "" {
+		state.ccSessionKey = interactiveKey
+	}
 	state.currentMessageID = msg.MessageID
 	state.currentUserID = msg.UserID
 	state.currentUserName = msg.UserName
@@ -4649,7 +4671,7 @@ func (e *Engine) getOrCreateInteractiveStateWith(sessionKey string, p Platform, 
 	return e.getOrCreateInteractiveStateWithPolicy(sessionKey, p, replyCtx, session, sessions, agentOverride, ccSessionKey, false)
 }
 
-func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Platform, replyCtx any, session *Session, sessions *SessionManager, agentOverride Agent, ccSessionKey string, preserveConversation bool) *interactiveState {
+func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Platform, replyCtx any, session *Session, sessions *SessionManager, agentOverride Agent, ccSessionKey string, preserveConversation bool, reuse ...*interactiveState) *interactiveState {
 	// /stop removes the state from the map immediately but tears the process
 	// down in the background. Wait that teardown out *before* taking the lock:
 	// spawning now would start a second process on the same agent session ID
@@ -4660,6 +4682,13 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 	defer e.interactiveMu.Unlock()
 
 	state, ok := e.interactiveStates[sessionKey]
+	var reusable *interactiveState
+	if len(reuse) > 0 {
+		reusable = reuse[0]
+		if reusable == nil || state != reusable || reusable.isStopped() {
+			return &interactiveState{platform: p, replyCtx: replyCtx, startError: ErrSessionResumeUnsafe}
+		}
+	}
 	if ok && state.agentSession != nil && state.agentSession.Alive() {
 		// Verify the running agent session matches the current active session.
 		// After /new or /switch the active session changes, but the old agent
@@ -4700,6 +4729,13 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 		agent = agentOverride
 	}
 	failResume := func(reason MsgKey) *interactiveState {
+		if reusable != nil {
+			reusable.mu.Lock()
+			reusable.startError = errors.New(e.i18n.T(reason))
+			reusable.eventsNeedResync = true
+			reusable.mu.Unlock()
+			return reusable
+		}
 		failed := &interactiveState{platform: p, replyCtx: replyCtx, agent: agent, eventsNeedResync: true, busySession: session, startError: errors.New(e.i18n.T(reason))}
 		adoptPendingFromPlaceholder(e.interactiveStates[sessionKey], failed)
 		e.interactiveStates[sessionKey] = failed
@@ -4862,6 +4898,10 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 	}
 
 	if newID := agentSession.CurrentSessionID(); newID != "" {
+		if reusable != nil && newID != startSessionID {
+			e.closeAgentSessionWithTimeout(sessionKey, agentSession, p, replyCtx)
+			return failResume("resume_backend_failed")
+		}
 		// Track the latest session ID Claude reports. Each --resume forks a new
 		// session_id, so the stored ID must follow the live process or a later
 		// resume (after /stop or /model) would target a stale node and lose
@@ -4887,6 +4927,15 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 		replyCtx:         replyCtx,
 		agent:            agent,
 		eventsNeedResync: true,
+	}
+	if reusable != nil {
+		reusable.mu.Lock()
+		reusable.agentSession = agentSession
+		reusable.startError = nil
+		reusable.agent = agent
+		reusable.eventsNeedResync = true
+		reusable.mu.Unlock()
+		newState = reusable
 	}
 	adoptPendingFromPlaceholder(e.interactiveStates[sessionKey], newState)
 	state = newState
@@ -5937,6 +5986,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				pendingSend = nil
 				if err != nil {
 					attention.failure = MsgAttentionSendFailed
+					encryptedHeld := e.holdEncryptedQueueFailure(state, session, sessions, sessionKey, err, retry)
 					slog.Error("failed to send prompt", "error", err, "session_key", sessionKey)
 					state.mu.Lock()
 					state.eventsNeedResync = true
@@ -5946,10 +5996,10 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 						stopTyping()
 						stopTyping = nil
 					}
-					if retry == nil || state.agentSession == nil || !state.agentSession.Alive() {
+					if !encryptedHeld && (retry == nil || state.agentSession == nil || !state.agentSession.Alive()) {
 						e.notifyDroppedQueuedMessages(state, err)
 					}
-					if state.agentSession == nil || !state.agentSession.Alive() {
+					if !encryptedHeld && (state.agentSession == nil || !state.agentSession.Alive()) {
 						e.cleanupInteractiveState(sessionKey, state)
 					}
 					state.mu.Lock()
@@ -7336,6 +7386,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			if state.agentSession != nil && !errors.Is(event.Error, context.Canceled) {
 				persistAgentSessionID(session, sessions, state.agentSession.CurrentSessionID(), e.agent.Name())
 			}
+			encryptedHeld := e.holdEncryptedQueueFailure(state, session, sessions, sessionKey, event.Error, retry)
 			finishRichFailure(event.OutputTokens)
 			if event.Error != nil {
 				errMsg := event.Error.Error()
@@ -7366,7 +7417,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			// Only drop queued messages if the agent session is dead.
 			// Some agents (e.g. Codex) emit EventError for per-turn failures
 			// while keeping the session alive for subsequent turns.
-			if state.agentSession == nil || !state.agentSession.Alive() {
+			if !encryptedHeld && (state.agentSession == nil || !state.agentSession.Alive()) {
 				e.notifyDroppedQueuedMessages(state, event.Error)
 			}
 			return event.Error
@@ -7519,6 +7570,11 @@ func (e *Engine) drainPendingMessages(state *interactiveState, session *Session,
 	idleReady := false
 	for {
 		state.mu.Lock()
+		if state.encryptedQueueHeld {
+			session.Unlock(lockGen)
+			state.mu.Unlock()
+			return true
+		}
 		if len(state.pendingMessages) == 0 && state.restartAfterTurn {
 			// A settings change was deferred while the turn ran. Its reply has
 			// been delivered, so restart the agent session now, while the
@@ -7635,6 +7691,7 @@ var builtinCommands = []struct {
 }{
 	{[]string{"new"}, "new"},
 	{[]string{"recover"}, "recover"},
+	{[]string{"clean-encrypted", "clean_encrypted"}, "clean-encrypted"},
 	{[]string{"handoff"}, "handoff"},
 	{[]string{"list", "sessions"}, "list"},
 	{[]string{"switch"}, "switch"},
@@ -7859,7 +7916,7 @@ func (e *Engine) handleCommand(p Platform, msg *Message, raw string) bool {
 			"project", e.name, "command", cmdID)
 	}
 	switch cmdID {
-	case "stop", "cancel", "new", "switch", "recover", "workspace", "delete", "btw", "shell":
+	case "stop", "cancel", "new", "switch", "recover", "clean-encrypted", "workspace", "delete", "btw", "shell":
 		e.cancelAutoRetry(msg.SessionKey)
 	case "dir":
 		if len(args) == 0 || !strings.EqualFold(args[0], "ls") {
@@ -7880,6 +7937,8 @@ func (e *Engine) handleCommand(p Platform, msg *Message, raw string) bool {
 		e.cmdNew(p, msg, args)
 	case "recover":
 		e.cmdRecover(p, msg, args)
+	case "clean-encrypted":
+		e.cmdCleanEncrypted(p, msg, args)
 	case "handoff":
 		e.cmdHandoff(p, msg, args)
 	case "list":
@@ -10703,6 +10762,7 @@ func helpCardGroups() []helpCardGroup {
 			items: []helpCardItem{
 				{command: "/new", action: "act:/new"},
 				{command: "/recover", action: "cmd:/recover"},
+				{command: "/clean-encrypted", action: "cmd:/clean-encrypted"},
 				{command: "/handoff", action: "cmd:/handoff"},
 				{command: "/cancel", action: "cmd:/cancel"},
 				{command: "/list", action: "nav:/list"},
