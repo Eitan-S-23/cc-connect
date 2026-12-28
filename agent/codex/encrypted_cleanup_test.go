@@ -249,7 +249,11 @@ func TestEncryptedCleanupDetectsChangedSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer root.Close()
+	t.Cleanup(func() {
+		if err := root.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	source, err := lockEncryptedCleanupFile(context.Background(), path)
 	if err != nil {
 		t.Fatal(err)
@@ -321,7 +325,11 @@ func TestEncryptedCleanupExternalFileHolder(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer file.Close()
+		t.Cleanup(func() {
+			if err := file.Close(); err != nil {
+				t.Error(err)
+			}
+		})
 		fmt.Println("holder-ready")
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		return
