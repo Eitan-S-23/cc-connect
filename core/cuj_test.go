@@ -189,6 +189,10 @@ func TestCUJ_Relay6_ExistingYOLOConsentAvoidsPerToolApprovals(t *testing.T) {
 	runSourceModeConsentJourney(t)
 }
 
+func TestCUJ_Relay7_ChildWakeAcceptsQueueToPSInOriginalChat(t *testing.T) {
+	runRelayPSWakeJourney(t)
+}
+
 func TestCUJ_Relay3_SteerRunningWorkerFromSourceTaskList(t *testing.T) {
 	f, worker, id := startSteerCardTask(t)
 	p := steerCardPlatform()

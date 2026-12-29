@@ -424,7 +424,7 @@ func TestSessionQueueSteerOnce(t *testing.T) {
 		if fail {
 			as.err = errors.New("uncertain")
 		}
-		e.interactiveStates[v.Key] = &interactiveState{currentMessageID: "active", currentUserID: v.Actor, agentSession: as}
+		e.interactiveStates[v.Key] = &interactiveState{currentMessageID: "active", currentUserID: v.Actor, agentSession: as, busySession: sess}
 		e.queue.items = []queueItem{v}
 		confirm, reason := e.queueSteer(v, []string{"ps"})
 		require.Empty(t, reason)
@@ -547,7 +547,7 @@ func TestSessionQueueSteerAttachmentsNative(t *testing.T) {
 	require.True(t, ok)
 	defer sess.Unlock(gen)
 	as := &queueAttachSteerSession{queueSteerSession: &queueSteerSession{cujAgentSession: newCUJAgentSession()}}
-	e.interactiveStates[v.Key] = &interactiveState{currentMessageID: "active", currentUserID: v.Actor, agentSession: as}
+	e.interactiveStates[v.Key] = &interactiveState{currentMessageID: "active", currentUserID: v.Actor, agentSession: as, busySession: sess}
 	e.queue.items = []queueItem{v}
 	confirm, reason := e.queueSteer(v, []string{"ps"})
 	require.Empty(t, reason)
@@ -577,7 +577,7 @@ func TestSessionQueueSteerAttachmentsFallbackSavesPaths(t *testing.T) {
 	require.True(t, ok)
 	defer sess.Unlock(gen)
 	as := &queueSteerSession{cujAgentSession: newCUJAgentSession()}
-	e.interactiveStates[v.Key] = &interactiveState{currentMessageID: "active", currentUserID: v.Actor, agentSession: as}
+	e.interactiveStates[v.Key] = &interactiveState{currentMessageID: "active", currentUserID: v.Actor, agentSession: as, busySession: sess}
 	e.queue.items = []queueItem{v}
 	confirm, reason := e.queueSteer(v, []string{"ps"})
 	require.Empty(t, reason)

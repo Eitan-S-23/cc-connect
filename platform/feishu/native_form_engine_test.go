@@ -17,6 +17,7 @@ type nativeFormFixture struct {
 	p      *interactivePlatform
 	engine *core.Engine
 	agent  *readinessRelayAgent
+	relay  *core.RelayManager
 	key    string
 }
 
@@ -70,7 +71,7 @@ func newNativeFormWorkers(t *testing.T, workers map[string]core.Agent, names ...
 		group := &sharedWSGroup{platforms: []*Platform{p.Platform}}
 		group.setLifecycle(true, nil)
 		t.Cleanup(func() { _ = e.Stop() })
-		fixtures = append(fixtures, &nativeFormFixture{p: p, engine: e, agent: agent, key: "feishu:chat-" + name + ":admin-" + name})
+		fixtures = append(fixtures, &nativeFormFixture{p: p, engine: e, agent: agent, relay: rm, key: "feishu:chat-" + name + ":admin-" + name})
 	}
 	rm.SetInstanceAdmins([]core.RelayInstanceAdmin{{Project: "a", Platform: "feishu", User: "admin-a"}})
 	fixtures[0].command(t, "/relay on")

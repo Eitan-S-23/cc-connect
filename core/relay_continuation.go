@@ -49,6 +49,9 @@ func (rm *RelayManager) pinRelaySource(r *relaytask.Route, req RelayRequest) {
 	if st != nil {
 		st.mu.Lock()
 		if st.busySession == s && s.Busy() {
+			if st.currentUserID == r.User {
+				r.MessageID = st.currentMessageID
+			}
 			r.Depth = st.relayDepth
 			if st.activeRelayTurn != nil && req.composeID == "" {
 				r.ParentID = st.activeRelayTurn.id
@@ -246,7 +249,7 @@ func (e *Engine) resumeRelayBatch(r relaytask.Route, group []relaytask.Task) {
 		s.UnlockWithoutUpdate(gen)
 		return
 	}
-	msg := &Message{Platform: r.Platform, SessionKey: r.Session, UserID: r.User, ReplyCtx: ctx, relayDepth: r.Depth + 1}
+	msg := &Message{Platform: r.Platform, SessionKey: r.Session, UserID: r.User, MessageID: r.MessageID, ReplyCtx: ctx, relayDepth: r.Depth + 1}
 	msg.relayFollowup = func(ready bool) string {
 		if !current() || !s.ownsTurn(gen) {
 			return ""

@@ -52,6 +52,16 @@ with an explicit error. Do not clear the ID or retry with a fresh conversation.
 An inbox that has never acquired an agent session may initialize its first one.
 Ordinary chat and explicitly isolated restricted tasks retain their own policy.
 
+Child dispatch snapshots the original user's message ID only from the current
+actor-owned native runtime. Keep this optional anchor in the source-side journal,
+never in a remote Request. Completion, question and idle-review wakes restore it
+without inventing a platform message or changing the source chat/conversation.
+Legacy tasks without an anchor remain steerable while their actor-owned native
+runtime matches the busy source Session. Queue-to-PS confirmation pins the lock
+generation and daemon start, rechecks runtime identity before delivery, and never
+consumes a rejected preview. Stop, session switch, permission/question waits and
+duplicate/stale confirmations retain their existing rejection behavior.
+
 Both typed `/new` and the new-session card close the old execution and select
 a separate empty session record. Preserve the old backend ID, history and
 Provider choice so listing and explicit switching still work after restart.

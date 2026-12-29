@@ -28,6 +28,15 @@ events, and assert actual target output before producing the final EventResult.
 - Delayed inbox delivery: new user turns are rejected without queueing; both
   successful and failed delivery leave the next normal turn free of stale input.
 - Legacy relay tests continue to pass with default off.
+- Parent wake/PS: drive original chat input, child dispatch, parent idle, child
+  completion, queued input and PS preview/confirmation through ReceiveMessage.
+  The supplement reaches the original native session once and replies stay in
+  the original chat. Exercise rendered Feishu callbacks, legacy missing message
+  IDs, original-message journal reload and private remote Request serialization.
+  Reject different actors/chats/runtimes, stop/new, blocked native states and
+  changed generations; keep direct /ps and encrypted-cleanup CUJs passing.
+  Completion and idle-review wakes both retain the original anchor. CI mutations
+  must prove anchor capture/restoration/persistence and legacy turn protection.
 - Source-consent lifecycle: existing verified YOLO covers create/write/read/delete
   without per-tool model reviews or fabricated human consent. Cover exact-chain
   inheritance through a default-mode middle agent and explicit parent Allow All.

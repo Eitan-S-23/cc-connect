@@ -384,21 +384,16 @@ func (e *Engine) queueSteer(v queueItem, args []string) (*Card, MsgKey) {
 		return nil, qStale
 	}
 	session := sm.FindByID(v.Conversation)
-	e.interactiveMu.Lock()
-	st := e.interactiveStates[v.Key]
-	e.interactiveMu.Unlock()
-	if st == nil || session == nil || !session.Busy() || sm.ActiveSessionID(v.Session) != v.Conversation {
+	if session == nil || !session.Busy() || sm.ActiveSessionID(v.Session) != v.Conversation {
 		return nil, MsgPsNoSession
 	}
 	session.mu.Lock()
 	gen := session.lockGen
 	session.mu.Unlock()
-	st.mu.Lock()
-	as := st.agentSession
-	target := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%d:%d", st.currentMessageID, gen, e.startedAt.UnixNano()))))[:16]
-	allowed := st.currentMessageID != "" && st.currentUserID == v.Actor && !st.stopped && !st.compacting && st.pending == nil && st.pendingUserInput == nil && st.activeRelayTurn == nil && !st.attentionStopRequested
-	st.mu.Unlock()
-	if !allowed || as == nil || !as.Alive() {
+	as, messageID, allowed := e.queueSteerRuntime(v, session)
+	// Legacy automatic wakes have no message ID; the lock generation still pins the turn.
+	target := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%d:%d", messageID, gen, e.startedAt.UnixNano()))))[:16]
+	if !allowed || as == nil || !as.Alive() || !session.ownsTurn(gen) {
 		return nil, MsgPsNoSession
 	}
 	if args[0] == "ps" {
@@ -415,7 +410,8 @@ func (e *Engine) queueSteer(v queueItem, args []string) (*Card, MsgKey) {
 		return nil, qStale
 	}
 	result, notice := queueFailed, MsgPsNoSession
-	if session.ownsTurn(gen) && sm.ActiveSessionID(v.Session) == v.Conversation && e.ctx.Err() == nil {
+	current, currentID, ready := e.queueSteerRuntime(v, session)
+	if ready && current == as && currentID == messageID && as.Alive() && session.ownsTurn(gen) && sm.ActiveSessionID(v.Session) == v.Conversation && e.ctx.Err() == nil {
 		workDir := v.WorkDir
 		if workDir == "" {
 			workDir = e.commandWorkDir(agent, v.message(nil))
@@ -432,6 +428,21 @@ func (e *Engine) queueSteer(v queueItem, args []string) (*Card, MsgKey) {
 		return nil, qWriteError
 	}
 	return e.queueCard(e.queue.view(v.queueScope), v.ID, "", notice), ""
+}
+
+func (e *Engine) queueSteerRuntime(v queueItem, session *Session) (AgentSession, string, bool) {
+	e.interactiveMu.Lock()
+	state := e.interactiveStates[v.Key]
+	e.interactiveMu.Unlock()
+	if state == nil {
+		return nil, "", false
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	allowed := state.busySession == session && v.Actor != "" && state.currentUserID == v.Actor &&
+		!state.stopped && !state.compacting && state.pending == nil && state.pendingUserInput == nil &&
+		state.activeRelayTurn == nil && !state.attentionStopRequested
+	return state.agentSession, state.currentMessageID, allowed
 }
 
 func steerInput(as AgentSession, text string) (bool, error) {

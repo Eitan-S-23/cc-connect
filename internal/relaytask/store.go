@@ -33,6 +33,7 @@ var (
 type Route struct {
 	Conversation string `json:"conversation,omitempty"`
 	Thread       string `json:"thread,omitempty"`
+	MessageID    string `json:"message_id,omitempty"` // Private original user-message anchor.
 	Activation   int64  `json:"activation,omitempty"`
 	WorkDir      string `json:"work_dir,omitempty"`
 	ParentID     string `json:"parent_id,omitempty"`

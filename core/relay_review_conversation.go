@@ -137,7 +137,7 @@ func (rm *RelayManager) deliverConversationReview(t *relaytask.Task, j *relayRev
 	if !ok {
 		return false, nil
 	}
-	msg := &Message{Platform: r.Platform, SessionKey: r.Session, UserID: r.User, ReplyCtx: reply, relayDepth: r.Depth + 1}
+	msg := &Message{Platform: r.Platform, SessionKey: r.Session, UserID: r.User, MessageID: r.MessageID, ReplyCtx: reply, relayDepth: r.Depth + 1}
 	msg.relayFollowup = func(ready bool) string {
 		fresh, _, err := rm.supervisor(t.TargetNode, j.request)
 		if !ready || err != nil || !s.ownsTurn(gen) || fresh.SourceRoute != r {
