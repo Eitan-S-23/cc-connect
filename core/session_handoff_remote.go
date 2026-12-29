@@ -158,7 +158,7 @@ func (h *sessionHandoff) deliverRemoteResult(rm *RelayManager, parent context.Co
 	}
 	committed := false
 	defer func() {
-		if !committed && !(keepUnknown && state == handoffUnknown) {
+		if !committed && (!keepUnknown || state != handoffUnknown) {
 			rm.mu.Lock()
 			delete(rm.outgoingHandoffs, header.ID)
 			rm.mu.Unlock()
@@ -547,9 +547,10 @@ func (rm *RelayManager) pollHandoffs() {
 		checked++
 		var reply remoteHandoffReply
 		if rm.peers.Call(ctx, h.outbound.Node, "handoff_status", relayHandoffWire{remoteHandoffHeader: out.header}, &reply) == nil {
-			if reply.State == "accepted" {
+			switch reply.State {
+			case "accepted":
 				rm.recordRemoteHandoffAccepted(out)
-			} else if reply.State == "ready" {
+			case "ready":
 				rm.mu.Lock()
 				if rm.outgoingHandoffs[out.header.ID] == out {
 					out.ready = true
