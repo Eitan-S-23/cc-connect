@@ -80,7 +80,7 @@ func TestHandoffCardShowsSetupOrBoundTargets(t *testing.T) {
 func runSessionHandoffJourney(t *testing.T) {
 	f, source, prior := handoffFixture(t)
 	f.command(f.a, f.pa, "a-chat", "/handoff")
-	if !strings.Contains(strings.Join(f.pa.getSent(), " "), "Available projects: b") {
+	if !strings.Contains(strings.Join(f.pa.getSent(), " "), "1. [ ] b") {
 		t.Fatal("missing bound target")
 	}
 	f.a.sessions.NewSession(handoffSourceKey, "fresh").AddHistory("user", "UNRELATED")

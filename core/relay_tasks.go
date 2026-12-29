@@ -86,6 +86,7 @@ func (rm *RelayManager) Close() error {
 	stopped := rm.taskStopped
 	rm.tasksMu.Unlock()
 	<-stopped
+	rm.handoffWorkers.Wait()
 	rm.reviews.close()
 	rm.peersMu.Lock()
 	peers := rm.peers

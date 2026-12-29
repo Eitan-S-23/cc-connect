@@ -118,6 +118,7 @@ jobs:
           test -z "$(gofmt -l core/recovery_history*.go core/retry_support*.go core/session_recovery*.go cmd/cc-connect/retry_contract_test.go agent/tmux/recovery_retry_test.go agent/*/session.go)"
           test -z "$(gofmt -l agent/antigravity/*.go core/engine_test.go core/shell_workdir_test.go)"
           test -z "$(gofmt -l platform/feishu/lifecycle_test.go platform/feishu/relay_readiness_test.go)"
+          test -z "$(gofmt -l core/session_handoff*.go core/native_form.go platform/feishu/card_form.go platform/feishu/private_chat.go platform/feishu/handoff_form_test.go platform/feishu/codex_reasoning_test.go)"
 
       - name: Require tmux for real recovery window tests
         run: |
@@ -138,6 +139,9 @@ jobs:
 
       - name: Run focused handoff and caption race regressions
         run: bash .github/ci-command.sh handoff-focused go test -json -race -tags 'goolm,no_web' -count=1 -timeout 3m ./core ./internal/relaypeer -run 'TestRemoteHandoff|TestHandoff|TestSessionHandoff|TestSessionQueueSaveCaption|TestCUJ_Handoff'
+
+      - name: Prove handoff multi-selection, mobile rows and same-chat callbacks
+        run: bash .github/ci-command.sh handoff-multiselect-regressions node .github/handoff-multiselect-regression.cjs
 
       - name: Prove encrypted cleanup, queue barriers and callback authorization
         run: bash .github/ci-command.sh encrypted-regressions node .github/encrypted-cleanup-regression.cjs

@@ -63,6 +63,8 @@ type RelayManager struct {
 	visibility            string
 	live                  relayLiveState
 	handoffs              map[string]*sessionHandoff        // pending local invitations, protected by mu
+	handoffDrafts         map[string]*handoffDraft          // chat-scoped pickers and batch receipts, protected by mu
+	handoffWorkers        sync.WaitGroup                    // registered under tasksMu before shutdown
 	handoffTransfers      map[string]*remoteHandoffTransfer // bounded incoming snapshots, protected by mu
 	outgoingHandoffs      map[string]*outgoingHandoff       // source-side authorization and receipts, protected by mu
 	livePath              string

@@ -940,7 +940,8 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 		userID = event.Event.Operator.OpenID
 	}
 	relayCard := actionVal == "cmd:/relay" || strings.HasPrefix(actionVal, "cmd:/relay ") || actionVal == "cmd:/bind" || strings.HasPrefix(actionVal, "cmd:/bind ")
-	providerTransfer := relayCard || isProviderTransferCardCommand(actionVal) || isProviderNewCardCommand(actionVal) || strings.HasPrefix(actionVal, "cmd:/provider manage") || strings.HasPrefix(actionVal, "cmd:/upgrade auth") || actionVal == "cmd:/project" || strings.HasPrefix(actionVal, "cmd:/project ")
+	handoffCard := actionVal == "cmd:/handoff" || strings.HasPrefix(actionVal, "cmd:/handoff ")
+	providerTransfer := handoffCard || relayCard || isProviderTransferCardCommand(actionVal) || isProviderNewCardCommand(actionVal) || strings.HasPrefix(actionVal, "cmd:/provider manage") || strings.HasPrefix(actionVal, "cmd:/upgrade auth") || actionVal == "cmd:/project" || strings.HasPrefix(actionVal, "cmd:/project ")
 	queueCard := actionVal == "cmd:/queue" || strings.HasPrefix(actionVal, "cmd:/queue ")
 	encryptedCleanup := strings.HasPrefix(actionVal, "cmd:") && core.IsEncryptedCleanupCommand(strings.TrimPrefix(actionVal, "cmd:"))
 	requiresActor := encryptedCleanup || queueCard || actionVal == "act:/stop" || providerTransfer || strings.HasPrefix(actionVal, "act:/sum ") || strings.HasPrefix(actionVal, "act:/notify") || strings.HasPrefix(actionVal, "nav:/notify") || strings.HasPrefix(actionVal, "cmd:/notify ") ||
@@ -982,7 +983,7 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 	if core.IsNativeFormCommand(strings.TrimPrefix(actionVal, "cmd:")) {
 		return p.onCardFormSubmit(event, actionVal, sessionKey, userID, chatID, messageID)
 	}
-	if relayCard || strings.HasPrefix(actionVal, "cmd:/provider manage") || strings.HasPrefix(actionVal, "cmd:/upgrade auth") || actionVal == "cmd:/project" || strings.HasPrefix(actionVal, "cmd:/project ") {
+	if relayCard || strings.HasPrefix(actionVal, "cmd:/handoff ") || strings.HasPrefix(actionVal, "cmd:/provider manage") || strings.HasPrefix(actionVal, "cmd:/upgrade auth") || actionVal == "cmd:/project" || strings.HasPrefix(actionVal, "cmd:/project ") {
 		return p.onCardFormSubmit(event, actionVal, sessionKey, userID, chatID, messageID)
 	}
 

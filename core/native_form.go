@@ -24,6 +24,9 @@ var nativeFormMessages = map[MsgKey]map[Language]string{
 // IsNativeFormCommand is shared by adapters and the engine. Form fields must
 // never fall through to ordinary conversation, hooks or agent prompts.
 func IsNativeFormCommand(command string) bool {
+	if isHandoffPickerCommand(command) {
+		return true
+	}
 	if command == "/queue" || strings.HasPrefix(command, "/queue ") {
 		return true
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"log/slog"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -28,6 +27,8 @@ type sessionHandoff struct {
 	expires  time.Time
 	outbound *remoteBinding
 	remote   *remoteHandoffTransfer
+	sendID   string
+	accepted bool // local acceptance, protected by RelayManager.mu
 }
 
 func (h *sessionHandoff) linkedLocked(rm *RelayManager) bool {
@@ -147,24 +148,20 @@ func (e *Engine) cmdHandoff(p Platform, msg *Message, args []string) {
 		return
 	}
 	actor := relayInbox{p.Name(), msg.SessionKey, msg.UserID}
-	if len(args) == 0 || len(args) > 2 || (args[0] == "accept" && len(args) != 2) {
-		var targets []string
-		rm.mu.RLock()
-		for name, link := range rm.live.Links[relaySourceKey(e.name, msg.SessionKey)] {
-			h := sessionHandoff{from: e, to: rm.engines[name], link: link}
-			if link.Source == actor && h.allowedLocked(rm) {
-				targets = append(targets, name)
-			}
-		}
-		rm.mu.RUnlock()
-		targets = append(targets, rm.remoteHandoffTargets(e, actor)...)
-		sort.Strings(targets)
-		e.replyWithCard(p, msg.ReplyCtx, e.handoffCard(p, targets))
-		return
-	}
 	agent, sm, key, workspace, err := e.commandContextWithWorkspace(p, msg)
 	if err != nil || (e.multiWorkspace && workspace == "") {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgHandoffUnavailable))
+		return
+	}
+	if len(args) == 0 {
+		e.openHandoffPicker(p, msg, agent, sm)
+		return
+	}
+	if e.handleHandoffPicker(p, msg, args, agent, sm) {
+		return
+	}
+	if len(args) > 2 || (args[0] == "accept" && len(args) != 2) {
+		e.openHandoffPicker(p, msg, agent, sm)
 		return
 	}
 	var notice string
@@ -299,28 +296,37 @@ func (h *sessionHandoff) deliver(rm *RelayManager) string {
 	if h.outbound != nil {
 		return h.deliverRemote(rm)
 	}
+	notice, _ := h.deliverLocal(rm, h.to.ctx, false)
+	return notice
+}
+
+func (h *sessionHandoff) deliverLocal(rm *RelayManager, ctx context.Context, keepUnknown bool) (string, handoffDeliveryState) {
 	denied := h.from.i18n.T(MsgHandoffUnavailable)
+	if ctx.Err() != nil {
+		return denied, handoffFailed
+	}
 	p := h.to.platformForName(h.link.Target.Platform)
 	rc, ok := p.(ReplyContextReconstructor)
 	if !ok {
-		return denied
+		return denied, handoffFailed
 	}
 	h.to.platformLifecycleMu.Lock()
 	ready := h.to.platformReady[p] && !h.to.stopping
 	h.to.platformLifecycleMu.Unlock()
 	if !ready {
-		return denied
+		return denied, handoffFailed
 	}
 	replyCtx, err := rc.ReconstructReplyCtx(h.link.Target.SessionKey)
 	if err != nil {
-		return denied
+		return denied, handoffFailed
 	}
 	code := rand.Text()
+	h.sendID = code
 	h.expires = time.Now().Add(handoffTTL)
 	rm.mu.Lock()
 	if !h.allowedLocked(rm) {
 		rm.mu.Unlock()
-		return denied
+		return denied, handoffFailed
 	}
 	if rm.handoffs == nil {
 		rm.handoffs = make(map[string]*sessionHandoff)
@@ -340,23 +346,36 @@ func (h *sessionHandoff) deliver(rm *RelayManager) string {
 	// 支持卡片的平台发送带“同意交接”按钮的交互卡片，点击后以按钮命令触发
 	// 一次性 accept；不支持卡片的平台仍回退到纯文本确认命令。
 	var sendErr error
+	attempted := false
 	if sender, ok := p.(CardSender); ok {
 		if waitErr := h.to.waitOutgoing(p); waitErr != nil {
 			slog.Warn("handoff invite: outgoing rate limit", "platform", p.Name(), "error", waitErr)
 			sendErr = waitErr
-		} else if err := sender.SendCard(h.to.ctx, replyCtx, h.to.renderCardForPlatform(p, h.to.handoffInviteCard(h.from.name, code))); err != nil {
-			slog.Error("handoff invite card send failed", "platform", p.Name(), "error", err)
-			sendErr = err
+		} else if ctx.Err() != nil {
+			sendErr = ctx.Err()
+		} else {
+			attempted = true
+			sendErr = sender.SendCard(ctx, replyCtx, h.to.renderCardForPlatform(p, h.to.handoffInviteCard(h.from.name, code)))
+			if sendErr != nil {
+				slog.Error("handoff invite card send failed", "platform", p.Name(), "error", sendErr)
+			}
 		}
 	} else {
+		attempted = true
 		sendErr = h.to.sendWithError(p, replyCtx, h.to.i18n.Tf(MsgHandoffInvite, h.from.name, code))
 	}
 	if sendErr != nil {
+		// A platform error after sending can hide a visible invitation. Batches
+		// retain its one-time code instead of offering a duplicate on retry.
+		if keepUnknown && attempted {
+			time.AfterFunc(time.Until(h.expires), forget)
+			return denied, handoffUnknown
+		}
 		forget()
-		return denied
+		return denied, handoffFailed
 	}
 	time.AfterFunc(time.Until(h.expires), forget)
-	return h.from.i18n.Tf(MsgHandoffSent, h.to.name)
+	return h.from.i18n.Tf(MsgHandoffSent, h.to.name), handoffSent
 }
 
 func (e *Engine) acceptHandoff(actor relayInbox, code string, agent Agent, sm *SessionManager, key string) string {
@@ -403,6 +422,9 @@ func (e *Engine) acceptHandoff(actor relayInbox, code string, agent Agent, sm *S
 	if replacement == nil {
 		return denied
 	}
+	rm.mu.Lock()
+	h.accepted = true
+	rm.mu.Unlock()
 	replacement.mu.Lock()
 	replacementGen := replacement.lockGen
 	replacement.mu.Unlock()

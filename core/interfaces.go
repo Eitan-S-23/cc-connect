@@ -368,6 +368,12 @@ type CardFormSender interface {
 	SupportsCardForms() bool
 }
 
+// CardFormReplyDetacher preserves the original route for results arriving after
+// a native form callback has already returned its immediate response.
+type CardFormReplyDetacher interface {
+	DetachCardFormReply(replyCtx any) any
+}
+
 // CardLocalizer lets a platform translate callback feedback at delivery time,
 // even for cards created before the project changed its language.
 type CardLocalizer interface {

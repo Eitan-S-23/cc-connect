@@ -95,6 +95,62 @@ func runRemoteHandoffJourney(t *testing.T) {
 
 func TestRemoteHandoffJourney(t *testing.T) { runRemoteHandoffJourney(t) }
 
+func TestHandoffBatchLostRemoteCommitDoesNotResend(t *testing.T) {
+	left, right, card, source, prior := remoteHandoffFixture(t)
+	started, release := make(chan struct{}), make(chan struct{})
+	var startOnce, releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+	card.beforeSend = func(context.Context) error {
+		startOnce.Do(func() { close(started) })
+		<-release
+		return nil
+	}
+	owner := relayInbox{"test", handoffTargetKey, "admin"}
+	_, binding, ok := left.rm.findRemoteBinding(left.b.name, handoffTargetKey, "b@right")
+	require.True(t, ok)
+	ref := recordedSessionID(source)
+	h := &sessionHandoff{from: left.b, store: left.b.sessions, source: source, ref: ref, outbound: &binding,
+		link: relayLiveLink{Source: owner}, history: handoffHistory(context.Background(), source, ref, left.b.agent)}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	result := make(chan handoffDeliveryState, 1)
+	go func() {
+		_, state := h.deliverRemoteResult(left.rm, ctx, true)
+		result <- state
+	}()
+	select {
+	case <-started:
+		cancel()
+	case <-time.After(3 * time.Second):
+		t.Fatal("remote commit did not reach invitation delivery")
+	}
+	state := <-result
+	unblock()
+	require.Equal(t, handoffUnknown, state)
+	liveWait(t, func() bool { return len(card.inviteCards()) == 1 })
+	require.Equal(t, prior, right.b.sessions.GetOrCreateActive(handoffTargetKey))
+	left.rm.mu.RLock()
+	out := left.rm.outgoingHandoffs[h.sendID]
+	left.rm.mu.RUnlock()
+	require.NotNil(t, out, "lost reply must retain the original transfer identity")
+	d := &handoffDraft{id: "uncertain", engine: left.b, owner: owner, store: left.b.sessions, source: source, ref: ref,
+		submitted: true, created: time.Now(), results: []handoffOutcome{{target: handoffTarget{name: "b@right", remote: &binding}, state: handoffUnknown, handoff: h}}}
+	d.mu.Lock()
+	left.b.retryHandoffBatch(left.pb, &Message{ReplyCtx: liveTestContext{handoffTargetKey, true}}, d, left.b.sessions)
+	require.Len(t, card.inviteCards(), 1, "uncertain target was resent")
+	left.rm.pollHandoffs()
+	d.mu.Lock()
+	report := left.b.handoffReportCard(d, 0)
+	reconciled := d.results[0].state
+	d.mu.Unlock()
+	require.Equal(t, handoffSent, reconciled, report.RenderText())
+	require.Len(t, card.inviteCards(), 1)
+	remoteHandoffCommand(right, card, strings.TrimPrefix(handoffAcceptAction(t, card.inviteCards()[0]), "cmd:"))
+	require.NotEqual(t, prior, right.b.sessions.GetOrCreateActive(handoffTargetKey))
+	require.Zero(t, right.agent.starts.Load())
+}
+
 func TestRemoteHandoffLargeSnapshotAndConcurrentConsent(t *testing.T) {
 	left, right, card, source, prior := remoteHandoffFixture(t)
 	source.AddHistory("assistant", "LARGE_START:"+strings.Repeat("x", 100<<10)+":LARGE_END")

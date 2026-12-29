@@ -278,6 +278,32 @@ const (
 	MsgHandoffRemoteOffline      MsgKey = "handoff_remote_offline"
 	MsgHandoffRemoteTimeout      MsgKey = "handoff_remote_timeout"
 	MsgHandoffAccepted           MsgKey = "handoff_accepted"
+	MsgHandoffSource             MsgKey = "handoff_source"
+	MsgHandoffPickerHelp         MsgKey = "handoff_picker_help"
+	MsgHandoffPickerPage         MsgKey = "handoff_picker_page"
+	MsgHandoffTargets            MsgKey = "handoff_targets"
+	MsgHandoffFilter             MsgKey = "handoff_filter"
+	MsgHandoffSend               MsgKey = "handoff_send"
+	MsgHandoffClear              MsgKey = "handoff_clear"
+	MsgHandoffRefresh            MsgKey = "handoff_refresh"
+	MsgHandoffCancel             MsgKey = "handoff_cancel"
+	MsgHandoffPrevious           MsgKey = "handoff_previous"
+	MsgHandoffNext               MsgKey = "handoff_next"
+	MsgHandoffTextControls       MsgKey = "handoff_text_controls"
+	MsgHandoffPickerStale        MsgKey = "handoff_picker_stale"
+	MsgHandoffCancelled          MsgKey = "handoff_cancelled"
+	MsgHandoffChooseTargets      MsgKey = "handoff_choose_targets"
+	MsgHandoffNoFailed           MsgKey = "handoff_no_failed"
+	MsgHandoffUnknownHelp        MsgKey = "handoff_unknown_help"
+	MsgHandoffReport             MsgKey = "handoff_report"
+	MsgHandoffBatchSummary       MsgKey = "handoff_batch_summary"
+	MsgHandoffPendingState       MsgKey = "handoff_pending_state"
+	MsgHandoffSentState          MsgKey = "handoff_sent_state"
+	MsgHandoffFailedState        MsgKey = "handoff_failed_state"
+	MsgHandoffUnknownState       MsgKey = "handoff_unknown_state"
+	MsgHandoffSummary            MsgKey = "handoff_summary"
+	MsgHandoffDetails            MsgKey = "handoff_details"
+	MsgHandoffRetry              MsgKey = "handoff_retry"
 	MsgRecoveryTitle             MsgKey = "recovery_title"
 	MsgRecoveryDescription       MsgKey = "recover"
 	MsgRecoveryOffer             MsgKey = "recovery_offer"
@@ -1556,6 +1582,96 @@ var messages = map[MsgKey]map[Language]string{
 		LangTraditionalChinese: "同意交接",
 		LangJapanese:           "引き継ぎを承認",
 		LangSpanish:            "Aceptar transferencia",
+	},
+	MsgHandoffSource: {
+		LangEnglish: "Source session: %s", LangChinese: "来源会话：%s", LangTraditionalChinese: "來源會話：%s", LangJapanese: "送信元セッション：%s", LangSpanish: "Sesión de origen: %s",
+	},
+	MsgHandoffPickerHelp: {
+		LangEnglish:            "Choose linked projects and send invitations. One readable snapshot is shared; each recipient must accept separately. No task runs automatically and the source conversation is unchanged.",
+		LangChinese:            "选择已绑定的目标并发送邀请。同一份可读上下文快照分别交接，各接收方需单独同意；不会自动执行任务，原会话保持不变。",
+		LangTraditionalChinese: "選擇已綁定的目標並傳送邀請。同一份可讀上下文快照分別交接，各接收方需單獨同意；不會自動執行工作，原會話保持不變。",
+		LangJapanese:           "連携済みの宛先を選んで招待します。同じ読める履歴を共有し、各受信者が個別に承認します。タスクは自動実行せず、元の会話は変更しません。",
+		LangSpanish:            "Selecciona proyectos vinculados y envía invitaciones. Se comparte una instantánea legible; cada destinatario debe aceptar. No se ejecuta ninguna tarea automáticamente ni cambia la conversación original.",
+	},
+	MsgHandoffPickerPage: {
+		LangEnglish: "Page %d/%d; selected %d (maximum %d)", LangChinese: "第 %d/%d 页，已选 %d 个（最多 %d 个）", LangTraditionalChinese: "第 %d/%d 頁，已選 %d 個（最多 %d 個）", LangJapanese: "%d/%d ページ、%d 件選択（最大 %d 件）", LangSpanish: "Página %d/%d; seleccionados %d (máximo %d)",
+	},
+	MsgHandoffTargets: {
+		LangEnglish: "Target projects (multiple)", LangChinese: "选择目标（可多选）", LangTraditionalChinese: "選擇目標（可多選）", LangJapanese: "宛先（複数選択）", LangSpanish: "Proyectos de destino (varios)",
+	},
+	MsgHandoffFilter: {
+		LangEnglish: "Search targets; apply with Refresh", LangChinese: "搜索目标，点击刷新应用", LangTraditionalChinese: "搜尋目標，點擊重新整理套用", LangJapanese: "宛先を検索（更新で適用）", LangSpanish: "Buscar destinos; aplicar con Actualizar",
+	},
+	MsgHandoffSend: {
+		LangEnglish: "Send handoff invitations", LangChinese: "发送交接邀请", LangTraditionalChinese: "傳送交接邀請", LangJapanese: "引き継ぎ招待を送信", LangSpanish: "Enviar invitaciones",
+	},
+	MsgHandoffClear: {
+		LangEnglish: "Clear selection", LangChinese: "清空选择", LangTraditionalChinese: "清空選擇", LangJapanese: "選択を解除", LangSpanish: "Limpiar selección",
+	},
+	MsgHandoffRefresh: {
+		LangEnglish: "Refresh targets / receipt", LangChinese: "刷新目标／回执", LangTraditionalChinese: "重新整理目標／回執", LangJapanese: "宛先／結果を更新", LangSpanish: "Actualizar destinos / resultado",
+	},
+	MsgHandoffCancel: {
+		LangEnglish: "Cancel", LangChinese: "取消", LangTraditionalChinese: "取消", LangJapanese: "キャンセル", LangSpanish: "Cancelar",
+	},
+	MsgHandoffPrevious: {
+		LangEnglish: "Previous page", LangChinese: "上一页", LangTraditionalChinese: "上一頁", LangJapanese: "前のページ", LangSpanish: "Página anterior",
+	},
+	MsgHandoffNext: {
+		LangEnglish: "Next page", LangChinese: "下一页", LangTraditionalChinese: "下一頁", LangJapanese: "次のページ", LangSpanish: "Página siguiente",
+	},
+	MsgHandoffTextControls: {
+		LangEnglish:            "Text controls: /handoff select toggle %s <number>; /handoff select send %s; /handoff select find %s <search text>. The single-target /handoff <project> command is unchanged.",
+		LangChinese:            "文字操作：/handoff select toggle %s <目标编号> 切换选择；/handoff select send %s 发送；/handoff select find %s <关键词> 搜索。原有 /handoff <项目名> 单目标命令仍可用。",
+		LangTraditionalChinese: "文字操作：/handoff select toggle %s <目標編號> 切換選擇；/handoff select send %s 傳送；/handoff select find %s <關鍵詞> 搜尋。原有 /handoff <專案名> 單目標命令仍可用。",
+		LangJapanese:           "文字操作：/handoff select toggle %s <番号>、/handoff select send %s、/handoff select find %s <検索語>。/handoff <宛先> も従来どおり使えます。",
+		LangSpanish:            "Controles: /handoff select toggle %s <número>; /handoff select send %s; /handoff select find %s <texto>. /handoff <proyecto> sigue disponible.",
+	},
+	MsgHandoffPickerStale: {
+		LangEnglish:            "This picker expired, changed, or belongs to another conversation. Reopen /handoff before sending.",
+		LangChinese:            "选择卡片已过期、来源会话已变化，或不属于当前聊天。请重新打开 /handoff 后再发送。",
+		LangTraditionalChinese: "選擇卡片已過期、來源會話已變化，或不屬於目前聊天。請重新開啟 /handoff 後再傳送。",
+		LangJapanese:           "選択画面が期限切れ、変更済み、または別の会話のものです。/handoff を開き直してください。",
+		LangSpanish:            "El selector caducó, cambió o pertenece a otra conversación. Abre /handoff de nuevo.",
+	},
+	MsgHandoffCancelled: {
+		LangEnglish: "Selection cancelled. No invitations were sent.", LangChinese: "已取消选择，没有发送邀请。", LangTraditionalChinese: "已取消選擇，沒有傳送邀請。", LangJapanese: "選択をキャンセルしました。招待は送信していません。", LangSpanish: "Selección cancelada. No se enviaron invitaciones.",
+	},
+	MsgHandoffChooseTargets: {
+		LangEnglish: "Select 1-100 target projects before sending.", LangChinese: "请先选择 1-100 个目标再发送。", LangTraditionalChinese: "請先選擇 1-100 個目標再傳送。", LangJapanese: "送信前に 1-100 件の宛先を選択してください。", LangSpanish: "Selecciona entre 1 y 100 destinos antes de enviar.",
+	},
+	MsgHandoffNoFailed: {
+		LangEnglish: "There are no confirmed failures to retry. Uncertain deliveries are never resent automatically.", LangChinese: "没有可重试的明确失败项；结果待确认的邀请不会自动重发。", LangTraditionalChinese: "沒有可重試的明確失敗項；結果待確認的邀請不會自動重傳。", LangJapanese: "再試行できる確定した失敗はありません。不明な送信は自動で再送しません。", LangSpanish: "No hay fallos confirmados para reintentar. No se reenvían resultados inciertos.",
+	},
+	MsgHandoffUnknownHelp: {
+		LangEnglish: "Delivery is not confirmed. Check the recipient or refresh this receipt; do not send another invitation while the outcome is uncertain.", LangChinese: "发送结果待确认。请查看接收方或刷新回执，结果不明时不要另发邀请。", LangTraditionalChinese: "傳送結果待確認。請查看接收方或重新整理回執，結果不明時不要另發邀請。", LangJapanese: "送信結果は未確認です。受信側を確認するか結果を更新し、結果が不明な間は再送しないでください。", LangSpanish: "Entrega sin confirmar. Revisa al destinatario o actualiza el resultado; no envíes otra invitación mientras sea incierto.",
+	},
+	MsgHandoffReport: {
+		LangEnglish: "Handoff results", LangChinese: "交接回执", LangTraditionalChinese: "交接回執", LangJapanese: "引き継ぎ結果", LangSpanish: "Resultados de transferencia",
+	},
+	MsgHandoffBatchSummary: {
+		LangEnglish: "Sent: %d; failed: %d; uncertain: %d; pending: %d", LangChinese: "已发送 %d；失败 %d；待确认 %d；待发送 %d", LangTraditionalChinese: "已傳送 %d；失敗 %d；待確認 %d；待傳送 %d", LangJapanese: "送信済み %d、失敗 %d、未確認 %d、待機 %d", LangSpanish: "Enviados: %d; fallidos: %d; inciertos: %d; pendientes: %d",
+	},
+	MsgHandoffPendingState: {
+		LangEnglish: "Pending", LangChinese: "待发送", LangTraditionalChinese: "待傳送", LangJapanese: "待機中", LangSpanish: "Pendiente",
+	},
+	MsgHandoffSentState: {
+		LangEnglish: "Invitation sent", LangChinese: "邀请已发送", LangTraditionalChinese: "邀請已傳送", LangJapanese: "招待を送信済み", LangSpanish: "Invitación enviada",
+	},
+	MsgHandoffFailedState: {
+		LangEnglish: "Confirmed failure", LangChinese: "明确失败", LangTraditionalChinese: "明確失敗", LangJapanese: "失敗を確認", LangSpanish: "Fallo confirmado",
+	},
+	MsgHandoffUnknownState: {
+		LangEnglish: "Delivery unconfirmed", LangChinese: "结果待确认", LangTraditionalChinese: "結果待確認", LangJapanese: "送信結果が未確認", LangSpanish: "Entrega sin confirmar",
+	},
+	MsgHandoffSummary: {
+		LangEnglish: "Back to summary", LangChinese: "返回汇总", LangTraditionalChinese: "返回彙總", LangJapanese: "概要に戻る", LangSpanish: "Volver al resumen",
+	},
+	MsgHandoffDetails: {
+		LangEnglish: "View delivery details", LangChinese: "查看发送明细", LangTraditionalChinese: "查看傳送明細", LangJapanese: "送信の詳細を表示", LangSpanish: "Ver detalles de entrega",
+	},
+	MsgHandoffRetry: {
+		LangEnglish: "Retry confirmed failures only", LangChinese: "仅重试失败项", LangTraditionalChinese: "僅重試失敗項", LangJapanese: "確定した失敗のみ再試行", LangSpanish: "Reintentar solo fallos confirmados",
 	},
 	MsgHandoffSent: {
 		LangEnglish:            "Invitation card sent to %s. Waiting for the recipient to accept (10 minutes). The source conversation is unchanged.",

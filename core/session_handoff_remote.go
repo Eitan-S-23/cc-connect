@@ -57,6 +57,7 @@ type outgoingHandoff struct {
 	header   remoteHandoffHeader
 	handoff  *sessionHandoff
 	accepted bool
+	ready    bool
 }
 
 func handoffWireID(id string) bool {
@@ -90,25 +91,6 @@ func (rm *RelayManager) remoteHandoffAllowed(e *Engine, actor relayInbox, expect
 	return ok && !peer.Paused && peer.Generation == expected.PeerGeneration
 }
 
-func (rm *RelayManager) remoteHandoffTargets(e *Engine, actor relayInbox) []string {
-	rm.peersMu.Lock()
-	peers := rm.peers
-	var bindings []remoteBinding
-	for _, binding := range rm.remote.Bindings[relaySourceKey(e.name, actor.SessionKey)] {
-		bindings = append(bindings, binding)
-	}
-	rm.peersMu.Unlock()
-	var targets []string
-	for _, binding := range bindings {
-		if rm.remoteHandoffAllowed(e, actor, binding) {
-			if peer, ok := peers.Peer(binding.Node); ok {
-				targets = append(targets, binding.Project+"@"+peer.Alias)
-			}
-		}
-	}
-	return targets
-}
-
 func remoteHandoffError(e *Engine, err error) string {
 	switch {
 	case errors.Is(err, relaypeer.ErrOffline), errors.Is(err, relaypeer.ErrDisconnected):
@@ -121,22 +103,28 @@ func remoteHandoffError(e *Engine, err error) string {
 }
 
 func (h *sessionHandoff) deliverRemote(rm *RelayManager) string {
+	notice, _ := h.deliverRemoteResult(rm, h.from.ctx, false)
+	return notice
+}
+
+func (h *sessionHandoff) deliverRemoteResult(rm *RelayManager, parent context.Context, keepUnknown bool) (notice string, state handoffDeliveryState) {
+	state = handoffFailed
 	b := *h.outbound
 	denied := h.from.i18n.T(MsgHandoffUnavailable)
 	if len(h.history.Text) == 0 || len(h.history.Text) > remoteHandoffMaxBytes || !rm.remoteHandoffAllowed(h.from, b.Source, b) {
-		return denied
+		return denied, state
 	}
-	ctx, cancel := rm.taskContext(h.from.ctx, 30*time.Second)
+	ctx, cancel := rm.taskContext(parent, 30*time.Second)
 	defer cancel()
 	var description remoteDescription
 	if err := rm.peers.Call(ctx, b.Node, "describe", relayWireRequest{Source: b.SourceProject, Target: b.Project}, &description); err != nil {
-		return remoteHandoffError(h.from, err)
+		return remoteHandoffError(h.from, err), state
 	}
 	if !description.Handoff {
-		return h.from.i18n.T(MsgHandoffRemoteUpgrade)
+		return h.from.i18n.T(MsgHandoffRemoteUpgrade), state
 	}
 	if description.Node != b.Node || description.Project != b.Project || description.Generation == "" || description.Inbox != b.Inbox || !rm.remoteHandoffAllowed(h.from, b.Source, b) {
-		return denied
+		return denied, state
 	}
 	sum := sha256.Sum256([]byte(h.history.Text))
 	h.expires = time.Now().Add(handoffTTL)
@@ -144,6 +132,7 @@ func (h *sessionHandoff) deliverRemote(rm *RelayManager) string {
 		Inbox: b.Inbox, PairGeneration: b.PeerGeneration, ReceiverGeneration: description.Generation, Bytes: len(h.history.Text), SHA256: hex.EncodeToString(sum[:]),
 		Expires: h.expires.UnixMilli(), ChatOnly: h.history.ChatOnly, Truncated: h.history.Truncated}
 	out := &outgoingHandoff{header: header, handoff: h}
+	h.sendID = header.ID
 	rm.mu.Lock()
 	if rm.outgoingHandoffs == nil {
 		rm.outgoingHandoffs = make(map[string]*outgoingHandoff)
@@ -160,7 +149,7 @@ func (h *sessionHandoff) deliverRemote(rm *RelayManager) string {
 	}
 	if len(rm.outgoingHandoffs) >= remoteHandoffLimit {
 		rm.mu.Unlock()
-		return denied
+		return denied, state
 	}
 	rm.outgoingHandoffs[header.ID] = out
 	rm.mu.Unlock()
@@ -169,7 +158,7 @@ func (h *sessionHandoff) deliverRemote(rm *RelayManager) string {
 	}
 	committed := false
 	defer func() {
-		if !committed {
+		if !committed && !(keepUnknown && state == handoffUnknown) {
 			rm.mu.Lock()
 			delete(rm.outgoingHandoffs, header.ID)
 			rm.mu.Unlock()
@@ -178,31 +167,37 @@ func (h *sessionHandoff) deliverRemote(rm *RelayManager) string {
 	}()
 	req := relayHandoffWire{remoteHandoffHeader: header}
 	if err := rm.peers.Call(ctx, b.Node, "handoff_begin", req, nil); err != nil {
-		return remoteHandoffError(h.from, err)
+		return remoteHandoffError(h.from, err), state
 	}
 	for offset := 0; offset < header.Bytes; offset += remoteHandoffChunk {
 		if !rm.outgoingHandoffCurrent(out) || !rm.remoteHandoffAllowed(h.from, b.Source, b) {
-			return denied
+			return denied, state
 		}
 		req.Offset = offset
 		req.Data = []byte(h.history.Text[offset:min(offset+remoteHandoffChunk, header.Bytes)])
 		if err := rm.peers.Call(ctx, b.Node, "handoff_chunk", req, nil); err != nil {
-			return remoteHandoffError(h.from, err)
+			return remoteHandoffError(h.from, err), state
 		}
 	}
 	if !rm.outgoingHandoffCurrent(out) || !rm.remoteHandoffAllowed(h.from, b.Source, b) {
-		return denied
+		return denied, state
 	}
 	req.Offset, req.Data = 0, nil
 	var reply remoteHandoffReply
+	// A lost commit reply can hide an already visible invitation. Retain the
+	// batch's transfer identity so status reconciliation cannot create a duplicate.
+	state = handoffUnknown
 	if err := rm.peers.Call(ctx, b.Node, "handoff_commit", req, &reply); err != nil {
-		return remoteHandoffError(h.from, err)
+		return remoteHandoffError(h.from, err), state
 	}
 	if reply.State != "ready" || reply.Code == "" {
-		return denied
+		return denied, state
 	}
 	committed = true
-	return h.from.i18n.Tf(MsgHandoffSent, b.Project+"@"+rm.peerDisplayName(b.Node))
+	rm.mu.Lock()
+	out.ready = true
+	rm.mu.Unlock()
+	return h.from.i18n.Tf(MsgHandoffSent, b.Project+"@"+rm.peerDisplayName(b.Node)), handoffSent
 }
 
 func (rm *RelayManager) abortRemoteHandoff(out *outgoingHandoff) {
@@ -551,8 +546,16 @@ func (rm *RelayManager) pollHandoffs() {
 		}
 		checked++
 		var reply remoteHandoffReply
-		if rm.peers.Call(ctx, h.outbound.Node, "handoff_status", relayHandoffWire{remoteHandoffHeader: out.header}, &reply) == nil && reply.State == "accepted" {
-			rm.recordRemoteHandoffAccepted(out)
+		if rm.peers.Call(ctx, h.outbound.Node, "handoff_status", relayHandoffWire{remoteHandoffHeader: out.header}, &reply) == nil {
+			if reply.State == "accepted" {
+				rm.recordRemoteHandoffAccepted(out)
+			} else if reply.State == "ready" {
+				rm.mu.Lock()
+				if rm.outgoingHandoffs[out.header.ID] == out {
+					out.ready = true
+				}
+				rm.mu.Unlock()
+			}
 		}
 	}
 }

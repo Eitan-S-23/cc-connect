@@ -3,6 +3,7 @@ package feishu
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/chenhg5/cc-connect/agent/codex"
@@ -43,7 +44,9 @@ func TestCodexReasoningNativeCardPreservesConversation(t *testing.T) {
 			e.GetSessions().Save()
 			card := nativeFormJSON(t, renderCardMap(p.cardNavHandler("nav:/reasoning", key), key))
 			option := nativeFormFind(card, func(item map[string]any) bool {
-				return item["value"] == "act:/reasoning 5"
+				text, _ := item["text"].(map[string]any)
+				value, _ := item["value"].(string)
+				return text["content"] == "high" && strings.HasPrefix(value, "act:/reasoning ")
 			})
 			if option == nil {
 				t.Fatal("rendered reasoning menu lacks high action")
