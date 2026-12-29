@@ -252,9 +252,10 @@ func TestRelaySourcePinsMessageIDOnlyForCurrentActorAndSession(t *testing.T) {
 			defer session.Unlock(gen)
 			state := &interactiveState{busySession: session, currentUserID: "admin", currentMessageID: "original-user-message"}
 			f.a.interactiveStates[req.SessionKey] = state
-			if name == "other-actor" {
+			switch name {
+			case "other-actor":
 				state.currentUserID = "different-admin"
-			} else if name == "other-session" {
+			case "other-session":
 				state.busySession = &Session{ID: session.ID}
 			}
 			route := relaytask.Route{Platform: "test", Session: req.SessionKey, User: "admin"}
