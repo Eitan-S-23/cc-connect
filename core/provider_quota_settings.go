@@ -131,7 +131,7 @@ func (e *Engine) handleQuotaSettings(p Platform, msg *Message, args []string) {
 	expected := e.quotaSettings()
 	settings := expected
 	id := ""
-	valid := true
+	var valid bool
 	if len(args) == 2 && (args[0] == "save" || args[0] == "cancel") {
 		id = args[1]
 		e.quotaFormsMu.Lock()
@@ -216,7 +216,7 @@ func validQuotaFormID(id string) bool {
 		return false
 	}
 	for _, char := range id {
-		if !(char >= 'A' && char <= 'Z' || char >= '2' && char <= '7') {
+		if (char < 'A' || char > 'Z') && (char < '2' || char > '7') {
 			return false
 		}
 	}

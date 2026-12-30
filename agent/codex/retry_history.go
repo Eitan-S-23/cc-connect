@@ -187,14 +187,15 @@ func classifyCodexRetry(rows []retryCodexRow, cp core.RetryHistoryCheckpoint, en
 			continue
 		}
 		role, text, safe := retryCodexMessage(row.fields["payload"], true)
-		if role == "user" {
+		switch role {
+		case "user":
 			facts.users++
 			facts.matched = facts.matched || safe && core.RecoveryContextDigest(text) == cp.PromptDigest
-		} else if role == "assistant" {
+		case "assistant":
 			if !safe || text != "" && !facts.errors[text] {
 				facts.useful = true
 			}
-		} else {
+		default:
 			switch cleanupJSONString(p["type"]) {
 			case "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output", "web_search_call", "local_shell_call":
 				facts.tools = true

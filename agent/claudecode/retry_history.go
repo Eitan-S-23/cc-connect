@@ -436,7 +436,7 @@ func buildClaudeRetryCleanup(ctx context.Context, original []byte, id string, re
 				bodyEnd--
 			}
 			if err != nil || int64(len(encoded)) > bodyEnd-row.start {
-				return nil, result, fmt.Errorf("Claude retry cleanup cannot preserve record offsets")
+				return nil, result, fmt.Errorf("claude retry cleanup cannot preserve record offsets")
 			}
 			copy(updated[row.start:bodyEnd], encoded)
 			for i := row.start + int64(len(encoded)); i < bodyEnd; i++ {
