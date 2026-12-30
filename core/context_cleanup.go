@@ -251,24 +251,12 @@ func (e *Engine) resumeContextMaintenance(p Platform, msg *Message, agent Agent,
 		go e.processInteractiveMessageWith(p, &continued, session, agent, sm, key, e.commandWorkDir(agent, msg), msg.SessionKey, gen)
 		return
 	}
-	e.interactiveMu.Lock()
-	state := e.interactiveStates[key]
-	e.interactiveMu.Unlock()
-	// Establish an exact-ID runtime before releasing any original queued input.
-	if state != nil {
-		state.mu.Lock()
-		pending := len(state.pendingMessages) > 0
-		state.mu.Unlock()
-		if pending {
-			restored := e.getOrCreateInteractiveStateWithPolicy(key, p, msg.ReplyCtx, session, sm, agent, msg.SessionKey, true, state)
-			restored.mu.Lock()
-			runtime, stopped := restored.agentSession, restored.stopped
-			restored.mu.Unlock()
-			if restored != state || runtime == nil || runtime.CurrentSessionID() != id || stopped {
-				e.reply(p, msg.ReplyCtx, e.i18n.T(MsgContextUnsafeResume))
-				return
-			}
-		}
+	// Verify the exact original thread before releasing either queue type or a
+	// retained child wake, not only the non-persistent FIFO.
+	state, restoreErr := e.restoreContextQueueRuntime(p, msg, agent, sm, key, session)
+	if restoreErr != nil {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgContextUnsafeResume))
+		return
 	}
 	if err := e.queue.contextHold(key, session.ID, false); err != nil {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(qWriteError))

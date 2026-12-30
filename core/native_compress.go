@@ -29,6 +29,9 @@ func (e *Engine) runNativeCompress(native NativeContextCompressor, state *intera
 	if stopped || as == nil || e.ctx.Err() != nil {
 		return
 	}
+	if err != nil {
+		e.holdContextQueueFailure(state, session, sessions, key, err, nil)
+	}
 	if session.contextHistoryBlocked() {
 		if err == nil {
 			if err := e.markContextRepaired(session, sessions); err != nil {
@@ -37,6 +40,10 @@ func (e *Engine) runNativeCompress(native NativeContextCompressor, state *intera
 			}
 			e.replyWithCard(p, replyCtx, e.contextRepairCard(session, e.i18n.T(MsgCompressDone)))
 		} else {
+			session.mu.Lock()
+			session.ContextRepairReady = false
+			session.mu.Unlock()
+			sessions.Save()
 			e.replyWithCard(p, replyCtx, e.contextPauseCard(key, session, e.i18n.T(MsgCompressFailed)))
 		}
 		return

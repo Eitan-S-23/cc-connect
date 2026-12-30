@@ -320,6 +320,26 @@ func TestContextGuardSuppressesAutomaticEncryptedRepairDuringOneContinuation(t *
 	}
 }
 
+func TestContextResumeQueueVerifiesOriginalThreadBeforeReleasingSavedWork(t *testing.T) {
+	e, p, a, s := newContextTestFixture(t)
+	s.ContextBlockedThreadID, s.ContextProtectedThreadID, s.ContextRepairReady = "broken-thread", "broken-thread", true
+	v := queueItem{queueScope: queueScope{Session: "test:user", Key: "test:user", Conversation: s.ID, Actor: "user"}, ID: "pending", Revision: "revision", Total: 1, Paused: true, ContextHold: true}
+	e.queue.items = []queueItem{v}
+	a.maintenanceErr = ErrSessionResumeUnsafe
+	encryptedSend(e, p, "/clean-context resume", "original-window")
+	if !s.contextHistoryBlocked() || !e.queue.items[0].Paused || len(a.prompts()) != 0 {
+		t.Fatal("failed native resume released saved work")
+	}
+	if len(a.maintenanceIDs) != 1 || a.maintenanceIDs[0] != "broken-thread" {
+		t.Fatal("saved queue resume did not verify the original ID")
+	}
+	a.maintenanceErr = nil
+	encryptedSend(e, p, "/clean-context resume", "original-window")
+	if s.contextHistoryBlocked() || e.queue.items[0].Paused || !s.contextIdentityProtected() || len(a.prompts()) != 0 {
+		t.Fatal("explicit resume changed identity or sent an ordinary startup prompt")
+	}
+}
+
 func TestContextMaintenanceTranslationsAndMobileRows(t *testing.T) {
 	for key, translations := range contextMaintenanceMessages {
 		for _, lang := range []Language{LangEnglish, LangChinese, LangTraditionalChinese, LangJapanese, LangSpanish} {

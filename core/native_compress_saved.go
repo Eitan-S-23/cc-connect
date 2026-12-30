@@ -54,6 +54,58 @@ func (e *Engine) injectContextMaintenanceEnvironment(agent Agent, p Platform, so
 	}
 }
 
+func (e *Engine) restoreContextQueueRuntime(p Platform, msg *Message, agent Agent, sm *SessionManager, key string, session *Session) (*interactiveState, error) {
+	id, selection := session.GetAgentSessionID(), session.GetExplicitActivatedAt()
+	e.ensureInteractiveStateForQueueing(key, p, msg.ReplyCtx)
+	e.interactiveMu.Lock()
+	state := e.interactiveStates[key]
+	e.interactiveMu.Unlock()
+	state.mu.Lock()
+	runtime, stopped := state.agentSession, state.stopped
+	state.mu.Unlock()
+	if stopped || runtime != nil && runtime.CurrentSessionID() != id {
+		return state, ErrSessionResumeUnsafe
+	}
+	if runtime != nil && runtime.Alive() {
+		return state, nil
+	}
+	starter, native := agent.(ContextMaintenanceStarter)
+	if !native {
+		restored := e.getOrCreateInteractiveStateWithPolicy(key, p, msg.ReplyCtx, session, sm, agent, msg.SessionKey, true, state)
+		restored.mu.Lock()
+		runtime, stopped = restored.agentSession, restored.stopped
+		restored.mu.Unlock()
+		if restored != state || runtime == nil || runtime.CurrentSessionID() != id || stopped {
+			return state, ErrSessionResumeUnsafe
+		}
+		return state, nil
+	}
+	if err := e.closeContextMaintenanceRuntime(key, state, id); err != nil {
+		return state, err
+	}
+	e.interactiveMu.Lock()
+	if e.interactiveStates[key] != state || state.isStopped() || !contextSelectionCurrent(sm, msg.SessionKey, session, id, selection) {
+		e.interactiveMu.Unlock()
+		return state, ErrSessionResumeUnsafe
+	}
+	e.injectContextMaintenanceEnvironment(agent, p, msg.SessionKey)
+	runtime, err := starter.StartContextMaintenance(e.ctx, id, session.GetActiveProvider())
+	if err != nil || runtime == nil || runtime.CurrentSessionID() != id || !runtime.Alive() || state.isStopped() || !contextSelectionCurrent(sm, msg.SessionKey, session, id, selection) {
+		e.interactiveMu.Unlock()
+		if runtime != nil {
+			e.closeAgentSessionWithTimeout(key, runtime, p, msg.ReplyCtx)
+		}
+		return state, ErrSessionResumeUnsafe
+	}
+	state.mu.Lock()
+	state.agentSession, state.agent, state.busySession = runtime, agent, session
+	state.platform, state.replyCtx, state.ccSessionKey = p, msg.ReplyCtx, msg.SessionKey
+	state.eventsNeedResync, state.contextQueueHeld = true, true
+	state.mu.Unlock()
+	e.interactiveMu.Unlock()
+	return state, nil
+}
+
 func (e *Engine) cmdSavedNativeCompress(p Platform, msg *Message, agent Agent, sm *SessionManager, key string, session *Session, starter ContextMaintenanceStarter) {
 	id, selection := session.GetAgentSessionID(), session.GetExplicitActivatedAt()
 	gen, locked := session.TryLock()
