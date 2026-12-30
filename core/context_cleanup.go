@@ -64,7 +64,8 @@ func (e *Engine) cmdCleanContext(p Platform, msg *Message, args []string) {
 		if len(args) != 1 {
 			break
 		}
-		e.cmdCompress(p, msg)
+		// Maintenance aliases must retain the native command's role/disabled gates.
+		e.handleCommand(p, msg, "/compress")
 		return
 	case "continue", "resume":
 		if len(args) != 1 {

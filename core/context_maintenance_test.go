@@ -186,6 +186,29 @@ func TestContextCleanupRequiresPreviewActorSelectionAndRevision(t *testing.T) {
 	}
 }
 
+func TestContextCompressMaintenanceAliasHonorsDisabledCommand(t *testing.T) {
+	for _, command := range []string{"/compress", "/clean-context compress", "/clean_context compress", "/clean-context compress @"} {
+		t.Run(command, func(t *testing.T) {
+			e, p, a, s := newContextTestFixture(t)
+			e.SetDisabledCommands([]string{"compress"})
+			if strings.HasSuffix(command, "@") {
+				command += recoverySelectionToken(s)
+			}
+			encryptedSend(e, p, command, "original-window")
+			text := strings.Join(p.getSent(), "\n")
+			if !strings.Contains(text, e.i18n.Tf(MsgCommandDisabled, "/compress")) {
+				t.Fatal("maintenance alias bypassed the disabled compression command", text)
+			}
+			a.contextMu.Lock()
+			started := len(a.maintenanceIDs)
+			a.contextMu.Unlock()
+			if started != 0 || len(a.prompts()) != 0 || s.GetAgentSessionID() != "broken-thread" {
+				t.Fatal("a disabled maintenance command reached the native thread")
+			}
+		})
+	}
+}
+
 func TestContextCompressResumesSavedIDWithoutWorkPromptOrFallback(t *testing.T) {
 	for _, scenario := range []string{"success", "start-failure", "compact-failure"} {
 		t.Run(scenario, func(t *testing.T) {
