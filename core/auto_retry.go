@@ -23,6 +23,7 @@ type autoRetryRun struct {
 	ctx                      context.Context
 	cancel                   context.CancelFunc
 	userKey                  string
+	interactiveKey           string
 	sourceKey                string
 	threadID                 string
 	selection                time.Time
@@ -65,7 +66,7 @@ func (e *Engine) cancelAutoRetry(userKey string) {
 
 func (e *Engine) beginAutoRetry(key string, session *Session, sessions *SessionManager, sourceKeys ...string) *autoRetryRun {
 	ctx, cancel := context.WithCancel(e.ctx)
-	r := &autoRetryRun{ctx: ctx, cancel: cancel, threadID: session.GetAgentSessionID(), delays: [3]time.Duration{0, 15 * time.Second, 60 * time.Second}}
+	r := &autoRetryRun{ctx: ctx, cancel: cancel, interactiveKey: key, threadID: session.GetAgentSessionID(), delays: [3]time.Duration{0, 15 * time.Second, 60 * time.Second}}
 	r.selection = session.GetExplicitActivatedAt()
 	if len(sourceKeys) > 0 {
 		r.sourceKey = sourceKeys[0]
@@ -143,7 +144,7 @@ func retryToolSucceeded(event Event) bool {
 }
 
 func (e *Engine) retryStillCurrent(r *autoRetryRun, state *interactiveState, session *Session, sessions *SessionManager, as AgentSession) bool {
-	if r.ctx.Err() != nil || !e.autoRetryEnabled() || r.userKey == "" || !as.Alive() || session.encryptedHistoryBlocked() {
+	if r.ctx.Err() != nil || !e.autoRetryEnabled() || r.userKey == "" || !as.Alive() || session.historyBlocked() {
 		return false
 	}
 	state.mu.Lock()
@@ -210,6 +211,11 @@ func (e *Engine) waitAutoRetry(r *autoRetryRun, state *interactiveState, session
 	observe := func(event Event) {
 		r.observe(event)
 		if event.Error != nil {
+			if e.holdContextQueueFailure(state, session, sessions, r.interactiveKey, event.Error, r) {
+				e.sendWithCard(p, replyCtx, e.contextPauseCard(r.interactiveKey, session, ""))
+				rejected = true
+				return
+			}
 			completed, lateProgress = false, false
 			if minimum, ok := policy.RateLimitRetryDelay(event.Error); !ok {
 				rejected = true
@@ -366,7 +372,13 @@ func (e *Engine) dispatchAutoRetry(r *autoRetryRun, state *interactiveState, ses
 		}
 	}
 	next := make(chan error, 1)
-	go func() { next <- as.Send(session.withRecoveryContext(prompt), "", nil, nil) }()
+	go func() {
+		prepared, err := e.recoveryPrompt(state.agent, session, sessions, prompt)
+		if err == nil {
+			err = as.Send(prepared, "", nil, nil)
+		}
+		next <- err
+	}()
 	return next
 }
 
@@ -383,6 +395,7 @@ func (e *Engine) processInteractiveEvents(state *interactiveState, session *Sess
 	agent := state.agent
 	sourceKey := state.ccSessionKey
 	state.mu.Unlock()
+	defer e.confirmRecoveryDelivery(agent, session, sessions)
 	policy, supported := as.(RateLimitRetrySession)
 	var accounting sumTurn
 	accounting.begin(e, agent, as, session, turnStart)

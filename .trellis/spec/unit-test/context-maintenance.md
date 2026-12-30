@@ -1,0 +1,21 @@
+# Context Maintenance Regression Tests
+
+- Prove accepted snapshots are not repeated after failed turns, restart, queued
+  sends, retries or automatic wakes. Unknown Send/read outcomes retain context.
+- Drive original-thread repair and explicit continuation/queue resume through
+  ReceiveMessage using real Engine/SessionManager and boundary-only stubs.
+- Exhaustion must pause preexisting and new input before unlock, retain native ID
+  and child results across restart, reject PS/queue bypass and isolate other chats.
+- /compress with a saved ID and no runtime must issue native compaction without
+  ordinary prompts. Startup, permission, ID mismatch, timeout and stop remain
+  fail-closed; repair cannot drain the held queue automatically.
+- Cleanup preview/confirmation must reject wrong actors, expired/stale selection,
+  changed rollout/projection, unsafe paths, pending runtimes and disabled commands.
+- Use real native JSONL and SQLite WAL fixtures. Verify exact backups, first
+  snapshot, user/tool/unknown fields, IDs, all record lengths and boundaries,
+  scoped projection metadata, idempotency and rollback after atomic rename.
+- Exercise Feishu-rendered callbacks through the engine, not only JSON decoding.
+  Verify source chat/message, clicker identity and one long button per row.
+- Require Linux/Windows failing-before/passing-after overlay proofs, full/race/CUJ
+  suites and a real Codex maintenance fixture with a local mock API. No actual
+  user robot/session is a development fixture; do not deploy test binaries.

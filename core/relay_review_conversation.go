@@ -79,6 +79,9 @@ func (rm *RelayManager) deliverConversationReview(t *relaytask.Task, j *relayRev
 	if s == nil || !relayReviewsInConversation(a) {
 		return false, errors.New("relay: supervisor conversation unavailable")
 	}
+	if s.contextHistoryBlocked() {
+		return false, errContextPaused
+	}
 	key := e.interactiveKeyForSessionKey(r.Session)
 	e.interactiveMu.Lock()
 	st := e.interactiveStates[key]

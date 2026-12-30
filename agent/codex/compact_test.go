@@ -25,7 +25,7 @@ func TestFallbackModelProviderPriority(t *testing.T) {
 }
 
 func TestManualCompactLifecycle(t *testing.T) {
-	if (&Agent{backend: "exec"}).SupportsNativeCompression() || !(&Agent{backend: "app_server"}).SupportsNativeCompression() {
+	if !(&Agent{backend: "exec"}).SupportsNativeCompression() || !(&Agent{backend: "app_server"}).SupportsNativeCompression() {
 		t.Fatal("unexpected backend compression support")
 	}
 	if _, ok := any(&codexSession{}).(core.NativeContextCompressor); ok || (&Agent{}).CompressCommand() != "" {
@@ -207,7 +207,7 @@ data: {"type":"response.completed","response":{"id":"resp_%d","status":"complete
 		t.Fatal(err)
 	}
 	e.ReceiveMessage(p, &core.Message{Platform: p.Name(), SessionKey: "local:user", UserID: "user", Content: "/mode full-auto", ReplyCtx: "ctx"})
-	_, restored := newEngine()
+	maintenanceEngine, restored := newEngine()
 	if restored.GetMode() != "full-auto" || !restored.SetActiveProvider("other") || restored.GetModel() != selected {
 		t.Fatal("lost mode or model after restart")
 	}
@@ -218,6 +218,22 @@ data: {"type":"response.completed","response":{"id":"resp_%d","status":"complete
 	send("resumed")
 	if thread == "" || as.CurrentSessionID() != thread || calls.Load() != 4 {
 		t.Fatalf("expected three turns and one compaction on one thread; calls=%d", calls.Load())
+	}
+	if err := as.Close(); err != nil {
+		t.Fatal(err)
+	}
+	as = nil
+	saved := maintenanceEngine.GetSessions().GetOrCreateActive("local:user")
+	saved.SetAgentSessionID(thread, restored.Name())
+	saved.SetActiveProvider("local")
+	maintenanceEngine.GetSessions().Save()
+	maintenanceEngine.ReceiveMessage(p, &core.Message{Platform: p.Name(), SessionKey: "local:user", UserID: "user", Content: "/compress", ReplyCtx: "ctx"})
+	deadline := time.Now().Add(10 * time.Second)
+	for saved.Busy() && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if saved.Busy() || calls.Load() != 5 || saved.GetAgentSessionID() != thread || saved.GetActiveProvider() != "local" {
+		t.Fatalf("saved-thread compaction must make only one native compact call, calls=%d", calls.Load())
 	}
 }
 

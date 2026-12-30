@@ -31,12 +31,16 @@ type Session struct {
 	AgentType           string   `json:"agent_type,omitempty"`
 	PastAgentSessionIDs []string `json:"past_agent_session_ids,omitempty"`
 	// RecoveryContext is a pending readable export, not backend encrypted state.
-	// Retain it until a successful turn has a durable backend session ID.
-	RecoveredFrom            string `json:"recovered_from,omitempty"`
-	RecoveryContext          string `json:"recovery_context,omitempty"`
-	RecoveryTruncated        bool   `json:"recovery_truncated,omitempty"`
-	EncryptedBlockedThreadID string `json:"encrypted_blocked_thread_id,omitempty"`
-	HandoffUserID            string `json:"handoff_user_id,omitempty"` // only this private recipient may start a pending handoff
+	// Native delivery receipts consume it independently of model completion.
+	RecoveredFrom            string          `json:"recovered_from,omitempty"`
+	RecoveryContext          string          `json:"recovery_context,omitempty"`
+	RecoveryTruncated        bool            `json:"recovery_truncated,omitempty"`
+	EncryptedBlockedThreadID string          `json:"encrypted_blocked_thread_id,omitempty"`
+	ContextBlockedThreadID   string          `json:"context_blocked_thread_id,omitempty"`
+	ContextProtectedThreadID string          `json:"context_protected_thread_id,omitempty"`
+	ContextRepairReady       bool            `json:"context_repair_ready,omitempty"`
+	RecoveryReceipts         map[string]bool `json:"recovery_receipts,omitempty"`
+	HandoffUserID            string          `json:"handoff_user_id,omitempty"` // only this private recipient may start a pending handoff
 	// ActiveProvider is the agent provider name that was active when this
 	// session last took a turn. It is restored before --resume so that a
 	// cc-connect process restart does not silently drop a user's
@@ -829,6 +833,10 @@ func (s *Session) snapshotLocked() *Session {
 		RecoveryContext:          s.RecoveryContext,
 		RecoveryTruncated:        s.RecoveryTruncated,
 		EncryptedBlockedThreadID: s.EncryptedBlockedThreadID,
+		ContextBlockedThreadID:   s.ContextBlockedThreadID,
+		ContextProtectedThreadID: s.ContextProtectedThreadID,
+		ContextRepairReady:       s.ContextRepairReady,
+		RecoveryReceipts:         cloneRecoveryReceipts(s.RecoveryReceipts),
 		HandoffUserID:            s.HandoffUserID,
 		ActiveProvider:           s.ActiveProvider,
 		History:                  append([]HistoryEntry(nil), s.History...),

@@ -573,6 +573,10 @@ func (a *Agent) StartSession(ctx context.Context, sessionID string) (core.AgentS
 }
 
 func (a *Agent) StartProviderSession(ctx context.Context, sessionID, selected string) (core.AgentSession, error) {
+	return a.startProviderSession(ctx, sessionID, selected, false)
+}
+
+func (a *Agent) startProviderSession(ctx context.Context, sessionID, selected string, maintenance bool) (core.AgentSession, error) {
 	a.mu.RLock()
 	index := a.activeIdx
 	if selected != "" {
@@ -614,6 +618,9 @@ func (a *Agent) StartProviderSession(ctx context.Context, sessionID, selected st
 	extraEnv = append(extraEnv, providerEnv(provider)...)
 	extraEnv = append(extraEnv, a.sessionEnv...)
 	a.mu.RUnlock()
+	if maintenance && backend != "app_server" {
+		backend, appServerURL = "app_server", "stdio://"
+	}
 	if provider.Model != "" {
 		model = provider.Model
 	}
@@ -637,11 +644,13 @@ func (a *Agent) StartProviderSession(ctx context.Context, sessionID, selected st
 				return nil, err
 			}
 		}
-		if err := ensureCodexProviderConfig(codexHome, provName, baseURL, provWireAPI, provHeaders); err != nil {
-			slog.Warn("codex: failed to write provider config", "provider", provName, "error", err)
-		}
-		if err := ensureCodexAuth(codexHome, provAPIKey); err != nil {
-			slog.Warn("codex: failed to write auth.json", "provider", provName, "error", err)
+		if !maintenance {
+			if err := ensureCodexProviderConfig(codexHome, provName, baseURL, provWireAPI, provHeaders); err != nil {
+				slog.Warn("codex: failed to write provider config", "provider", provName, "error", err)
+			}
+			if err := ensureCodexAuth(codexHome, provAPIKey); err != nil {
+				slog.Warn("codex: failed to write auth.json", "provider", provName, "error", err)
+			}
 		}
 	}
 
@@ -823,7 +832,7 @@ func (a *Agent) SkillDirs() []string {
 // See: https://github.com/chenhg5/cc-connect/issues/378
 func (a *Agent) CompressCommand() string { return "" }
 
-func (a *Agent) SupportsNativeCompression() bool { return a.backend == "app_server" }
+func (a *Agent) SupportsNativeCompression() bool { return true }
 
 func codexSkillDirs(workDir, explicitCodexHome string) []string {
 	homeDir, _ := os.UserHomeDir()

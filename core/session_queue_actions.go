@@ -74,6 +74,9 @@ func (e *Engine) cmdQueue(p Platform, msg *Message, args []string) {
 	if e.encryptedQueueScopeBlocked(s) {
 		card.Elements = append(card.Elements, CardNote{Text: e.i18n.T(MsgEncryptedQueuePaused)})
 	}
+	if e.contextQueueScopeBlocked(s) {
+		card.Elements = append(card.Elements, CardNote{Text: e.i18n.T(MsgContextPaused)})
+	}
 	e.replyWithCard(p, msg.ReplyCtx, card)
 }
 
@@ -89,6 +92,9 @@ func (e *Engine) queueAction(s queueScope, items []queueItem, args []string, for
 		return nil, qStale
 	}
 	op := args[0]
+	if e.contextQueueScopeBlocked(s) && (op == "resume" || op == "resumeall" || op == "retry" || op == "ps" || op == "send") {
+		return nil, MsgContextPaused
+	}
 	if e.encryptedQueueScopeBlocked(s) && (op == "resume" || op == "resumeall" || op == "retry" || op == "ps" || op == "send") {
 		return nil, MsgEncryptedQueuePaused
 	}
@@ -126,6 +132,7 @@ func (e *Engine) queueAction(s queueScope, items []queueItem, args []string, for
 			}
 			v.Paused = op != "resumeall"
 			v.EncryptedHold = false
+			v.ContextHold = false
 			v.Revision = queueToken()
 			v.EditingUntil = time.Time{}
 			after = append(after, v)
@@ -169,6 +176,7 @@ func (e *Engine) queueAction(s queueScope, items []queueItem, args []string, for
 	case "pause", "resume":
 		v.Paused = op == "pause"
 		v.EncryptedHold = false
+		v.ContextHold = false
 		v.EditingUntil = time.Time{}
 	case "ps", "send":
 		return e.queueSteer(v, args)
@@ -288,6 +296,13 @@ func (e *Engine) queueAction(s queueScope, items []queueItem, args []string, for
 }
 
 func (e *Engine) saveQueueView(s queueScope, before, after []queueItem, selected string, notice MsgKey) (*Card, MsgKey) {
+	if e.contextQueueScopeBlocked(s) {
+		for i := range after {
+			if !after[i].Paused {
+				after[i].Paused, after[i].ContextHold = true, true
+			}
+		}
+	}
 	if e.encryptedQueueScopeBlocked(s) {
 		for i := range after {
 			if !after[i].Paused {
@@ -384,6 +399,9 @@ func (e *Engine) queueSteer(v queueItem, args []string) (*Card, MsgKey) {
 		return nil, qStale
 	}
 	session := sm.FindByID(v.Conversation)
+	if session != nil && session.contextHistoryBlocked() {
+		return nil, MsgContextPaused
+	}
 	if session == nil || !session.Busy() || sm.ActiveSessionID(v.Session) != v.Conversation {
 		return nil, MsgPsNoSession
 	}
@@ -441,7 +459,7 @@ func (e *Engine) queueSteerRuntime(v queueItem, session *Session) (AgentSession,
 	defer state.mu.Unlock()
 	allowed := state.busySession == session && v.Actor != "" && state.currentUserID == v.Actor &&
 		!state.stopped && !state.compacting && state.pending == nil && state.pendingUserInput == nil &&
-		state.activeRelayTurn == nil && !state.attentionStopRequested
+		state.activeRelayTurn == nil && !state.attentionStopRequested && !state.contextQueueHeld && !session.contextHistoryBlocked()
 	return state.agentSession, state.currentMessageID, allowed
 }
 

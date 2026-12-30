@@ -168,6 +168,12 @@ func (e *Engine) dispatchEncryptedContinuation(r *autoRetryRun, state *interacti
 	session.AddHistory("user", encryptedCleanupContinuePrompt)
 	sm.Save()
 	next := make(chan error, 1)
-	go func() { next <- as.Send(session.withRecoveryContext(encryptedCleanupContinuePrompt), "", nil, nil) }()
+	go func() {
+		prepared, err := e.recoveryPrompt(state.agent, session, sm, encryptedCleanupContinuePrompt)
+		if err == nil {
+			err = as.Send(prepared, "", nil, nil)
+		}
+		next <- err
+	}()
 	return next
 }

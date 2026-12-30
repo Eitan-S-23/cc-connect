@@ -436,6 +436,9 @@ func (s *appServerSession) ensureThread(resumeID string) error {
 		if resp.Thread.ID == "" {
 			return fmt.Errorf("codex app-server resume returned empty thread id")
 		}
+		if resp.Thread.ID != resumeID {
+			return fmt.Errorf("%w: codex app-server resumed a different thread", core.ErrSessionResumeUnsafe)
+		}
 		if err := s.validatePermissionProfile(resp.ActivePermissionProfile); err != nil {
 			return err
 		}

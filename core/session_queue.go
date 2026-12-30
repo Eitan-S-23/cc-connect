@@ -47,6 +47,7 @@ type queueItem struct {
 	Due, EditingUntil             time.Time
 	Paused, Continue, Uncertain   bool
 	EncryptedHold                 bool   `json:"encrypted_hold,omitempty"`
+	ContextHold                   bool   `json:"context_hold,omitempty"`
 	Claim                         string // run or steer; written before dispatch, never automatically replayed
 }
 
@@ -202,6 +203,9 @@ func (e *Engine) enqueueSessionMessage(p Platform, msg *Message, session *Sessio
 	if session.encryptedHistoryBlocked() {
 		v.Paused, v.EncryptedHold = true, true
 	}
+	if session.contextHistoryBlocked() {
+		v.Paused, v.ContextHold = true, true
+	}
 	pos, reason := e.queue.add(v, e.maxQueuedMessages)
 	if reason != "" {
 		reply := e.i18n.T(reason)
@@ -214,6 +218,9 @@ func (e *Engine) enqueueSessionMessage(p Platform, msg *Message, session *Sessio
 	session.TouchUserActivity()
 	runMessageAccepted(msg)
 	e.replyWithCard(p, msg.ReplyCtx, e.queueAdmission(v, pos))
+	if v.ContextHold {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgContextPaused))
+	}
 }
 
 func (e *Engine) recallQueueItem(platform, message string) {
@@ -248,6 +255,7 @@ func (e *Engine) pauseQueueForStop(session, actor string) {
 		}
 		next[i].Paused = true
 		next[i].EncryptedHold = false
+		next[i].ContextHold = false
 		next[i].Revision = queueToken()
 		next[i].EditingUntil = time.Time{}
 	}
@@ -277,7 +285,7 @@ func (e *Engine) queueDispatchAllowed(msg *Message, session *Session, sm *Sessio
 	if receipt == nil {
 		return true
 	}
-	if !session.encryptedHistoryBlocked() && session.ownsTurn(gen) && sm.ActiveSessionID(msg.SessionKey) == session.ID && e.ctx.Err() == nil {
+	if !session.historyBlocked() && session.ownsTurn(gen) && sm.ActiveSessionID(msg.SessionKey) == session.ID && e.ctx.Err() == nil {
 		q := &e.queue
 		q.mu.Lock()
 		defer q.mu.Unlock()
@@ -420,7 +428,7 @@ func (e *Engine) tryQueueTurn(v queueItem) {
 		return
 	}
 	session := sm.FindByID(v.Conversation)
-	if session == nil || session.Busy() || session.encryptedHistoryBlocked() {
+	if session == nil || session.Busy() || session.historyBlocked() {
 		return
 	}
 	rc, err := p.QueueReplyContext(v.Session, v.Actor, v.Message)

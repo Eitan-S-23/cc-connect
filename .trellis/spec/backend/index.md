@@ -5,6 +5,9 @@ describe contracts, not permission to build, install, restart or write elsewhere
 
 ## Pre-Development Checklist
 
+- [Context maintenance](context-maintenance.md): native receipts, exact-ID
+  compaction, confirmed history cleanup and persistent context-exhaustion pauses.
+
 - [Reply display](display-mode.md): project-scoped mode selection and fixed rich
   completion timestamps.
 

@@ -2561,6 +2561,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/new [name]\n  Start a new session\n\n" +
 			"/recover [number|id-prefix|current-session-id]\n  Start fresh with readable context from that session; preserve original records\n\n" +
 			"/clean-encrypted [now|on|off]\n  Clean all reasoning ciphertext in the same Codex thread; optional auto cleanup + continue (default OFF, admin only)\n\n" +
+			"/clean-context\n  Preview and confirm safe history cleanup in the original thread (admin only); exhausted context pauses queues until explicit resume\n\n" +
 			"/handoff <project[@instance]> [#]\n  Offer a recorded conversation to a bound local or remote project\n\n" +
 			"/list\n  List agent sessions\n\n" +
 			"/search <keyword>\n  Search sessions by name or ID\n\n" +
@@ -2611,6 +2612,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/new [名称]\n  创建新会话\n\n" +
 			"/recover [序号|ID前缀|当前会话ID]\n  保留原始记录，将该会话的可读上下文迁入新会话\n\n" +
 			"/clean-encrypted [now|on|off]\n  清理全部推理密文并保留原 Codex 线程；可设置自动清理并继续（默认关闭，仅管理员）\n\n" +
+			"/clean-context\n  原线程上下文清理：先分析、预览确认、备份再修改（仅管理员）；上下文耗尽会暂停队列，修复后手动恢复\n\n" +
 			"/handoff <project[@instance]> [#]\n  将已记录的会话转交给本机或跨实例已绑定项目\n\n" +
 			"/list\n  列出 Agent 会话列表\n\n" +
 			"/search <关键词>\n  搜索会话名称或 ID\n\n" +
@@ -2661,6 +2663,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/new [名稱]\n  建立新會話\n\n" +
 			"/recover [序號|ID前綴|目前會話ID]\n  保留原始記錄，將該會話的可讀上下文遷入新會話\n\n" +
 			"/clean-encrypted [now|on|off]\n  清理全部推理密文並保留原 Codex 執行緒；可自動清理並繼續（預設關閉，僅管理員）\n\n" +
+			"/clean-context\n  原執行緒上下文清理：先分析、預覽確認、備份再修改（僅管理員）；上下文耗盡會暫停佇列，修復後手動恢復\n\n" +
 			"/handoff <project[@instance]> [#]\n  將已記錄的會話轉交給本機或跨實例已綁定專案\n\n" +
 			"/list\n  列出 Agent 會話列表\n\n" +
 			"/search <關鍵詞>\n  搜尋會話名稱或 ID\n\n" +
@@ -2710,6 +2713,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/new [名前]\n  新しいセッションを開始\n\n" +
 			"/recover [番号|ID接頭辞|現在のセッションID]\n  そのセッションの読み取り可能な文脈で、元の記録を保って新規開始\n\n" +
 			"/clean-encrypted [now|on|off]\n  元の Codex スレッドの推論暗号文をすべて除去。自動除去と続行は初期状態で無効（管理者のみ）\n\n" +
+			"/clean-context\n  元のスレッドを分析し、確認とバックアップ後に安全な履歴整理（管理者のみ）。上限到達時はキューを停止し、修復後に手動再開\n\n" +
 			"/handoff <project[@instance]> [#]\n  記録した会話を連携済みのローカルまたは別インスタンスのプロジェクトに引き継ぐ\n\n" +
 			"/list\n  エージェントセッション一覧\n\n" +
 			"/switch <番号>\n  リスト番号でセッションを切り替え\n\n" +
@@ -2758,6 +2762,7 @@ var messages = map[MsgKey]map[Language]string{
 			"/new [nombre]\n  Iniciar una nueva sesión\n\n" +
 			"/recover [número|prefijo-de-id|id-de-sesión-actual]\n  Iniciar con contexto legible de esa sesión y conservar los registros originales\n\n" +
 			"/clean-encrypted [now|on|off]\n  Limpiar todo el razonamiento cifrado en el hilo Codex original; modo automático desactivado por defecto (solo administrador)\n\n" +
+			"/clean-context\n  Analizar, confirmar y respaldar la limpieza en la sesión original (administrador); el contexto agotado pausa la cola hasta la reanudación explícita\n\n" +
 			"/handoff <project[@instance]> [#]\n  Transferir una conversación registrada a un proyecto vinculado local o remoto\n\n" +
 			"/list\n  Listar sesiones del agente\n\n" +
 			"/switch <número>\n  Reanudar sesión por su número en la lista\n\n" +
@@ -6763,6 +6768,9 @@ func (i *I18n) T(key MsgKey) string {
 	}
 	if !ok {
 		msg, ok = projectCreationMessages[key]
+	}
+	if !ok {
+		msg, ok = contextMaintenanceMessages[key]
 	}
 	if ok {
 		if translated, ok := msg[lang]; ok {

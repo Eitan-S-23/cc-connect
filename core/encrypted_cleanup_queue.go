@@ -58,7 +58,7 @@ func (q *sessionQueue) encryptedHold(key, conversation string, hold bool) error 
 		if next == nil {
 			next = slices.Clone(q.items)
 		}
-		next[i].Paused = hold
+		next[i].Paused = hold || v.ContextHold
 		next[i].EncryptedHold = hold
 		next[i].Revision = queueToken()
 	}

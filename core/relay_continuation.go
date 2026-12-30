@@ -211,7 +211,7 @@ func (e *Engine) resumeRelayBatch(r relaytask.Route, group []relaytask.Task) {
 	agent, sm := e.sessionContextForKey(r.Session)
 	s := sm.FindByID(r.Conversation)
 	current := func() bool {
-		if s == nil || sm.ActiveSessionID(r.Session) != r.Conversation || s.GetExplicitActivatedAt().UnixNano() != r.Activation || r.Thread != "" && s.GetAgentSessionID() != r.Thread {
+		if s == nil || s.historyBlocked() || sm.ActiveSessionID(r.Session) != r.Conversation || s.GetExplicitActivatedAt().UnixNano() != r.Activation || r.Thread != "" && s.GetAgentSessionID() != r.Thread {
 			return false
 		}
 		if w, ok := agent.(interface{ GetWorkDir() string }); ok && w.GetWorkDir() != r.WorkDir {

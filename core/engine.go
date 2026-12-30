@@ -665,6 +665,9 @@ type interactiveState struct {
 	currentMessageID         string
 	ccSessionKey             string
 	encryptedQueueHeld       bool
+	contextQueueHeld         bool
+	contextResumeOne         bool
+	contextPreview           *contextCleanupPreview
 	lastRecallProbeMessageID string
 	lastRecallProbeAt        time.Time
 	recallProbeInFlight      bool
@@ -1412,6 +1415,7 @@ func (e *Engine) SetAdminFrom(adminFrom string) {
 // privilegedCommands are commands that require admin_from authorization.
 var privilegedCommands = map[string]bool{
 	"clean-encrypted": true,
+	"clean-context":   true,
 	"handoff":         true,
 	"shell":           true,
 	"show":            true,
@@ -3432,6 +3436,13 @@ func (e *Engine) handleMessage(p Platform, msg *Message) {
 	session := sessions.GetOrCreateActive(msg.SessionKey)
 	sessions.UpdateUserMeta(msg.SessionKey, msg.UserName, msg.ChatName)
 	managed := supportsSessionQueue(p, msg)
+	if session.contextHistoryBlocked() {
+		if msg.FromHeartbeat || msg.schedule != nil || msg.relayTurn != nil || msg.relaySetup != nil || msg.relayFollowup != nil {
+			return
+		}
+		e.enqueueContextBlockedMessage(p, msg, session, agent, interactiveKey, managed)
+		return
+	}
 	if session.encryptedHistoryBlocked() {
 		if msg.FromHeartbeat || msg.schedule != nil || msg.relayTurn != nil || msg.relaySetup != nil || msg.relayFollowup != nil {
 			return
@@ -3675,7 +3686,7 @@ func (e *Engine) queueMessageForBusySession(p Platform, msg *Message, interactiv
 
 	// Allow queueing when agentSession is nil (session is starting up,
 	// issue #565). Only reject if the session was established and died.
-	if state.agentSession != nil && !state.agentSession.Alive() && !state.encryptedQueueHeld {
+	if state.agentSession != nil && !state.agentSession.Alive() && !state.encryptedQueueHeld && !state.contextQueueHeld {
 		return false
 	}
 
@@ -3738,7 +3749,9 @@ func (e *Engine) queueMessageForBusySession(p Platform, msg *Message, interactiv
 		"user", msg.UserName,
 		"queue_depth", queueDepth,
 	)
-	if state.encryptedQueueHeld {
+	if state.contextQueueHeld {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgContextPaused))
+	} else if state.encryptedQueueHeld {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgEncryptedQueuePaused))
 	} else {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgMessageQueued))
@@ -3779,6 +3792,9 @@ func (e *Engine) drainOrphanedQueue(session *Session, sessions *SessionManager, 
 	state, hasState := e.interactiveStates[interactiveKey]
 	e.interactiveMu.Unlock()
 
+	if session.historyBlocked() {
+		return
+	}
 	if !hasState || state == nil || state.agentSession == nil || !state.agentSession.Alive() {
 		if hasState && state != nil {
 			e.notifyDroppedQueuedMessages(state, fmt.Errorf("agent session ended"))
@@ -4297,8 +4313,8 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 		}
 		return
 	}
-	if session.encryptedHistoryBlocked() {
-		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgEncryptedQueuePaused))
+	if session.historyBlocked() && !msg.contextMaintenanceResume {
+		e.reply(p, msg.ReplyCtx, e.historyPauseMessage(session))
 		return
 	}
 
@@ -4318,7 +4334,7 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 		agentOverride = agent
 	}
 	preserveConversation := turn != nil && turn.boundary == RelayFullAccess
-	preserveConversation = preserveConversation || msg.relaySetup != nil || msg.relayFollowup != nil
+	preserveConversation = preserveConversation || msg.relaySetup != nil || msg.relayFollowup != nil || msg.contextMaintenanceResume || session.contextIdentityProtected()
 	state := e.getOrCreateInteractiveStateWithPolicy(interactiveKey, p, msg.ReplyCtx, session, sessions, agentOverride, ccSessionKey, preserveConversation)
 	// Preserve the previous turn's recipient until its reader relinquishes ownership.
 	e.stopUnsolicitedReader(state)
@@ -4355,6 +4371,8 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 	state.queueReceipt = msg.queueReceipt
 	state.relayDepth = msg.relayDepth
 	state.activeSetup = msg.relaySetup
+	state.contextQueueHeld = session.contextHistoryBlocked()
+	state.contextResumeOne = msg.contextMaintenanceResume
 	state.mu.Unlock()
 	stopRecallMonitor := e.startMessageRecallMonitor(interactiveKey)
 	defer stopRecallMonitor()
@@ -4451,7 +4469,6 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 	}
 	promptContent := e.buildSenderPrompt(msg.Content, msg.UserID, msg.UserName, msg.Platform, msg.SessionKey, msg.ChannelKey)
 	promptContent = e.withSkillHint(state, msg, promptContent)
-	promptContent = session.withRecoveryContext(promptContent)
 
 	sendStart := time.Now()
 	state.mu.Lock()
@@ -4479,7 +4496,11 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 			sendDone <- fmt.Errorf("agent session became nil")
 			return
 		}
-		sendDone <- as.Send(promptContent, msg.MessageID, msg.Images, msg.Files)
+		prompt, err := e.recoveryPrompt(agent, session, sessions, promptContent)
+		if err == nil {
+			err = as.Send(prompt, msg.MessageID, msg.Images, msg.Files)
+		}
+		sendDone <- err
 	}()
 
 	e.processInteractiveEvents(state, session, sessions, interactiveKey, msg.MessageID, turnStart, stopTyping, sendDone, msg.ReplyCtx, lockGen, turn)
@@ -4898,6 +4919,10 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 	}
 
 	if newID := agentSession.CurrentSessionID(); newID != "" {
+		if session.contextIdentityProtected() && newID != startSessionID {
+			e.closeAgentSessionWithTimeout(sessionKey, agentSession, p, replyCtx)
+			return failResume("resume_backend_failed")
+		}
 		if reusable != nil && newID != startSessionID {
 			e.closeAgentSessionWithTimeout(sessionKey, agentSession, p, replyCtx)
 			return failResume("resume_backend_failed")
@@ -5724,6 +5749,10 @@ func (e *Engine) runUnsolicitedReader(ctx context.Context, cancel context.Cancel
 
 			case EventError:
 				clearBackgroundQuestion(state)
+				if e.holdContextQueueFailure(state, session, sessions, sessionKey, event.Error, nil) {
+					e.sendWithCard(p, replyCtx, e.contextPauseCard(sessionKey, session, ""))
+					return
+				}
 				// A turn can fail while the persistent session and its background
 				// tasks keep running. Deliver buffered text before the error and
 				// keep consuming the live stream instead of abandoning its events.
@@ -5986,6 +6015,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				pendingSend = nil
 				if err != nil {
 					attention.failure = MsgAttentionSendFailed
+					contextHeld := e.holdContextQueueFailure(state, session, sessions, sessionKey, err, retry)
 					encryptedHeld := e.holdEncryptedQueueFailure(state, session, sessions, sessionKey, err, retry)
 					slog.Error("failed to send prompt", "error", err, "session_key", sessionKey)
 					state.mu.Lock()
@@ -5996,16 +6026,20 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 						stopTyping()
 						stopTyping = nil
 					}
-					if !encryptedHeld && (retry == nil || state.agentSession == nil || !state.agentSession.Alive()) {
+					if !contextHeld && !encryptedHeld && (retry == nil || state.agentSession == nil || !state.agentSession.Alive()) {
 						e.notifyDroppedQueuedMessages(state, err)
 					}
-					if !encryptedHeld && (state.agentSession == nil || !state.agentSession.Alive()) {
+					if !contextHeld && !encryptedHeld && (state.agentSession == nil || !state.agentSession.Alive()) {
 						e.cleanupInteractiveState(sessionKey, state)
 					}
 					state.mu.Lock()
 					p := state.platform
 					state.mu.Unlock()
-					e.send(p, replyCtx, fmt.Sprintf(e.i18n.T(MsgError), err))
+					if contextHeld {
+						e.sendWithCard(p, replyCtx, e.contextPauseCard(sessionKey, session, ""))
+					} else {
+						e.send(p, replyCtx, fmt.Sprintf(e.i18n.T(MsgError), err))
+					}
 					return err
 				}
 				continue
@@ -6802,7 +6836,11 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 						}
 					}
 					if !event.Synthetic && currentID != ContinueSession {
-						session.clearRecoveryContext()
+						if _, native := state.agent.(RecoveryContextReceiptProvider); native {
+							e.confirmRecoveryDelivery(state.agent, session, sessions)
+						} else {
+							session.clearRecoveryContext()
+						}
 					}
 					sessions.Save()
 				}
@@ -7187,6 +7225,15 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			// Check for queued messages — if present, continue the event loop
 			// for the next turn instead of returning.
 			state.mu.Lock()
+			if state.contextQueueHeld || session.contextHistoryBlocked() {
+				one := state.contextResumeOne
+				state.contextResumeOne = false
+				state.mu.Unlock()
+				if one {
+					e.sendWithCard(p, replyCtx, e.contextRepairCard(session, e.i18n.T(MsgContextStillPaused)))
+				}
+				return
+			}
 			droppedStale := 0
 			for len(state.pendingMessages) > 0 && e.isQueuedUserMessageStaleForDrainLocked(state, state.pendingMessages[0].userMessageTimeMs) {
 				state.pendingMessages = state.pendingMessages[1:]
@@ -7252,7 +7299,11 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 						nextSend <- fmt.Errorf("agent session became nil")
 						return
 					}
-					nextSend <- as.Send(queuedPrompt, queued.messageID, queued.images, queued.files)
+					prompt, err := e.recoveryPrompt(replyAgent, session, sessions, queuedPrompt)
+					if err == nil {
+						err = as.Send(prompt, queued.messageID, queued.images, queued.files)
+					}
+					nextSend <- err
 				}()
 				pendingSend = nextSend
 
@@ -7386,6 +7437,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			if state.agentSession != nil && !errors.Is(event.Error, context.Canceled) {
 				persistAgentSessionID(session, sessions, state.agentSession.CurrentSessionID(), e.agent.Name())
 			}
+			contextHeld := e.holdContextQueueFailure(state, session, sessions, sessionKey, event.Error, retry)
 			encryptedHeld := e.holdEncryptedQueueFailure(state, session, sessions, sessionKey, event.Error, retry)
 			finishRichFailure(event.OutputTokens)
 			if event.Error != nil {
@@ -7410,14 +7462,16 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				if session.GetAgentSessionID() == "" || agentErrorIsUnrecoverable(errMsg) {
 					hintKey = MsgErrorFreshNext
 				}
-				if !e.sendSessionRecoveryOffer(p, replyCtx, state.agent, session, userMsg, event.Error) {
+				if contextHeld {
+					e.sendWithCard(p, replyCtx, e.contextPauseCard(sessionKey, session, ""))
+				} else if !e.sendSessionRecoveryOffer(p, replyCtx, state.agent, session, userMsg, event.Error) {
 					e.send(p, replyCtx, userMsg+"\n"+e.i18n.T(hintKey))
 				}
 			}
 			// Only drop queued messages if the agent session is dead.
 			// Some agents (e.g. Codex) emit EventError for per-turn failures
 			// while keeping the session alive for subsequent turns.
-			if !encryptedHeld && (state.agentSession == nil || !state.agentSession.Alive()) {
+			if !contextHeld && !encryptedHeld && (state.agentSession == nil || !state.agentSession.Alive()) {
 				e.notifyDroppedQueuedMessages(state, event.Error)
 			}
 			return event.Error
@@ -7570,6 +7624,11 @@ func (e *Engine) drainPendingMessages(state *interactiveState, session *Session,
 	idleReady := false
 	for {
 		state.mu.Lock()
+		if state.contextQueueHeld || session.contextHistoryBlocked() {
+			session.Unlock(lockGen)
+			state.mu.Unlock()
+			return true
+		}
 		if state.encryptedQueueHeld {
 			session.Unlock(lockGen)
 			state.mu.Unlock()
@@ -7645,7 +7704,6 @@ func (e *Engine) drainPendingMessages(state *interactiveState, session *Session,
 
 		e.i18n.DetectAndSet(queued.content)
 		prompt := e.buildSenderPrompt(queued.content, queued.userID, queued.userName, queued.msgPlatform, queued.msgSessionKey, queued.channelKey)
-		prompt = session.withRecoveryContext(prompt)
 
 		state.mu.Lock()
 		as := state.agentSession // capture under lock to avoid race with cleanup (mirrors #1436)
@@ -7666,7 +7724,11 @@ func (e *Engine) drainPendingMessages(state *interactiveState, session *Session,
 				sendDone <- fmt.Errorf("agent session became nil")
 				return
 			}
-			sendDone <- as.Send(prompt, queued.messageID, queued.images, queued.files)
+			prepared, err := e.recoveryPrompt(state.agent, session, sessions, prompt)
+			if err == nil {
+				err = as.Send(prepared, queued.messageID, queued.images, queued.files)
+			}
+			sendDone <- err
 		}()
 
 		var stopTyping func()
@@ -7692,6 +7754,7 @@ var builtinCommands = []struct {
 	{[]string{"new"}, "new"},
 	{[]string{"recover"}, "recover"},
 	{[]string{"clean-encrypted", "clean_encrypted"}, "clean-encrypted"},
+	{[]string{"clean-context", "clean_context"}, "clean-context"},
 	{[]string{"handoff"}, "handoff"},
 	{[]string{"list", "sessions"}, "list"},
 	{[]string{"switch"}, "switch"},
@@ -7752,6 +7815,11 @@ func (e *Engine) cmdPs(p Platform, msg *Message, args []string) {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgPsEmpty))
 		return
 	}
+	_, sm := e.sessionContextForKey(msg.SessionKey)
+	if session := sm.GetOrCreateActive(msg.SessionKey); session.contextHistoryBlocked() {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgContextPaused))
+		return
+	}
 	iKey := e.interactiveKeyForSessionKey(msg.SessionKey)
 	e.interactiveMu.Lock()
 	state, ok := e.interactiveStates[iKey]
@@ -7770,8 +7838,12 @@ func (e *Engine) cmdPs(p Platform, msg *Message, args []string) {
 		return
 	}
 	state.mu.Lock()
-	compacting, as := state.compacting, state.agentSession
+	compacting, as, held := state.compacting, state.agentSession, state.contextQueueHeld
 	state.mu.Unlock()
+	if held {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgContextPaused))
+		return
+	}
 	if compacting {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgCompressBusy))
 		return
@@ -7916,7 +7988,7 @@ func (e *Engine) handleCommand(p Platform, msg *Message, raw string) bool {
 			"project", e.name, "command", cmdID)
 	}
 	switch cmdID {
-	case "stop", "cancel", "new", "switch", "recover", "clean-encrypted", "workspace", "delete", "btw", "shell":
+	case "stop", "cancel", "new", "switch", "recover", "clean-encrypted", "clean-context", "workspace", "delete", "btw", "shell":
 		e.cancelAutoRetry(msg.SessionKey)
 	case "dir":
 		if len(args) == 0 || !strings.EqualFold(args[0], "ls") {
@@ -7939,6 +8011,8 @@ func (e *Engine) handleCommand(p Platform, msg *Message, raw string) bool {
 		e.cmdRecover(p, msg, args)
 	case "clean-encrypted":
 		e.cmdCleanEncrypted(p, msg, args)
+	case "clean-context":
+		e.cmdCleanContext(p, msg, args)
 	case "handoff":
 		e.cmdHandoff(p, msg, args)
 	case "list":
@@ -10763,6 +10837,7 @@ func helpCardGroups() []helpCardGroup {
 				{command: "/new", action: "act:/new"},
 				{command: "/recover", action: "cmd:/recover"},
 				{command: "/clean-encrypted", action: "cmd:/clean-encrypted"},
+				{command: "/clean-context", action: "cmd:/clean-context"},
 				{command: "/handoff", action: "cmd:/handoff"},
 				{command: "/cancel", action: "cmd:/cancel"},
 				{command: "/list", action: "nav:/list"},
@@ -11805,6 +11880,11 @@ func (e *Engine) cmdCompress(p Platform, msg *Message) {
 	}
 
 	_, native := as.(NativeContextCompressor)
+	saved := sessions.GetOrCreateActive(msg.SessionKey)
+	if starter, ok := agent.(ContextMaintenanceStarter); ok && saved.GetAgentSessionID() != "" && saved.GetAgentSessionID() != ContinueSession && (!native || as == nil || !as.Alive()) {
+		e.cmdSavedNativeCompress(p, msg, agent, sessions, iKey, saved, starter)
+		return
+	}
 	compressor, ok := agent.(ContextCompressor)
 	if !native && (!ok || compressor.CompressCommand() == "") {
 		reason := MsgCompressNotSupported
