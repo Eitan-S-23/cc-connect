@@ -22,18 +22,24 @@ func (s *appServerSession) SessionHasRecoveryContext(ctx context.Context, id, sn
 	}
 	var response struct {
 		Thread struct {
-			ID    string            `json:"id"`
-			Turns []json.RawMessage `json:"turns"`
+			ID     string            `json:"id"`
+			Turns  []json.RawMessage `json:"turns"`
+			Status json.RawMessage   `json:"status"`
 		} `json:"thread"`
 	}
 	err := s.requestContext(ctx, "thread/read", map[string]any{"threadId": id, "includeTurns": true}, &response, 10*time.Second)
 	if err == nil && response.Thread.ID == id && response.Thread.Turns != nil {
+		terminalTurns := len(response.Thread.Turns) > 0
 		for _, raw := range response.Thread.Turns {
 			var turn struct {
-				Items []json.RawMessage `json:"items"`
+				Items  []json.RawMessage `json:"items"`
+				Status string            `json:"status"`
 			}
 			if json.Unmarshal(raw, &turn) != nil {
 				return false, fmt.Errorf("cannot classify native recovery turn")
+			}
+			if turn.Status != "completed" && turn.Status != "failed" && turn.Status != "interrupted" {
+				terminalTurns = false
 			}
 			for _, item := range turn.Items {
 				var message struct {
@@ -63,7 +69,14 @@ func (s *appServerSession) SessionHasRecoveryContext(ctx context.Context, id, sn
 		s.stateMu.Lock()
 		settled := s.currentTurn == "" && len(s.pendingMsgs) == 0
 		s.stateMu.Unlock()
-		if settled {
+		s.pendingMu.Lock()
+		settled = settled && len(s.pending) == 0
+		s.pendingMu.Unlock()
+		var status struct {
+			Type string `json:"type"`
+		}
+		_ = json.Unmarshal(response.Thread.Status, &status)
+		if settled && (status.Type == "idle" || terminalTurns) {
 			return false, nil
 		}
 		return false, fmt.Errorf("native recovery input is not settled")

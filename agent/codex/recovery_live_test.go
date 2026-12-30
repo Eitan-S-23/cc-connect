@@ -38,3 +38,27 @@ func TestRecoveryLiveReceiptReadsMixedNativeItemsWithoutARollout(t *testing.T) {
 		t.Fatal("foreign thread was read")
 	}
 }
+
+func TestRecoveryLiveEmptyHistoryDoesNotProveUnsentInputWhileNativeWorkIsPending(t *testing.T) {
+	for _, status := range []string{"inProgress", "idle"} {
+		t.Run(status, func(t *testing.T) {
+			s := newTransportTestSession(t)
+			s.currentTurn = ""
+			if status == "idle" {
+				s.pending[900] = make(chan rpcResponseEnvelope, 1)
+			}
+			s.stdin = transportTestWriter(func(p []byte) (int, error) {
+				var request struct{ ID int64 }
+				if err := json.Unmarshal(p, &request); err != nil {
+					return 0, err
+				}
+				result, _ := json.Marshal(map[string]any{"thread": map[string]any{"id": s.CurrentSessionID(), "status": map[string]any{"type": status}, "turns": []any{}}})
+				s.handleResponse(rpcResponseEnvelope{ID: request.ID, Result: result})
+				return len(p), nil
+			})
+			if found, err := s.SessionHasRecoveryContext(context.Background(), s.CurrentSessionID(), "snapshot"); err == nil || found {
+				t.Fatal("an unsettled native input was treated as a safe negative receipt")
+			}
+		})
+	}
+}
