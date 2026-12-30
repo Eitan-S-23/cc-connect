@@ -44,6 +44,7 @@ func TestRecoveryLiveEmptyHistoryDoesNotProveUnsentInputWhileNativeWorkIsPending
 		t.Run(status, func(t *testing.T) {
 			s := newTransportTestSession(t)
 			s.currentTurn = ""
+			s.pending = make(map[int64]chan rpcResponseEnvelope)
 			if status == "idle" {
 				s.pending[900] = make(chan rpcResponseEnvelope, 1)
 			}
