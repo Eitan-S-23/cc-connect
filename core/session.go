@@ -30,6 +30,8 @@ type Session struct {
 	AgentSessionID      string   `json:"agent_session_id"`
 	AgentType           string   `json:"agent_type,omitempty"`
 	PastAgentSessionIDs []string `json:"past_agent_session_ids,omitempty"`
+	CreationSource      string   `json:"creation_source,omitempty"`
+	NativeReboundFrom   string   `json:"native_rebound_from,omitempty"`
 	// RecoveryContext is a pending readable export, not backend encrypted state.
 	// Native delivery receipts consume it independently of model completion.
 	RecoveredFrom            string          `json:"recovered_from,omitempty"`
@@ -221,6 +223,7 @@ func (s *Session) SetAgentInfo(agentSessionID, agentType, name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.AgentSessionID != agentSessionID {
+		s.recordNativeReboundLocked(agentSessionID)
 		s.recordPastAgentSessionID()
 	}
 	s.AgentSessionID = agentSessionID
@@ -328,6 +331,7 @@ func (s *Session) SetAgentSessionID(id, agentType string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.AgentSessionID != id {
+		s.recordNativeReboundLocked(id)
 		s.recordPastAgentSessionID()
 	}
 	s.bindRecoveryAttemptLocked(id)
@@ -498,11 +502,12 @@ func (sm *SessionManager) NewSideSession(userKey, name string) *Session {
 	id := sm.nextID()
 	now := time.Now()
 	s := &Session{
-		ID:        id,
-		activity:  sm.activity,
-		Name:      name,
-		CreatedAt: now,
-		UpdatedAt: now,
+		ID:             id,
+		activity:       sm.activity,
+		Name:           name,
+		CreationSource: "side_run",
+		CreatedAt:      now,
+		UpdatedAt:      now,
 	}
 	sm.sessions[id] = s
 	sm.userSessions[userKey] = append(sm.userSessions[userKey], id)
@@ -514,11 +519,12 @@ func (sm *SessionManager) createLocked(userKey, name string) *Session {
 	id := sm.nextID()
 	now := time.Now()
 	s := &Session{
-		ID:        id,
-		activity:  sm.activity,
-		Name:      name,
-		CreatedAt: now,
-		UpdatedAt: now,
+		ID:             id,
+		activity:       sm.activity,
+		Name:           name,
+		CreationSource: "new",
+		CreatedAt:      now,
+		UpdatedAt:      now,
 	}
 	sm.sessions[id] = s
 	sm.activeSession[userKey] = id
@@ -567,6 +573,7 @@ func (sm *SessionManager) SwitchToAgentSession(userKey, agentSID, agentName, sum
 	}
 
 	s := sm.createLocked(userKey, summary)
+	s.CreationSource = "existing_native"
 	s.SetAgentInfo(agentSID, agentName, summary)
 	s.MarkExplicitlyActivated()
 	sm.saveLocked()
@@ -832,6 +839,8 @@ func (s *Session) snapshotLocked() *Session {
 		AgentSessionID:           s.AgentSessionID,
 		AgentType:                s.AgentType,
 		PastAgentSessionIDs:      append([]string(nil), s.PastAgentSessionIDs...),
+		CreationSource:           s.CreationSource,
+		NativeReboundFrom:        s.NativeReboundFrom,
 		RecoveredFrom:            s.RecoveredFrom,
 		RecoveryContext:          s.RecoveryContext,
 		RecoveryTruncated:        s.RecoveryTruncated,
@@ -863,6 +872,7 @@ func (sm *SessionManager) resetActiveLocked(key string) *Session {
 	if len(s.History) == 0 && s.RecoveryContext == "" && !s.busy {
 		s.recordPastAgentSessionID()
 		s.AgentSessionID, s.AgentType = "", ""
+		s.CreationSource, s.NativeReboundFrom = "new", ""
 		s.RecoveredFrom, s.RecoveryTruncated = "", false
 		return s
 	}
@@ -871,6 +881,7 @@ func (sm *SessionManager) resetActiveLocked(key string) *Session {
 	sm.sessions[s.ID] = archived
 	// Late callbacks on the retired handle cannot mutate the archive or the new chat.
 	s.AgentSessionID, s.AgentType, s.RecoveryContext, s.RecoveredFrom = "", "", "", ""
+	s.CreationSource, s.NativeReboundFrom = "", ""
 	s.History, s.RecoveryTruncated = nil, false
 	s.HandoffUserID = ""
 	fresh := sm.createLocked(key, "")

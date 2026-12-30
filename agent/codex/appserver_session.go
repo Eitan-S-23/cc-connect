@@ -165,20 +165,21 @@ type appServerRequestUserInputAnswer struct {
 // appServerSession owns the stdio JSON-RPC transport and the active thread state.
 type appServerSession struct {
 	retryProgress
-	cliBin            string
-	cliExtraArgs      []string
-	routeArgs         []string
-	url               string
-	workDir           string
-	model             string
-	effort            string
-	mode              string
-	permissionProfile string
-	baseURL           string
-	modelProvider     string
-	extraEnv          []string
-	codexHome         string
-	promptPreamble    string
+	retryHistoryCapture core.RetryHistoryCaptureCache
+	cliBin              string
+	cliExtraArgs        []string
+	routeArgs           []string
+	url                 string
+	workDir             string
+	model               string
+	effort              string
+	mode                string
+	permissionProfile   string
+	baseURL             string
+	modelProvider       string
+	extraEnv            []string
+	codexHome           string
+	promptPreamble      string
 
 	nextReasoningEffort func() string
 	appliedEffort       atomic.Pointer[string]

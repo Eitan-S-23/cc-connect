@@ -170,11 +170,11 @@ func openContextProjection(ctx context.Context, root *os.Root, id string, candid
 		if candidate.retryMode {
 			key := [2]string{turnID, itemID}
 			if edit, found := candidate.retryEdits[key]; found {
-				var before, native any
-				if json.Unmarshal([]byte(text), &before) != nil || json.Unmarshal([]byte(edit.before), &native) != nil || !reflect.DeepEqual(before, native) {
-					return nil, fmt.Errorf("retry projection differs from its exact native mirror")
+				projectedEdit, err := retryHistoryProjectionEdit(text, edit)
+				if err != nil {
+					return nil, err
 				}
-				p.edits = append(p.edits, contextProjectionEdit{turnID, itemID, text, edit.after})
+				p.edits = append(p.edits, projectedEdit)
 				retryMatched[key] = true
 			}
 			continue

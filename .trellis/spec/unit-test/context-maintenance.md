@@ -26,3 +26,13 @@
 - An unbound native ID permits only one durable first-dispatch claim. Unknown
   delivery cannot replay after restart without an exact identity and receipt;
   failed pre-send persistence must roll back only its newly created claim.
+
+- Exercise exact live terminal 429 proof with native empty completions and no
+  error rows; retain original/short/manual/media/tool/recovery/unknown inputs.
+  Queue serialization must preserve proof without adding any metadata to prompts.
+- Verify unrelated empty rollout versus real incoming/outgoing native references,
+  incremental-tail reads, stale prefix rejection, retired refused chains and
+  backup-budget refusal without deleting earlier evidence.
+- A dedicated Linux/Windows gate uses pinned real Codex to generate history through
+  a local mock API, then resume the cleaned history and read shortened inputs with
+  the original ID. Cleanup/resume/read must send no additional model work request.

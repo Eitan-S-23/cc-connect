@@ -46,6 +46,10 @@ func TestCUJ_Context1_RepairOriginalThreadAndExplicitResume(t *testing.T) {
 	runContextMaintenanceRepairJourney(t)
 }
 
+func TestCUJ_Retry2_Live429QueueSuccessCleansInOriginalChatWithoutMetadataPrompts(t *testing.T) {
+	runRetryLiveEvidenceJourney(t)
+}
+
 func TestCUJ_Handoff1_QueuedRecipientMessage(t *testing.T) {
 	runHandoffQueuedRecipientJourney(t)
 }

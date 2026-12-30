@@ -107,6 +107,16 @@ jobs:
         env:
           HOME: ${{ github.workspace }}\.cache\profile
         run: .github/windows-ci-command.ps1 quota-retry-handoff-regressions node .github/quota-retry-handoff-regression.cjs
+      - name: Prove Windows retry evidence and bounded maintenance
+        timeout-minutes: 10
+        env:
+          HOME: ${{ github.workspace }}\.cache\profile
+        run: .github/windows-ci-command.ps1 retry-evidence-regressions node .github/retry-evidence-regression.cjs
+      - name: Verify real pinned Codex reads shortened original-thread history
+        timeout-minutes: 6
+        env:
+          HOME: ${{ github.workspace }}\.cache\profile
+        run: .github/windows-ci-command.ps1 retry-native-smoke node .github/retry-native-smoke.cjs
       - name: Full Windows tests
         id: windows_suite
         timeout-minutes: 20

@@ -97,13 +97,8 @@ func (cs *claudeSession) CaptureRetryHistory(ctx context.Context, prompt string)
 		return core.RetryHistoryCheckpoint{}, err
 	}
 	defer closeClaudeRetryResource(file)
-	data, _, err := readClaudeRetryHistory(ctx, file)
-	if err != nil {
-		return core.RetryHistoryCheckpoint{}, err
-	}
-	cp := core.NewRetryHistoryCheckpoint(data, id, prompt)
-	cp.StoreDigest = core.RecoveryContextDigest(filepath.Join(root.Name(), id+".jsonl"))
-	return cp, nil
+	store := core.RecoveryContextDigest(filepath.Join(root.Name(), id+".jsonl"))
+	return cs.retryHistoryCapture.Capture(ctx, file, id, prompt, store, maxClaudeMaintenanceBytes)
 }
 
 func (a *Agent) CleanRetryHistory(ctx context.Context, id string, request core.RetryHistoryRequest) (core.RetryHistoryResult, error) {
@@ -214,6 +209,9 @@ func cleanClaudeRetryHistory(ctx context.Context, config, work, id string, reque
 	result = stats
 	if bytes.Equal(original, updated) {
 		return result, nil
+	}
+	if err := core.CheckRetryHistoryBackupBudget(root, "repair-backups", int64(len(original))); err != nil {
+		return result, err
 	}
 	if err := root.MkdirAll("repair-backups", 0700); err != nil {
 		return result, err
@@ -391,7 +389,7 @@ func buildClaudeRetryCleanup(ctx context.Context, original []byte, id string, re
 			end = request.Failed[index+1].Offset
 		}
 		facts := classifyClaudeRetry(rows, cp, end)
-		if facts.users != 1 || !facts.matched || !facts.failed || facts.useful || facts.success {
+		if facts.users != 1 || !facts.matched || (!facts.failed && !cp.HasBridgeFailureProof(request.Succeeded)) || facts.useful || facts.success {
 			continue
 		}
 		for _, row := range rows {
@@ -405,8 +403,8 @@ func buildClaudeRetryCleanup(ctx context.Context, original []byte, id string, re
 			text, safe := retryClaudeText(row.message["content"])
 			value := text
 			failure := kind == "assistant" && retryClaudeBool(row.fields["isApiErrorMessage"])
-			if safe && kind == "user" && !cp.KeepRequest && !core.HasRecoveredHistoryEnvelope(text) && len(text) > len("[retry]") {
-				value = "[retry]"
+			if safe && kind == "user" && !cp.KeepRequest && !core.HasRecoveredHistoryEnvelope(text) {
+				value = core.RetryHistoryReplacement(text)
 			} else if failure && safe {
 				value = ""
 				if keepFailureSummary {

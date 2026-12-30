@@ -75,6 +75,10 @@ func (sm *SessionManager) newRecoverySession(key string, active *Session, active
 	}
 	legacy := sm.legacyData
 	s := sm.createLocked(key, target.Name)
+	s.CreationSource = "recover_copy"
+	if strings.HasPrefix(target.ID, "handoff:") {
+		s.CreationSource = "handoff_copy"
+	}
 	s.RecoveredFrom = target.ID
 	s.RecoveryContext = history.Text
 	s.RecoveryTruncated = history.Truncated

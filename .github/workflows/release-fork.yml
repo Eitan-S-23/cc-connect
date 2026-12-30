@@ -167,6 +167,12 @@ jobs:
       - name: Prove quota forms, native first delivery and both retry cleaners
         run: bash .github/ci-command.sh quota-retry-handoff-regressions node .github/quota-retry-handoff-regression.cjs
 
+      - name: Prove live retry evidence, short inputs, empty history and backup bounds
+        run: bash .github/ci-command.sh retry-evidence-regressions node .github/retry-evidence-regression.cjs
+
+      - name: Verify shortened history resumes in real pinned Codex without work
+        run: bash .github/ci-command.sh retry-native-smoke node .github/retry-native-smoke.cjs
+
       - name: Run full default repository tests
         run: bash .github/ci-command.sh default-tests go test -json -count=1 -timeout 10m ./...
 

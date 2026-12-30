@@ -303,13 +303,13 @@ func (e *Engine) queueDispatchAllowed(msg *Message, session *Session, sm *Sessio
 	return false
 }
 
-func (st *interactiveState) recordQueueResult(success bool) {
+func (st *interactiveState) recordQueueResult(success bool, failures ...error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.stopped || st.attentionStopRequested {
 		return
 	}
-	st.finishRetryHistoryLocked(success)
+	st.finishRetryHistoryLocked(success, failures...)
 	if st.queueReceipt == nil {
 		return
 	}

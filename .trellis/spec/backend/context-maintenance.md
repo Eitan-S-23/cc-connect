@@ -36,6 +36,12 @@ Refuse unexpected update triggers, ambiguous/indexed text, shared parent history
 unsettled projection and linked/reparse paths. A failed rename/commit restores both
 stores and retains backup evidence. Never modify configuration or another thread.
 
+Session creation metadata distinguishes new, existing-native, side-run, recovered
+copy and handoff copy; native ID rebounds are diagnostic, not invented fork links.
+It is not evidence of absent external incoming references. Zero-byte unrelated
+rollouts have no current parent reference and may be skipped; unreadable nonempty
+headers and real history_base references still block in-place repair.
+
 ## User Interface
 
 All maintenance buttons require independently verified clicker and chat route.

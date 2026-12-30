@@ -25,29 +25,30 @@ import (
 // First Send() uses `codex exec`, subsequent ones use `codex exec resume <threadID>`.
 type codexSession struct {
 	retryProgress
-	workDir        string
-	model          string
-	effort         string
-	mode           string
-	baseURL        string   // provider base URL; passed as -c openai_base_url=<url>
-	modelProvider  string   // Codex model_provider name; passed as -c model_provider=<name>
-	cmd            string   // CLI binary, default "codex"
-	cliExtraArgs   []string // extra args from cmd, prepended before exec args
-	extraEnv       []string
-	promptPreamble string
-	events         chan core.Event
-	threadID       atomic.Value // stores string — Codex thread_id
-	ctx            context.Context
-	cancel         context.CancelFunc
-	wg             sync.WaitGroup
-	alive          atomic.Bool
-	turnInFlight   atomic.Bool
-	turnMu         sync.Mutex
-	turnDone       chan struct{}
-	turnCompleted  bool // terminal event received; process may still hold the writer lock
-	closeOnce      sync.Once
-	cmdMu          sync.Mutex
-	cmds           map[*exec.Cmd]struct{}
+	retryHistoryCapture core.RetryHistoryCaptureCache
+	workDir             string
+	model               string
+	effort              string
+	mode                string
+	baseURL             string   // provider base URL; passed as -c openai_base_url=<url>
+	modelProvider       string   // Codex model_provider name; passed as -c model_provider=<name>
+	cmd                 string   // CLI binary, default "codex"
+	cliExtraArgs        []string // extra args from cmd, prepended before exec args
+	extraEnv            []string
+	promptPreamble      string
+	events              chan core.Event
+	threadID            atomic.Value // stores string — Codex thread_id
+	ctx                 context.Context
+	cancel              context.CancelFunc
+	wg                  sync.WaitGroup
+	alive               atomic.Bool
+	turnInFlight        atomic.Bool
+	turnMu              sync.Mutex
+	turnDone            chan struct{}
+	turnCompleted       bool // terminal event received; process may still hold the writer lock
+	closeOnce           sync.Once
+	cmdMu               sync.Mutex
+	cmds                map[*exec.Cmd]struct{}
 
 	nextReasoningEffort func() string
 	appliedEffort       atomic.Pointer[string]

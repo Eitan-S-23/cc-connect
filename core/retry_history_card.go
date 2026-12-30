@@ -14,9 +14,11 @@ const (
 	MsgRetryCleanupFailed      MsgKey = "retry_cleanup_failed"
 	MsgRetryCleanupUnsafe      MsgKey = "retry_cleanup_unsafe"
 	MsgRetryCleanupUnsupported MsgKey = "retry_cleanup_unsupported"
+	MsgRetryCleanupBackupFull  MsgKey = "retry_cleanup_backup_full"
 )
 
 var retryCleanupMessages = map[MsgKey]map[Language]string{
+	MsgRetryCleanupBackupFull:  relayWords("Retry cleanup was skipped: the backup directory would exceed 512 MiB. History and existing backups are retained; no successful work is replayed.", "已跳过重试清理：备份目录将超过 512 MiB。保留历史及已有备份，不重跑已成功的工作。", "已略過重試整理：備份目錄將超過 512 MiB。保留歷史與既有備份，不重跑成功的工作。", "バックアップが512 MiBを超えるため整理を省略しました。履歴と既存バックアップを保持し、成功した作業は再実行しません。", "Limpieza omitida: las copias superarían 512 MiB. Se conservan el historial y las copias existentes; no se repite el trabajo exitoso."),
 	MsgRetryCleanupTitle:       relayWords("Retry Cleanup", "重试清理", "重試清理", "再試行履歴の整理", "Limpieza de reintentos"),
 	MsgRetryCleanupDescription: relayWords("OFF by default, independent of quota display and automatic retry. After a native success, clean only proven pure failures and automatic duplicate inputs from the same retry chain. Keep the original request, manual supplements, useful output, tools and thread ID. Back up before cleanup. Unknown history is retained. Queue counts remain total executions (maximum 999), not retries until success.", "默认关闭，与额度显示、自动重试开关独立。原生回合成功后，仅清理同一重试链内可证明的纯失败内容和自动重复输入；保留原请求、手动补充、有效输出、工具记录和线程 ID，清理前备份。无法确认的记录保留。队列次数仍是总执行次数（最多 999），不是重试直到成功。", "預設關閉，與額度顯示、自動重試開關獨立。原生回合成功後，只整理同一重試鏈內可證明的純失敗內容及自動重複輸入；保留原請求、手動補充、有效輸出、工具記錄及執行緒 ID，先備份。無法確認的記錄保留。佇列次數仍是總執行次數（最多 999）。", "初期状態は無効です。残高表示・自動再試行とは独立し、成功後に同じ再試行列の明確な失敗だけを整理します。元の要求・手動追記・有用な出力・ツール・IDを保持し、先にバックアップします。不明な履歴は保持します。回数は合計実行数（最大999）です。", "Desactivada por defecto e independiente de cuota y reintentos. Tras un éxito nativo, limpia solo fallos puros e inputs automáticos duplicados de la misma cadena. Conserva solicitud original, notas manuales, resultados útiles, herramientas e ID; crea copia primero. Conserva datos inciertos. El máximo 999 es el total de ejecuciones."),
 	MsgRetryCleanupStatus:      relayWords("Cleanup after success: %s", "成功后重试清理：%s", "成功後重試清理：%s", "成功後の整理：%s", "Limpieza tras éxito: %s"),

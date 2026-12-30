@@ -131,6 +131,23 @@ request will succeed.
 
 ### Automatic retry (all agents)
 
+#### Cleanup After Success
+
+`/queue settings`, `/queue cleanup on|off`, and `/autoretry cleanup on|off`
+control independent, default-OFF cleanup for Codex and Claude Code. Exact live
+CC Connect terminal failures can identify failed automatic inputs even when the
+native history does not save the 429 text. Original requirements, manual notes,
+useful results, tools, recovery snapshots and the original thread/chat remain.
+Internal request IDs and error markers are not sent to the model. Upgrading
+does not retroactively identify old retries from unscoped error logs.
+
+Cleanup happens once after confirmed native success. It reads incremental
+checkpoint tails, checks settled history, backs up and restores the exact thread
+without sending another work request. Unrelated empty history files no longer
+block inspection, but actual parent references and uncertain nonempty records do.
+Automatic backups are refused if the repair-backup directory would exceed
+512 MiB; existing backups are never deleted automatically to make room.
+
 Use `/autoretry` to inspect the setting; administrators can use `/autoretry on` or `/autoretry off`. The setting persists per bot, with separate counters for each conversation.
 
 Only explicit temporary rate limits (such as HTTP 429 / Too Many Requests) trigger continuation in the same session. Billing, exhausted quota, authentication and corrupted-session errors are excluded. The previous turn must finish before another prompt is sent. Up to three consecutive retries run immediately, after 15 seconds, then after 60 seconds, respecting longer server minimums. Real assistant output or a successful tool result resets the counter.

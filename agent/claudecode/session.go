@@ -29,6 +29,7 @@ import (
 // (avoiding --dangerously-skip-permissions which fails under root).
 type claudeSession struct {
 	core.RetrySupport
+	retryHistoryCapture  core.RetryHistoryCaptureCache
 	cmd                  *exec.Cmd
 	stdin                io.WriteCloser
 	stdinMu              sync.Mutex

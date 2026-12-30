@@ -106,6 +106,16 @@ func rejectSharedContextHistory(ctx context.Context, root *os.Root, id string) e
 		if err != nil {
 			return err
 		}
+		info, statErr := file.Stat()
+		if statErr != nil || !info.Mode().IsRegular() {
+			closeContextResource(file)
+			return fmt.Errorf("cannot verify native history reference file type")
+		}
+		if info.Size() == 0 {
+			// An empty file contains no existing parent-history reference.
+			closeContextResource(file)
+			continue
+		}
 		var header struct {
 			Type    string
 			Payload struct {
@@ -278,16 +288,21 @@ func cleanCodexContextWithBuilder(ctx context.Context, home, id, revision string
 	if bytes.Equal(original, candidate.updated) && len(projection.edits) == 0 {
 		return result, nil
 	}
-	backup, err := backupEncryptedHistory(ctx, root, name, original)
-	if err != nil {
-		return result, fmt.Errorf("backup failed; history is unchanged: %w", err)
-	}
-	result.BackupPath = filepath.Join(root.Name(), backup)
 	journal := contextRepairBackup{id, name, core.RecoveryContextDigest(string(original)), core.RecoveryContextDigest(string(candidate.updated)), contextProjectionHash(projection.items, projection.state), contextProjectionHash(projection.expectedItems(), projection.state), projection.items, projection.state}
 	backupData, err := json.MarshalIndent(journal, "", "  ")
 	if err != nil {
 		return result, err
 	}
+	if candidate.retryMode {
+		if err := core.CheckRetryHistoryBackupBudget(root, encryptedBackupDirectory, int64(len(original))+int64(len(backupData))+256); err != nil {
+			return result, err
+		}
+	}
+	backup, err := backupEncryptedHistory(ctx, root, name, original)
+	if err != nil {
+		return result, fmt.Errorf("backup failed; history is unchanged: %w", err)
+	}
+	result.BackupPath = filepath.Join(root.Name(), backup)
 	backupFile, err := root.OpenFile(backup+".projection.json", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return result, err

@@ -7004,7 +7004,8 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			fullResponse = cleanResponse
 
 			turnDuration := time.Since(turnStart)
-			slog.Info("turn complete",
+			successFields := []any{
+				"project", e.name, "native_thread", session.GetAgentSessionID(),
 				"session", session.ID,
 				"agent_session", session.GetAgentSessionID(),
 				"msg_id", msgID,
@@ -7014,7 +7015,9 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				"input_tokens", event.InputTokens,
 				"output_tokens", event.OutputTokens,
 				"silent", isSilent,
-			)
+			}
+			successFields = append(successFields, state.retryHistoryLogFields("succeeded", !event.Synthetic)...)
+			slog.Info("turn complete", successFields...)
 			// DEBUG: full assistant response for in-depth debugging.
 			if slog.Default().Enabled(e.ctx, slog.LevelDebug) {
 				slog.Debug("turn response",
@@ -7454,7 +7457,11 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 
 		case EventError:
 			if event.Error != nil && !errors.Is(event.Error, context.Canceled) {
-				state.recordQueueResult(false)
+				var proof error
+				if !event.Synthetic {
+					proof = errors.New(e.retryHistoryError(state, event.Error))
+				}
+				state.recordQueueResult(false, proof)
 			}
 			turn.rememberFailure(textParts)
 			cp.Finalize(ProgressCardStateFailed)
@@ -7476,7 +7483,10 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			finishRichFailure(event.OutputTokens)
 			if event.Error != nil {
 				errMsg := event.Error.Error()
-				slog.Error("agent error", "error", event.Error)
+				errorFields := []any{"project", e.name, "native_thread", session.GetAgentSessionID(), "msg_id", msgID,
+					"error", e.retryHistoryError(state, event.Error)}
+				errorFields = append(errorFields, state.retryHistoryLogFields("failed", !event.Synthetic)...)
+				slog.Error("agent error", errorFields...)
 				e.hooks.Emit(HookEvent{
 					Event:      HookEventError,
 					SessionKey: sessionKey,

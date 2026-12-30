@@ -3,6 +3,9 @@ package core
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -18,6 +21,10 @@ type RetryHistoryCheckpoint struct {
 	PromptDigest string `json:"prompt_digest"`
 	StoreDigest  string `json:"store_digest"`
 	KeepRequest  bool   `json:"keep_request,omitempty"`
+	ChainID      string `json:"chain_id,omitempty"`
+	AttemptID    string `json:"attempt_id,omitempty"`
+	FailureKind  string `json:"failure_kind,omitempty"`
+	Succeeded    bool   `json:"succeeded,omitempty"`
 }
 
 type RetryHistoryRequest struct {
@@ -46,8 +53,17 @@ func NewRetryHistoryCheckpoint(data []byte, id, prompt string) RetryHistoryCheck
 }
 
 func ValidateRetryHistoryCheckpoint(data []byte, id string, cp RetryHistoryCheckpoint) error {
-	if id == "" || cp.ThreadID != id || cp.Offset < 0 || cp.Offset > int64(len(data)) || len(cp.PromptDigest) != 64 ||
-		cp.Offset > 0 && data[cp.Offset-1] != '\n' || RecoveryContextDigest(string(data[:cp.Offset])) != cp.PrefixDigest {
+	if err := validateRetryHistoryBoundary(data, id, cp); err != nil {
+		return err
+	}
+	if RecoveryContextDigest(string(data[:cp.Offset])) != cp.PrefixDigest {
+		return fmt.Errorf("retry history prefix changed or belongs to another native thread")
+	}
+	return nil
+}
+
+func validateRetryHistoryBoundary(data []byte, id string, cp RetryHistoryCheckpoint) error {
+	if id == "" || cp.ThreadID != id || cp.Offset < 0 || cp.Offset > int64(len(data)) || len(cp.PromptDigest) != 64 || cp.Offset > 0 && data[cp.Offset-1] != '\n' {
 		return fmt.Errorf("retry history prefix changed or belongs to another native thread")
 	}
 	return nil
@@ -58,13 +74,20 @@ func ValidateRetryHistoryRequest(data []byte, id string, request RetryHistoryReq
 		return fmt.Errorf("retry cleanup requires a confirmed native success and a bounded failed chain")
 	}
 	previous := int64(-1)
+	h := sha256.New()
+	hashed := int64(0)
 	for _, cp := range append(slices.Clone(request.Failed), request.Succeeded) {
-		if err := ValidateRetryHistoryCheckpoint(data, id, cp); err != nil {
+		if err := validateRetryHistoryBoundary(data, id, cp); err != nil {
 			return err
 		}
 		if cp.Offset <= previous {
 			return fmt.Errorf("retry attempt boundaries are not distinct and ordered")
 		}
+		_, _ = h.Write(data[hashed:cp.Offset])
+		if hex.EncodeToString(h.Sum(nil)) != cp.PrefixDigest {
+			return fmt.Errorf("retry history prefix changed or belongs to another native thread")
+		}
+		hashed = cp.Offset
 		previous = cp.Offset
 	}
 	if len(data) == 0 || !bytes.HasSuffix(data, []byte{'\n'}) {
@@ -74,10 +97,12 @@ func ValidateRetryHistoryRequest(data []byte, id string, request RetryHistoryReq
 }
 
 type retryHistoryRun struct {
-	failed    []RetryHistoryCheckpoint
-	current   *RetryHistoryCheckpoint
-	succeeded *RetryHistoryCheckpoint
-	keepNext  bool
+	failed     []RetryHistoryCheckpoint
+	current    *RetryHistoryCheckpoint
+	succeeded  *RetryHistoryCheckpoint
+	keepNext   bool
+	chainID    string
+	lastResult *RetryHistoryCheckpoint
 }
 
 func (e *Engine) retryCleanupEnabled() bool {
@@ -99,9 +124,10 @@ func (e *Engine) beginRetryHistory(state *interactiveState, msg *Message) {
 	if _, ok := state.agent.(SessionRetryHistoryCleaner); !ok {
 		return
 	}
-	run := &retryHistoryRun{keepNext: true}
+	run := &retryHistoryRun{keepNext: true, chainID: queueToken()}
 	if receipt := msg.queueReceipt; receipt != nil {
 		run.failed, run.keepNext = slices.Clone(receipt.retryFailures), receipt.original
+		run.chainID = receipt.id
 	}
 	state.retryHistory = run
 }
@@ -122,16 +148,20 @@ func (e *Engine) captureRetryHistory(state *interactiveState, as AgentSession, p
 	if state.retryHistory != run {
 		return
 	}
-	cp.KeepRequest, run.keepNext = run.keepNext, false
-	run.current, run.succeeded = nil, nil
+	run.current, run.succeeded, run.lastResult = nil, nil, nil
 	if err == nil && cp.ThreadID != "" && cp.Offset >= 0 {
+		cp.KeepRequest, run.keepNext = run.keepNext, false
+		cp.ChainID, cp.AttemptID = run.chainID, queueToken()
 		run.current = &cp
 	}
 }
 
-func (state *interactiveState) finishRetryHistoryLocked(success bool) {
+func (state *interactiveState) finishRetryHistoryLocked(success bool, failures ...error) {
 	run := state.retryHistory
 	if run == nil || run.current == nil {
+		if run != nil {
+			run.lastResult = nil
+		}
 		if success && state.queueReceipt != nil {
 			state.queueReceipt.retryFailures = nil
 		}
@@ -140,12 +170,17 @@ func (state *interactiveState) finishRetryHistoryLocked(success bool) {
 	cp := *run.current
 	run.current = nil
 	if success {
+		cp.Succeeded = true
 		run.succeeded = &cp
 	} else if len(run.failed) < 1000 {
+		if len(failures) > 0 {
+			cp.FailureKind = retryHistoryFailureKind(failures[0])
+		}
 		if len(run.failed) == 0 || run.failed[len(run.failed)-1].Offset < cp.Offset {
 			run.failed = append(run.failed, cp)
 		}
 	}
+	run.lastResult = &cp
 	if state.queueReceipt != nil {
 		state.queueReceipt.retryFailures = slices.Clone(run.failed)
 	}
@@ -216,20 +251,26 @@ func (e *Engine) completeRetryHistory(state *interactiveState, session *Session,
 	}
 	if err != nil {
 		slog.Warn("retry history cleanup refused", "project", e.name, "thread", id, "error", e.contextMaintenanceError(agent, err))
-		e.send(p, rc, e.i18n.T(MsgRetryCleanupFailed))
-	} else {
-		state.mu.Lock()
-		if state.retryHistory == run {
-			run.failed, run.succeeded = nil, nil
-			if state.queueReceipt != nil {
-				state.queueReceipt.retryFailures = nil
-			}
+		message := MsgRetryCleanupFailed
+		if errors.Is(err, ErrRetryHistoryBackupBudget) {
+			message = MsgRetryCleanupBackupFull
 		}
-		state.mu.Unlock()
+		e.send(p, rc, e.i18n.T(message))
+	} else {
 		if result.Requests+result.Failures > 0 {
 			e.send(p, rc, e.i18n.Tf(MsgRetryCleanupDone, result.Requests, result.Failures, result.Bytes, id, result.BackupPath))
 		}
 	}
+	// The work already succeeded. Retain refused native content, but do not
+	// retry the same maintenance after every subsequent successful queue turn.
+	state.mu.Lock()
+	if state.retryHistory == run {
+		run.failed, run.succeeded, run.lastResult = nil, nil, nil
+		if state.queueReceipt != nil {
+			state.queueReceipt.retryFailures = nil
+		}
+	}
+	state.mu.Unlock()
 	// Restore only the exact selected thread, keeping the originating chat and
 	// its pending input. No work prompt is sent by maintenance itself.
 	if state.isStopped() || !session.ownsTurn(gen) || !contextSelectionCurrent(sm, source, session, id, selection) {

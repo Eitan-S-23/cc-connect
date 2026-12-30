@@ -12,7 +12,7 @@ import (
 	"github.com/chenhg5/cc-connect/core"
 )
 
-func captureCodexRetryHistory(ctx context.Context, home, id, prompt string) (core.RetryHistoryCheckpoint, error) {
+func captureCodexRetryHistory(ctx context.Context, home, id, prompt string, cache *core.RetryHistoryCaptureCache) (core.RetryHistoryCheckpoint, error) {
 	root, name, err := openContextCleanupRoot(resolveCodexHomeDir(home), id)
 	if err != nil {
 		return core.RetryHistoryCheckpoint{}, err
@@ -23,13 +23,8 @@ func captureCodexRetryHistory(ctx context.Context, home, id, prompt string) (cor
 		return core.RetryHistoryCheckpoint{}, err
 	}
 	defer closeContextResource(file)
-	data, _, err := readContextRollout(ctx, file)
-	if err != nil || !bytes.HasSuffix(data, []byte{'\n'}) {
-		return core.RetryHistoryCheckpoint{}, fmt.Errorf("native retry checkpoint is not settled")
-	}
-	cp := core.NewRetryHistoryCheckpoint(data, id, prompt)
-	cp.StoreDigest = core.RecoveryContextDigest(filepath.Join(root.Name(), name))
-	return cp, nil
+	store := core.RecoveryContextDigest(filepath.Join(root.Name(), name))
+	return cache.Capture(ctx, file, id, prompt, store, maxEncryptedCleanupBytes)
 }
 
 func (s *appServerSession) CaptureRetryHistory(ctx context.Context, prompt string) (core.RetryHistoryCheckpoint, error) {
@@ -42,11 +37,11 @@ func (s *appServerSession) CaptureRetryHistory(ctx context.Context, prompt strin
 		prompt = prependCodexPromptPreamble(prompt, s.promptPreamble)
 	}
 	s.stateMu.Unlock()
-	return captureCodexRetryHistory(ctx, s.codexHome, s.CurrentSessionID(), prompt)
+	return captureCodexRetryHistory(ctx, s.codexHome, s.CurrentSessionID(), prompt, &s.retryHistoryCapture)
 }
 
 func (s *codexSession) CaptureRetryHistory(ctx context.Context, prompt string) (core.RetryHistoryCheckpoint, error) {
-	return captureCodexRetryHistory(ctx, core.EnvLast(s.extraEnv, "CODEX_HOME"), s.CurrentSessionID(), prompt)
+	return captureCodexRetryHistory(ctx, core.EnvLast(s.extraEnv, "CODEX_HOME"), s.CurrentSessionID(), prompt, &s.retryHistoryCapture)
 }
 
 func (a *Agent) CleanRetryHistory(ctx context.Context, id string, request core.RetryHistoryRequest) (core.RetryHistoryResult, error) {
@@ -91,6 +86,7 @@ type retryCodexFacts struct {
 	turn                                      string
 	users                                     int
 	matched, failed, completed, tools, useful bool
+	finalText                                 bool
 	errors                                    map[string]bool
 }
 
@@ -169,6 +165,9 @@ func classifyCodexRetry(rows []retryCodexRow, cp core.RetryHistoryCheckpoint, en
 				}
 			case "task_complete":
 				facts.completed = true
+				if cleanupJSONString(p["last_agent_message"]) != "" {
+					facts.finalText, facts.useful = true, true
+				}
 			case "turn_aborted":
 				facts.useful = true
 			}
@@ -194,6 +193,9 @@ func classifyCodexRetry(rows []retryCodexRow, cp core.RetryHistoryCheckpoint, en
 		case "assistant":
 			if !safe || text != "" && !facts.errors[text] {
 				facts.useful = true
+				if safe && text != "" && cleanupJSONString(p["channel"]) != "commentary" {
+					facts.finalText = true
+				}
 			}
 		default:
 			switch cleanupJSONString(p["type"]) {
@@ -272,7 +274,7 @@ func buildCodexRetryCleanup(ctx context.Context, original []byte, id string, req
 	}
 	result.records = len(rows)
 	success := classifyCodexRetry(rows, request.Succeeded, int64(len(original)))
-	if success.turn == "" || success.users != 1 || !success.matched || !success.completed || success.failed {
+	if success.turn == "" || success.users != 1 || !success.matched || !success.completed || success.failed || (!success.finalText && !success.tools) {
 		return result, fmt.Errorf("native retry success is not corroborated by this exact rollout")
 	}
 	keepFailureSummary := true
@@ -285,7 +287,8 @@ func buildCodexRetryCleanup(ctx context.Context, original []byte, id string, req
 			end = request.Failed[index+1].Offset
 		}
 		facts := classifyCodexRetry(rows, cp, end)
-		if facts.turn == "" || facts.users != 1 || !facts.matched || !facts.failed || facts.completed || facts.tools || facts.useful {
+		bridgeFailure := cp.HasBridgeFailureProof(request.Succeeded)
+		if facts.turn == "" || facts.users != 1 || !facts.matched || (!facts.failed && !bridgeFailure) || (facts.completed && !bridgeFailure) || facts.tools || facts.useful {
 			continue
 		}
 		changedNative, mirrored := make(map[string]int), make(map[string]int)
@@ -308,9 +311,9 @@ func buildCodexRetryCleanup(ctx context.Context, original []byte, id string, req
 			if item != nil {
 				role, text, safe := retryCodexMessage(item, native)
 				value := text
-				if safe && role == "user" && !cp.KeepRequest && core.RecoveryContextDigest(text) == cp.PromptDigest && len(text) > len("[retry]") {
+				if safe && role == "user" && !cp.KeepRequest && core.RecoveryContextDigest(text) == cp.PromptDigest {
 					if !core.HasRecoveredHistoryEnvelope(text) {
-						value = "[retry]"
+						value = core.RetryHistoryReplacement(text)
 					}
 				} else if safe && role == "assistant" && text != "" && facts.errors[text] {
 					value = ""
@@ -340,8 +343,10 @@ func buildCodexRetryCleanup(ctx context.Context, original []byte, id string, req
 						p["item"] = edited
 						row.fields["payload"], _ = encodeEncryptedCleanup(p)
 					}
-					result.plan.TextBytesBefore += len(text)
-					result.plan.TextBytesAfter += len(value)
+					if native {
+						result.plan.TextBytesBefore += len(text)
+						result.plan.TextBytesAfter += len(value)
+					}
 					changed = true
 				}
 			} else if kind == "event_msg" && cleanupJSONString(p["type"]) == "error" {
@@ -367,8 +372,6 @@ func buildCodexRetryCleanup(ctx context.Context, original []byte, id string, req
 						}
 						row.fields["payload"], _ = encodeEncryptedCleanup(p)
 						result.plan.FailureRecords++
-						result.plan.TextBytesBefore += len(text)
-						result.plan.TextBytesAfter += len(value)
 						changed = true
 					}
 				}
