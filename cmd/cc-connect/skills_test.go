@@ -23,12 +23,22 @@ func TestManagedSkillsRegisteredAgentHomes(t *testing.T) {
 			for _, key := range []string{"CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR"} {
 				t.Setenv(key, filepath.Join(home, key))
 			}
-			a, _ := newRetryContractAgent(t, name)
+			a, dir := newRetryContractAgent(t, name)
+			expectedHome := home
+			if name == "codex" || name == "codex-app-server" {
+				// Retry fixtures explicitly isolate Codex's native store from HOME.
+				expectedHome = filepath.Join(dir, "codex-home")
+			}
 			if p, ok := a.(core.ManagedSkillProvider); ok {
 				root := p.ManagedSkillDir("")
-				rel, err := filepath.Rel(home, root)
+				rel, err := filepath.Rel(expectedHome, root)
 				if err != nil || !filepath.IsLocal(rel) || filepath.Base(root) != "skills" {
 					t.Fatalf("unexpected home %s", root)
+				}
+				if name == "codex" || name == "codex-app-server" {
+					if root != filepath.Join(expectedHome, "skills") {
+						t.Fatalf("Codex skills did not use the explicit native home: %s", root)
+					}
 				}
 			}
 			e := core.NewEngine("fixture", a, nil, "", core.LangEnglish)

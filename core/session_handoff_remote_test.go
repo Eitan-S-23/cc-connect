@@ -78,6 +78,10 @@ func runRemoteHandoffJourney(t *testing.T) {
 	require.NotContains(t, prepared.RecoveryContext, "remote-private-token")
 	require.NotContains(t, prepared.RecoveryContext, "TARGET_HISTORY")
 	require.Equal(t, "admin", prepared.HandoffUserID)
+	// Consent and its source-chat receipt can complete on separate peer handlers.
+	liveWait(t, func() bool {
+		return strings.Contains(strings.Join(left.pb.getSent(), "\n"), "accepted the handoff")
+	})
 	require.Contains(t, strings.Join(left.pb.getSent(), "\n"), "accepted the handoff")
 	require.Equal(t, 3, source.HistoryLen())
 	remoteHandoffCommand(right, card, confirm)
