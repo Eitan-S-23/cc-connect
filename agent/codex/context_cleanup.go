@@ -32,7 +32,13 @@ func closeContextProjection(projection *contextProjection) {
 func (a *Agent) AnalyzeSessionContext(ctx context.Context, id string) (core.ContextCleanupPlan, error) {
 	a.mu.RLock()
 	home := resolveCodexHomeDir(a.codexHome)
+	work := a.workDir
 	a.mu.RUnlock()
+	if work != "" {
+		if _, err := originalThreadProvider(home, work, id); err != nil {
+			return core.ContextCleanupPlan{}, fmt.Errorf("%w: %v", core.ErrSessionResumeUnsafe, err)
+		}
+	}
 	return analyzeCodexContext(ctx, home, id)
 }
 
@@ -43,7 +49,13 @@ func (a *Agent) CleanSessionContext(ctx context.Context, id, revision string) (c
 	defer a.encryptedCleanupMu.Unlock()
 	a.mu.RLock()
 	home := resolveCodexHomeDir(a.codexHome)
+	work := a.workDir
 	a.mu.RUnlock()
+	if work != "" {
+		if _, err := originalThreadProvider(home, work, id); err != nil {
+			return core.ContextCleanupResult{}, fmt.Errorf("%w: %v", core.ErrSessionResumeUnsafe, err)
+		}
+	}
 	return cleanCodexContext(ctx, home, id, revision)
 }
 

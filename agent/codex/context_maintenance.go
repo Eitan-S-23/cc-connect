@@ -3,6 +3,7 @@ package codex
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/chenhg5/cc-connect/core"
@@ -38,6 +39,15 @@ func (a *Agent) StartContextMaintenance(ctx context.Context, id, provider string
 	if session.CurrentSessionID() != id {
 		_ = session.Close()
 		return nil, core.ErrSessionResumeUnsafe
+	}
+	if reported, ok := session.(interface{ GetWorkDir() string }); ok && dir != "" {
+		want, wantErr := filepath.EvalSymlinks(dir)
+		actual, actualErr := filepath.EvalSymlinks(reported.GetWorkDir())
+		rel, relErr := filepath.Rel(want, actual)
+		if wantErr != nil || actualErr != nil || relErr != nil || rel != "." {
+			_ = session.Close()
+			return nil, fmt.Errorf("%w: maintenance resumed a different workspace", core.ErrSessionResumeUnsafe)
+		}
 	}
 	return session, nil
 }

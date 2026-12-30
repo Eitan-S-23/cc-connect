@@ -69,7 +69,7 @@ func queryContextProjection(ctx context.Context, tx *sql.Tx, table, id string) (
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeContextResource(rows)
 	columns, err := rows.Columns()
 	if err != nil {
 		return nil, err

@@ -160,6 +160,9 @@ func cleanContextMessage(raw json.RawMessage, native bool, seen map[string]strin
 	if snapshots+failures == 0 {
 		return raw, 0, 0, before, after, messages, nil
 	}
+	if hasContextTextIndexes(item["text_elements"]) || hasContextTextIndexes(item["textElements"]) {
+		return nil, 0, 0, 0, 0, 0, fmt.Errorf("indexed native message cannot be safely cleaned")
+	}
 	var err error
 	item["content"], err = encodeEncryptedCleanup(content)
 	if err != nil {

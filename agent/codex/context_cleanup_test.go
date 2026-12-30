@@ -103,7 +103,11 @@ func contextFixtureProjection(t *testing.T, db *sql.DB, id string) ([]map[string
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback()
+	defer func() {
+		if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+			t.Errorf("close read-only projection transaction: %v", err)
+		}
+	}()
 	items, err := queryContextProjection(context.Background(), tx, "thread_items", id)
 	if err != nil {
 		t.Fatal(err)
