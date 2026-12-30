@@ -32,3 +32,9 @@ test('ordinary CI and release verification enforce the native isolation contract
     assert.match(read(name), /node --test \.github\/retry-native-isolation\.test\.cjs/, name);
   }
 });
+
+test('cold native compilation has a bounded budget without weakening runtime assertions', () => {
+  const source = read('.github/retry-native-smoke.cjs');
+  assert.match(source, /'-timeout=90s'/);
+  assert.match(source.slice(source.indexOf('const result=spawnSync')), /timeout:240000/);
+});
