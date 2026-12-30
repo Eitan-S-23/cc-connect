@@ -45,6 +45,9 @@ const cases = [
     from: 'cb.ButtonsEqual(DefaultBtn(t(MsgRetryCleanupTitle), queueActionValue("settings")))',
     to: 'cb.Buttons(DefaultBtn(t(MsgRetryCleanupTitle), queueActionValue("settings")))',
     package: './core', test: '^TestSessionQueueNarrowScreenButtons$' },
+  { name: 'unbound-native-first-input', source: 'core/recovery_delivery.go',
+    from: 'claimFresh := id == "" || id == ContinueSession', to: 'claimFresh := false',
+    package: './core', test: '^TestRecoveryFirstDispatchWithoutNativeIDDoesNotRepeatUnknownInput$' },
 ];
 const requested = process.argv.slice(2);
 if (requested.some(name => !cases.some(item => item.name === name))) throw new Error('Unknown regression case');

@@ -23,3 +23,6 @@
   fails. Codex app-server fixtures implement exact-thread `thread/read` with
   `includeTurns`; Claude writes to its explicitly isolated effective config store.
   Never bypass production receipt verification to make a simulated recovery pass.
+- An unbound native ID permits only one durable first-dispatch claim. Unknown
+  delivery cannot replay after restart without an exact identity and receipt;
+  failed pre-send persistence must roll back only its newly created claim.

@@ -86,3 +86,50 @@ func TestRecoveryFirstDispatchFailedClaimDoesNotBlockAProvenUnsentRuntime(t *tes
 		t.Fatal("a claim that failed before input left a permanent lock", err)
 	}
 }
+
+func TestRecoveryFirstDispatchWithoutNativeIDDoesNotRepeatUnknownInput(t *testing.T) {
+	e, _, _, base, session := newEncryptedTestFixture(t)
+	a := &recoveryReceiptAgent{encryptedTestAgent: base}
+	session.SetAgentSessionID("", a.Name())
+	session.RecoveryContext = "unbound snapshot"
+	runtime := &firstRecoveryRuntime{encryptedTestSession: &encryptedTestSession{}, fresh: true}
+	if _, err := e.recoveryPrompt(a, session, e.sessions, "first request", runtime); err != nil {
+		t.Fatal(err)
+	}
+	loaded := NewSessionManager(e.sessions.StorePath())
+	restored := loaded.GetOrCreateActive("test:user")
+	runtime.fresh = false
+	if _, err := e.recoveryPrompt(a, restored, loaded, "duplicate request", runtime); !errors.Is(err, errRecoveryUnconfirmed) {
+		t.Fatal("input with an unconfirmed native identity was repeated", err)
+	}
+	if runtime.reads != 0 || !restored.hasRecoveryContext() || restored.GetAgentSessionID() != "" {
+		t.Fatal("an unknown identity was read, replaced or lost its snapshot")
+	}
+	runtime.id, runtime.accepted = "confirmed-native-thread", true
+	restored.SetAgentSessionID(runtime.id, a.Name())
+	prepared, err := e.recoveryPrompt(a, restored, loaded, "remaining work", runtime)
+	if err != nil || prepared != "remaining work" || restored.hasRecoveryContext() {
+		t.Fatal("confirmed native acceptance did not consume the original snapshot", err)
+	}
+	key := runtime.id + ":" + RecoveryContextDigest("unbound snapshot")
+	saved := NewSessionManager(e.sessions.StorePath()).GetOrCreateActive("test:user")
+	if !saved.RecoveryAttempts[key] || !saved.RecoveryReceipts[key] || saved.RecoveryAttempts[":"+RecoveryContextDigest("unbound snapshot")] {
+		t.Fatal("the original unbound claim was not bound to its native identity")
+	}
+}
+
+func TestRecoveryFirstDispatchUnboundFailedSaveDoesNotBlockUnsentInput(t *testing.T) {
+	e, _, _, base, session := newEncryptedTestFixture(t)
+	a := &recoveryReceiptAgent{encryptedTestAgent: base}
+	session.SetAgentSessionID("", a.Name())
+	session.RecoveryContext = "snapshot"
+	path := e.sessions.storePath
+	e.sessions.storePath = path + "/not-a-directory"
+	if _, err := e.recoveryPrompt(a, session, e.sessions, "work"); err == nil {
+		t.Fatal("an unpersisted unbound claim allowed dispatch")
+	}
+	e.sessions.storePath = path
+	if _, err := e.recoveryPrompt(a, session, e.sessions, "work"); err != nil {
+		t.Fatal("a failed unbound claim permanently blocked unsent input", err)
+	}
+}

@@ -179,10 +179,22 @@ func (e *Engine) recoveryPrompt(agent Agent, session *Session, sm *SessionManage
 		return prompt, nil
 	}
 	if native {
-		if _, err := session.claimRecoveryAttempt(id, snapshot, digest, false); err != nil {
+		// An unbound ID cannot prove a previous input was rejected. Allow
+		// one durable first attempt, not an unverified replay.
+		claimFresh := id == "" || id == ContinueSession
+		claimed, err := session.claimRecoveryAttempt(id, snapshot, digest, claimFresh)
+		if err != nil {
 			return "", err
 		}
+		if !claimed {
+			return "", fmt.Errorf("%w: native recovery identity is not yet confirmed", errRecoveryUnconfirmed)
+		}
 		if err := sm.SaveChecked(); err != nil {
+			if claimFresh {
+				session.mu.Lock()
+				delete(session.RecoveryAttempts, id+":"+digest)
+				session.mu.Unlock()
+			}
 			return "", fmt.Errorf("persist recovered-history dispatch claim: %w", err)
 		}
 	}
