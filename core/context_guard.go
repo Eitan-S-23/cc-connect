@@ -125,7 +125,13 @@ func (e *Engine) contextPendingCounts(key string, session *Session) (int, int) {
 	e.queue.mu.Lock()
 	for _, v := range e.queue.items {
 		if (v.Key == key || v.Session == key) && v.Conversation == session.ID && v.Done < v.Total {
-			queued++
+			remaining := v.Total - v.Done
+			if v.Claim == "run" {
+				remaining--
+			}
+			if remaining > 0 {
+				queued++
+			}
 		}
 	}
 	e.queue.mu.Unlock()

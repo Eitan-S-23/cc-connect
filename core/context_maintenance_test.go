@@ -340,6 +340,16 @@ func TestContextResumeQueueVerifiesOriginalThreadBeforeReleasingSavedWork(t *tes
 	}
 }
 
+func TestContextPendingCountExcludesTheFailedOriginalClaim(t *testing.T) {
+	e, _, _, s := newContextTestFixture(t)
+	scope := queueScope{Session: "test:user", Key: "test:user", Conversation: s.ID, Actor: "user"}
+	e.queue.items = []queueItem{{queueScope: scope, Total: 1, Claim: "run"}, {queueScope: scope, Total: 3, Claim: "run"}, {queueScope: scope, Total: 1, Paused: true}}
+	queued, _ := e.contextPendingCounts("test:user", s)
+	if queued != 2 {
+		t.Fatal("the failed original was presented as queued work that will be replayed", queued)
+	}
+}
+
 func TestContextMaintenanceTranslationsAndMobileRows(t *testing.T) {
 	for key, translations := range contextMaintenanceMessages {
 		for _, lang := range []Language{LangEnglish, LangChinese, LangTraditionalChinese, LangJapanese, LangSpanish} {

@@ -46,6 +46,16 @@ func retryContractNames() []string {
 	return names
 }
 
+const retryCodexThread = "11111111-2222-4333-8444-555555555555"
+const retryCodexFreshThread = "66666666-7777-4888-8999-aaaaaaaaaaaa"
+
+func retryContractThread(name string) string {
+	if name == "codex" || name == "codex-app-server" {
+		return retryCodexThread
+	}
+	return "fixture-thread"
+}
+
 // Exercise the real registered adapters, mocking only CLI/server boundaries.
 // A new registration must be added to the fixture switch rather than silently
 // inheriting a green test without an executable retry path.
@@ -58,7 +68,7 @@ func TestRegisteredAgentsRetryInSameSession(t *testing.T) {
 			agent, dir := newRetryContractAgent(t, name)
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			requestedID := "fixture-thread"
+			requestedID := retryContractThread(name)
 			if name == "reasonix" {
 				requestedID = ""
 			}
@@ -220,6 +230,13 @@ func runRetryFixtureCLI() {
 				panic(err)
 			}
 			request += "\n" + string(body)
+			if name == "codex" {
+				cwd, err := os.Getwd()
+				if err != nil {
+					panic(err)
+				}
+				retryFixtureCodexHistory(os.Getenv("CODEX_HOME"), cwd, retryFixtureCodexExecThread(), string(body))
+			}
 		}
 		attempt := retryFixtureAttempt(request)
 		if os.Getenv("CC_TEST_RETRY_SUCCESS") != "" && attempt > 1 {
@@ -259,6 +276,7 @@ func runRetryFixtureCLI() {
 
 func retryFixturePersistent(name string) {
 	reader := bufio.NewReader(os.Stdin)
+	codexThread := retryCodexFreshThread
 	write := func(v any) {
 		data, _ := json.Marshal(v)
 		if name == "copilot" {
@@ -335,15 +353,29 @@ func retryFixturePersistent(name string) {
 			continue
 		}
 		if method == "turn/start" {
+			params, _ := raw["params"].(map[string]any)
+			input, _ := params["input"].([]any)
+			var prompt []string
+			for _, value := range input {
+				item, _ := value.(map[string]any)
+				if text, ok := item["text"].(string); ok {
+					prompt = append(prompt, text)
+				}
+			}
+			cwd, err := os.Getwd()
+			if err != nil {
+				panic(err)
+			}
+			retryFixtureCodexHistory(os.Getenv("CODEX_HOME"), cwd, codexThread, strings.Join(prompt, "\n"))
 			attempt := retryFixtureAttempt(string(data))
 			turn := fmt.Sprintf("turn-%d", attempt)
-			write(map[string]any{"jsonrpc": "2.0", "method": "turn/started", "params": map[string]any{"threadId": "fixture-thread", "turn": map[string]any{"id": turn}}})
+			write(map[string]any{"jsonrpc": "2.0", "method": "turn/started", "params": map[string]any{"threadId": codexThread, "turn": map[string]any{"id": turn}}})
 			if attempt > 1 && os.Getenv("CC_TEST_RETRY_SUCCESS") != "" {
-				write(map[string]any{"jsonrpc": "2.0", "method": "item/completed", "params": map[string]any{"threadId": "fixture-thread", "turnId": turn, "item": map[string]any{"type": "agentMessage", "text": "fixture task completed"}}})
-				write(map[string]any{"jsonrpc": "2.0", "method": "turn/completed", "params": map[string]any{"threadId": "fixture-thread", "turn": map[string]any{"id": turn, "status": "completed"}}})
+				write(map[string]any{"jsonrpc": "2.0", "method": "item/completed", "params": map[string]any{"threadId": codexThread, "turnId": turn, "item": map[string]any{"type": "agentMessage", "text": "fixture task completed"}}})
+				write(map[string]any{"jsonrpc": "2.0", "method": "turn/completed", "params": map[string]any{"threadId": codexThread, "turn": map[string]any{"id": turn, "status": "completed"}}})
 			} else {
-				write(map[string]any{"jsonrpc": "2.0", "method": "error", "params": map[string]any{"threadId": "fixture-thread", "turnId": turn, "error": map[string]any{"message": "HTTP 429 Too Many Requests"}}})
-				write(map[string]any{"jsonrpc": "2.0", "method": "turn/completed", "params": map[string]any{"threadId": "fixture-thread", "turn": map[string]any{"id": turn, "status": "failed", "error": map[string]any{"message": "HTTP 429 Too Many Requests"}}}})
+				write(map[string]any{"jsonrpc": "2.0", "method": "error", "params": map[string]any{"threadId": codexThread, "turnId": turn, "error": map[string]any{"message": "HTTP 429 Too Many Requests"}}})
+				write(map[string]any{"jsonrpc": "2.0", "method": "turn/completed", "params": map[string]any{"threadId": codexThread, "turn": map[string]any{"id": turn, "status": "failed", "error": map[string]any{"message": "HTTP 429 Too Many Requests"}}}})
 			}
 			// Acceptance may arrive after all terminal notifications.
 			write(map[string]any{"jsonrpc": "2.0", "id": raw["id"], "result": map[string]any{"turn": map[string]any{"id": turn}}})
@@ -357,7 +389,16 @@ func retryFixturePersistent(name string) {
 				result = map[string]any{"protocolVersion": "1"}
 			}
 		case "thread/start", "thread/resume":
-			result = map[string]any{"thread": map[string]any{"id": "fixture-thread"}}
+			if method == "thread/resume" {
+				params, _ := raw["params"].(map[string]any)
+				codexThread, _ = params["threadId"].(string)
+			}
+			cwd, err := os.Getwd()
+			if err != nil {
+				panic(err)
+			}
+			retryFixtureCodexHistory(os.Getenv("CODEX_HOME"), cwd, codexThread, "")
+			result = map[string]any{"thread": map[string]any{"id": codexThread}, "cwd": cwd}
 		case "session/new", "session/load", "session.create", "session.resume":
 			result = map[string]any{"sessionId": "fixture-thread"}
 		}
@@ -446,8 +487,9 @@ func checkRegisteredRecovery(t *testing.T, agent core.Agent, dir string) {
 	}
 	// Text can arrive before completion; wait for the durable ID and consumed
 	// pending injection, which are both necessary for safe continuation.
+	var completed *core.Session
 	for {
-		completed := core.NewSessionManager(path).GetOrCreateActive("fixture:user")
+		completed = core.NewSessionManager(path).GetOrCreateActive("fixture:user")
 		if completed.GetAgentSessionID() != "" && completed.RecoveryContext == "" {
 			break
 		}
@@ -455,6 +497,12 @@ func checkRegisteredRecovery(t *testing.T, agent core.Agent, dir string) {
 			t.Fatalf("recovered turn not durably completed: id=%q pending=%t", completed.GetAgentSessionID(), completed.RecoveryContext != "")
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+	if receipts, ok := agent.(core.RecoveryContextReceiptProvider); ok {
+		found, err := receipts.SessionHasRecoveryContext(context.Background(), completed.GetAgentSessionID(), fresh.RecoveryContext)
+		if err != nil || !found || !completed.RecoveryReceipts[completed.GetAgentSessionID()+":"+core.RecoveryContextDigest(fresh.RecoveryContext)] {
+			t.Fatalf("native recovery input acceptance was not durably recorded: %v", err)
+		}
 	}
 	trace, err := os.ReadFile(filepath.Join(dir, "state.trace"))
 	if err != nil || !strings.Contains(string(trace), "original task preserved across recovery") || !strings.Contains(string(trace), "continue only the remaining work") {
@@ -523,6 +571,12 @@ func newRetryContractAgent(t *testing.T, name string) (core.Agent, string) {
 	if name == "codex-app-server" {
 		registeredName = "codex"
 		opts["backend"] = "app-server"
+	}
+	if registeredName == "codex" {
+		home := filepath.Join(dir, "codex-home")
+		t.Setenv("CODEX_HOME", home)
+		opts["codex_home"] = home
+		retryFixtureCodexHistory(home, dir, retryCodexThread, "")
 	}
 	switch registeredName {
 	case "acp", "devin", "claudecode", "codex", "copilot", "cursor", "gemini", "iflow", "kimi", "opencode", "pi", "qoder", "antigravity":
@@ -595,7 +649,7 @@ func TestRegisteredAgentsAutoRetryCompletesTask(t *testing.T) {
 			path := filepath.Join(dir, "sessions.json")
 			manager := core.NewSessionManager(path)
 			original := manager.GetOrCreateActive("fixture:user")
-			expectedID := "fixture-thread"
+			expectedID := retryContractThread(name)
 			if name == "reasonix" {
 				s, err := agent.StartSession(context.Background(), "")
 				if err != nil {
@@ -675,7 +729,7 @@ func retryFixtureSuccess(name string) {
 		fmt.Println(`{"type":"step_start","sessionID":"fixture-thread"}`)
 		fmt.Println(`{"type":"text","part":{"text":"fixture task completed"}}`)
 	case "codex":
-		fmt.Println(`{"type":"thread.started","thread_id":"fixture-thread"}`)
+		fmt.Printf("{\"type\":\"thread.started\",\"thread_id\":%q}\n", retryFixtureCodexExecThread())
 		fmt.Println(`{"type":"item.completed","item":{"type":"agent_message","text":"fixture task completed"}}`)
 		fmt.Println(`{"type":"turn.completed"}`)
 	case "pi":
@@ -705,5 +759,54 @@ func retryFixtureSuccess(name string) {
 		}
 	default:
 		panic("missing successful retry fixture: " + name)
+	}
+}
+
+func retryFixtureCodexExecThread() string {
+	for _, arg := range os.Args {
+		if arg == retryCodexThread || arg == retryCodexFreshThread {
+			return arg
+		}
+	}
+	return retryCodexFreshThread
+}
+
+// Fake native acceptance must persist input even on a model failure. All paths
+// are confined to this test's configured home; no real Codex store is used.
+func retryFixtureCodexHistory(home, work, id, prompt string) {
+	root, err := filepath.Abs(filepath.Dir(os.Getenv("CC_TEST_RETRY_STATE")))
+	if err != nil {
+		panic(err)
+	}
+	abs, err := filepath.Abs(home)
+	rel, relErr := filepath.Rel(root, abs)
+	if err != nil || relErr != nil || home == "" || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		panic("Codex fixture home is outside its test directory")
+	}
+	if id != retryCodexThread && id != retryCodexFreshThread {
+		panic("invalid Codex fixture thread UUID")
+	}
+	dir := filepath.Join(abs, "sessions", "2026", "12", "30")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		panic(err)
+	}
+	file, err := os.OpenFile(filepath.Join(dir, "rollout-2026-12-30T00-00-00-"+id+".jsonl"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
+	if err != nil {
+		panic(err)
+	}
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		panic(err)
+	}
+	encoder := json.NewEncoder(file)
+	if info.Size() == 0 {
+		err = encoder.Encode(map[string]any{"type": "session_meta", "payload": map[string]any{"id": id, "cwd": work, "model_provider": "openai", "source": "cli"}})
+	}
+	if err == nil && prompt != "" {
+		err = encoder.Encode(map[string]any{"type": "response_item", "payload": map[string]any{"type": "message", "role": "user", "id": fmt.Sprintf("fixture-input-%d", info.Size()), "content": []any{map[string]any{"type": "input_text", "text": prompt}}}})
+	}
+	if err := errors.Join(err, file.Sync(), file.Close()); err != nil {
+		panic(err)
 	}
 }
