@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type retryMaintenanceAgent struct {
@@ -51,7 +52,7 @@ func TestRetryHistoryMaintenanceClosesOnlyMatchingRuntimeAndKeepsChatQueue(t *te
 	state.mu.Lock()
 	runtime, pending, actor := state.agentSession, len(state.pendingMessages), state.currentUserID
 	state.mu.Unlock()
-	if cleaned != 1 || runtime == nil || runtime == as || runtime.CurrentSessionID() != session.GetAgentSessionID() || pending != 1 || actor != "user" || !other.Alive() {
+	if cleaned != 1 || runtime == nil || runtime == as || runtime.CurrentSessionID() != session.GetAgentSessionID() || pending != 1 || actor != "user" || !other.Alive() || !session.contextIdentityProtected() {
 		t.Fatal("maintenance changed thread/chat/pending queue")
 	}
 	if len(decoy.getSent()) != 0 || !strings.Contains(strings.Join(p.getSent(), "\n"), "fixture-backup") {
@@ -60,6 +61,43 @@ func TestRetryHistoryMaintenanceClosesOnlyMatchingRuntimeAndKeepsChatQueue(t *te
 	starts, _, _ := base.snapshot()
 	if len(starts) != 2 || starts[1].id != session.GetAgentSessionID() || !strings.Contains(strings.Join(starts[1].env, "\n"), "CC_SESSION_KEY=test:user") {
 		t.Fatal("resume lost original source route", starts)
+	}
+}
+
+func TestRetryHistoryMaintenanceQueuedTurnReadsTheResumedRuntime(t *testing.T) {
+	e, p, _, base, session := newEncryptedTestFixture(t)
+	_ = e.projectState.SetRetryCleanup(true)
+	cleaned := 0
+	a := &retryMaintenanceAgent{encryptedTestAgent: base, clean: func(context.Context, string, RetryHistoryRequest) (RetryHistoryResult, error) {
+		cleaned++
+		return RetryHistoryResult{Requests: 1, Failures: 1, Bytes: 500, BackupPath: "fixture-backup"}, nil
+	}}
+	e.agent = a
+	as, _ := base.StartSession(context.Background(), session.GetAgentSessionID())
+	state := &interactiveState{agentSession: as, agent: a, platform: p, replyCtx: "original-window", ccSessionKey: "test:user", currentUserID: "user", busySession: session,
+		retryHistory:    &retryHistoryRun{failed: []RetryHistoryCheckpoint{{ThreadID: session.GetAgentSessionID(), Offset: 10}}, current: &RetryHistoryCheckpoint{ThreadID: session.GetAgentSessionID(), Offset: 20}},
+		pendingMessages: []queuedMessage{{content: "next queued work", replyCtx: "original-window", platform: p, userID: "user", msgPlatform: "test", msgSessionKey: "test:user", messageID: "queued-message"}}}
+	e.interactiveStates["test:user"] = state
+	gen, _ := session.TryLock()
+	defer session.Unlock(gen)
+	as.(*encryptedTestSession).events <- Event{Type: EventResult, Done: true, Content: "first successful turn", SessionID: session.GetAgentSessionID()}
+	done := make(chan struct{})
+	go func() {
+		e.processInteractiveEvents(state, session, e.sessions, "test:user", "first-message", time.Now(), nil, nil, "original-window", gen)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("queued turn waited on the closed pre-cleanup runtime")
+	}
+	text := strings.Join(p.getSent(), "\n")
+	if cleaned != 1 || !strings.Contains(text, "first successful turn") || !strings.Contains(text, "continued original task") || strings.Contains(text, "agent process exited") {
+		t.Fatal("cleanup stranded the next original-window queued turn", text)
+	}
+	_, live, _ := base.snapshot()
+	if len(live) != 2 || len(live[1].getSentPrompts()) != 1 || !strings.Contains(live[1].getSentPrompts()[0], "next queued work") {
+		t.Fatal("next work did not use the resumed original ID")
 	}
 }
 

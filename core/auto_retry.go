@@ -432,7 +432,18 @@ func (e *Engine) processInteractiveEvents(state *interactiveState, session *Sess
 		err := e.processInteractiveAttempt(state, session, sessions, sessionKey, msgID, turnStart, stopTyping, sendDone, replyCtx, r, lockGen, buffered, &accounting, turn)
 		state.mu.Lock()
 		replyCtx = state.replyCtx
+		currentRuntime := state.agentSession
 		state.mu.Unlock()
+		if currentRuntime != nil && currentRuntime != as {
+			if policy != nil {
+				policy.SetRetryProgressHandler(nil)
+			}
+			as = currentRuntime
+			policy, supported = as.(RateLimitRetrySession)
+			if policy != nil && r != nil {
+				policy.SetRetryProgressHandler(r.progressText)
+			}
+		}
 		if canClean && r != nil && err != nil && turn == nil && !session.contextHistoryBlocked() && e.encryptedCleanupAutoEnabled() {
 			if recovery, ok := agent.(SessionRecoveryProvider); ok && recovery.CanRecoverSession(err) {
 				if r.claimEncryptedRepair() {

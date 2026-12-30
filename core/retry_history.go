@@ -181,6 +181,17 @@ func (e *Engine) completeRetryHistory(state *interactiveState, session *Session,
 	if !session.ownsTurn(gen) || session.historyBlocked() || as.CurrentSessionID() != id || !contextSelectionCurrent(sm, source, session, id, selection) {
 		return
 	}
+	session.mu.Lock()
+	previousProtection := session.ContextProtectedThreadID
+	session.ContextProtectedThreadID = id
+	session.mu.Unlock()
+	if err := sm.SaveChecked(); err != nil {
+		session.mu.Lock()
+		session.ContextProtectedThreadID = previousProtection
+		session.mu.Unlock()
+		e.send(p, rc, e.i18n.T(MsgRetryCleanupFailed))
+		return
+	}
 	if err := e.closeContextMaintenanceRuntime(key, state, id); err != nil {
 		state.mu.Lock()
 		state.recoveryQueueHeld = true

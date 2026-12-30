@@ -38,6 +38,9 @@ const cases = [
   { name: 'claude-retry-request-cleanup', source: 'agent/claudecode/retry_history.go',
     from: 'if safe && kind == "user" && !cp.KeepRequest', to: 'if false && safe && kind == "user" && !cp.KeepRequest',
     package: './agent/claudecode', test: '^TestRetryHistoryClaudePreservesLinksUsefulToolsAndOriginalRequest$' },
+  { name: 'resumed-queue-event-stream', source: 'core/engine.go',
+    from: 'events = runtime.Events()', to: '_ = runtime',
+    package: './core', test: '^TestRetryHistoryMaintenanceQueuedTurnReadsTheResumedRuntime$' },
 ];
 const directory = inside('.cache/quota-retry-handoff-regressions');
 const logs = inside('.cache/verification/quota-retry-handoff');

@@ -7218,6 +7218,11 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 
 			if !event.Synthetic {
 				e.completeRetryHistory(state, session, sessions, sessionKey, lockGen)
+				state.mu.Lock()
+				if runtime := state.agentSession; runtime != nil {
+					events = runtime.Events()
+				}
+				state.mu.Unlock()
 			}
 
 			// Auto-compress after finishing a turn, before sending any queued messages.
@@ -7289,6 +7294,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				state.fromVoice = queued.fromVoice
 				state.currentTurnUserMessageTimeMs = queued.userMessageTimeMs
 				state.mu.Unlock()
+				e.beginRetryHistory(state, &Message{UserID: queued.userID, FromHeartbeat: queued.fromHeartbeat, schedule: queued.schedule})
 
 				// Stop the previous turn's typing indicator
 				e.resetAutoRetryForQueued(retry)
@@ -7328,6 +7334,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 					}
 					prompt, err := e.recoveryPrompt(replyAgent, session, sessions, queuedPrompt, as)
 					if err == nil {
+						e.captureRetryHistory(state, as, prompt, len(queued.images)+len(queued.files) > 0)
 						err = as.Send(prompt, queued.messageID, queued.images, queued.files)
 					}
 					nextSend <- err
@@ -7724,6 +7731,7 @@ func (e *Engine) drainPendingMessages(state *interactiveState, session *Session,
 		state.fromVoice = queued.fromVoice
 		state.currentTurnUserMessageTimeMs = queued.userMessageTimeMs
 		state.mu.Unlock()
+		e.beginRetryHistory(state, &Message{UserID: queued.userID, FromHeartbeat: queued.fromHeartbeat, schedule: queued.schedule})
 		if idleReady {
 			e.stopUnsolicitedReader(state)
 			e.cancelAgentSessionIdleClose(state)
@@ -7754,6 +7762,7 @@ func (e *Engine) drainPendingMessages(state *interactiveState, session *Session,
 			}
 			prepared, err := e.recoveryPrompt(state.agent, session, sessions, prompt, as)
 			if err == nil {
+				e.captureRetryHistory(state, as, prepared, len(queued.images)+len(queued.files) > 0)
 				err = as.Send(prepared, queued.messageID, queued.images, queued.files)
 			}
 			sendDone <- err
