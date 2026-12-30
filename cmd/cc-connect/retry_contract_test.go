@@ -277,6 +277,7 @@ func runRetryFixtureCLI() {
 func retryFixturePersistent(name string) {
 	reader := bufio.NewReader(os.Stdin)
 	codexThread := retryCodexFreshThread
+	codexTurns := []any{}
 	write := func(v any) {
 		data, _ := json.Marshal(v)
 		if name == "copilot" {
@@ -316,6 +317,7 @@ func retryFixturePersistent(name string) {
 		}
 		if name == "claudecode" {
 			if raw["type"] == "user" {
+				retryFixtureClaudeHistory(raw)
 				if retryFixtureAttempt(string(data)) > 1 && os.Getenv("CC_TEST_RETRY_SUCCESS") != "" {
 					write(map[string]any{"type": "result", "result": "fixture task completed", "session_id": "fixture-thread"})
 					continue
@@ -369,6 +371,13 @@ func retryFixturePersistent(name string) {
 			retryFixtureCodexHistory(os.Getenv("CODEX_HOME"), cwd, codexThread, strings.Join(prompt, "\n"))
 			attempt := retryFixtureAttempt(string(data))
 			turn := fmt.Sprintf("turn-%d", attempt)
+			status := "failed"
+			if attempt > 1 && os.Getenv("CC_TEST_RETRY_SUCCESS") != "" {
+				status = "completed"
+			}
+			codexTurns = append(codexTurns, map[string]any{"id": turn, "status": status, "items": []any{
+				map[string]any{"type": "userMessage", "id": "input-" + turn, "content": input},
+			}})
 			write(map[string]any{"jsonrpc": "2.0", "method": "turn/started", "params": map[string]any{"threadId": codexThread, "turn": map[string]any{"id": turn}}})
 			if attempt > 1 && os.Getenv("CC_TEST_RETRY_SUCCESS") != "" {
 				write(map[string]any{"jsonrpc": "2.0", "method": "item/completed", "params": map[string]any{"threadId": codexThread, "turnId": turn, "item": map[string]any{"type": "agentMessage", "text": "fixture task completed"}}})
@@ -399,6 +408,12 @@ func retryFixturePersistent(name string) {
 			}
 			retryFixtureCodexHistory(os.Getenv("CODEX_HOME"), cwd, codexThread, "")
 			result = map[string]any{"thread": map[string]any{"id": codexThread}, "cwd": cwd}
+		case "thread/read":
+			params, _ := raw["params"].(map[string]any)
+			if params["threadId"] != codexThread || params["includeTurns"] != true {
+				panic("native receipt must read the exact thread with turns")
+			}
+			result = map[string]any{"thread": map[string]any{"id": codexThread, "turns": codexTurns, "status": map[string]any{"type": "idle"}}}
 		case "session/new", "session/load", "session.create", "session.resume":
 			result = map[string]any{"sessionId": "fixture-thread"}
 		}
@@ -577,6 +592,9 @@ func newRetryContractAgent(t *testing.T, name string) (core.Agent, string) {
 		t.Setenv("CODEX_HOME", home)
 		opts["codex_home"] = home
 		retryFixtureCodexHistory(home, dir, retryCodexThread, "")
+	}
+	if registeredName == "claudecode" {
+		t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(dir, "claude-config"))
 	}
 	switch registeredName {
 	case "acp", "devin", "claudecode", "codex", "copilot", "cursor", "gemini", "iflow", "kimi", "opencode", "pi", "qoder", "antigravity":
@@ -774,15 +792,7 @@ func retryFixtureCodexExecThread() string {
 // Fake native acceptance must persist input even on a model failure. All paths
 // are confined to this test's configured home; no real Codex store is used.
 func retryFixtureCodexHistory(home, work, id, prompt string) {
-	root, err := filepath.Abs(filepath.Dir(os.Getenv("CC_TEST_RETRY_STATE")))
-	if err != nil {
-		panic(err)
-	}
-	abs, err := filepath.Abs(home)
-	rel, relErr := filepath.Rel(root, abs)
-	if err != nil || relErr != nil || home == "" || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		panic("Codex fixture home is outside its test directory")
-	}
+	abs := retryFixtureNativeHome(home)
 	if id != retryCodexThread && id != retryCodexFreshThread {
 		panic("invalid Codex fixture thread UUID")
 	}
@@ -806,6 +816,51 @@ func retryFixtureCodexHistory(home, work, id, prompt string) {
 	if err == nil && prompt != "" {
 		err = encoder.Encode(map[string]any{"type": "response_item", "payload": map[string]any{"type": "message", "role": "user", "id": fmt.Sprintf("fixture-input-%d", info.Size()), "content": []any{map[string]any{"type": "input_text", "text": prompt}}}})
 	}
+	if err := errors.Join(err, file.Sync(), file.Close()); err != nil {
+		panic(err)
+	}
+}
+
+func retryFixtureNativeHome(home string) string {
+	root, err := filepath.Abs(filepath.Dir(os.Getenv("CC_TEST_RETRY_STATE")))
+	if err != nil {
+		panic(err)
+	}
+	abs, err := filepath.Abs(home)
+	rel, relErr := filepath.Rel(root, abs)
+	if err != nil || relErr != nil || home == "" || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		panic("native fixture home is outside its test directory")
+	}
+	return abs
+}
+
+// Claude persists accepted input before emitting a success or failure result.
+func retryFixtureClaudeHistory(raw map[string]any) {
+	home := retryFixtureNativeHome(os.Getenv("CLAUDE_CONFIG_DIR"))
+	work, err := os.Getwd()
+	if err != nil {
+		panic(err)
+	}
+	key := strings.Map(func(r rune) rune {
+		if r >= 128 || strings.ContainsRune("/\\:_ ~.@", r) {
+			return '-'
+		}
+		return r
+	}, work)
+	dir := filepath.Join(home, "projects", key)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		panic(err)
+	}
+	file, err := os.OpenFile(filepath.Join(dir, "fixture-thread.jsonl"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
+	if err != nil {
+		panic(err)
+	}
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		panic(err)
+	}
+	err = json.NewEncoder(file).Encode(map[string]any{"type": "user", "sessionId": "fixture-thread", "uuid": fmt.Sprintf("fixture-input-%d", info.Size()), "cwd": work, "message": raw["message"]})
 	if err := errors.Join(err, file.Sync(), file.Close()); err != nil {
 		panic(err)
 	}

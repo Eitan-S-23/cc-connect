@@ -19,3 +19,7 @@
 - Require Linux/Windows failing-before/passing-after overlay proofs, full/race/CUJ
   suites and a real Codex maintenance fixture with a local mock API. No actual
   user robot/session is a development fixture; do not deploy test binaries.
+- Registered CLI fixtures must persist native accepted input even when the model
+  fails. Codex app-server fixtures implement exact-thread `thread/read` with
+  `includeTurns`; Claude writes to its explicitly isolated effective config store.
+  Never bypass production receipt verification to make a simulated recovery pass.

@@ -41,10 +41,17 @@ const cases = [
   { name: 'resumed-queue-event-stream', source: 'core/engine.go',
     from: 'events = runtime.Events()', to: '_ = runtime',
     package: './core', test: '^TestRetryHistoryMaintenanceQueuedTurnReadsTheResumedRuntime$' },
+  { name: 'queue-cleanup-mobile-layout', source: 'core/session_queue_card.go',
+    from: 'cb.ButtonsEqual(DefaultBtn(t(MsgRetryCleanupTitle), queueActionValue("settings")))',
+    to: 'cb.Buttons(DefaultBtn(t(MsgRetryCleanupTitle), queueActionValue("settings")))',
+    package: './core', test: '^TestSessionQueueNarrowScreenButtons$' },
 ];
+const requested = process.argv.slice(2);
+if (requested.some(name => !cases.some(item => item.name === name))) throw new Error('Unknown regression case');
+const selected = requested.length ? cases.filter(item => requested.includes(item.name)) : cases;
 const directory = inside('.cache/quota-retry-handoff-regressions');
 const logs = inside('.cache/verification/quota-retry-handoff');
-for (const item of cases) {
+for (const item of selected) {
   inside(item.source);
   for (const suffix of ['.go','.json']) inside(path.join(directory,item.name+suffix));
   for (const suffix of ['-before.log','-after.log']) inside(path.join(logs,item.name+suffix));
@@ -57,7 +64,7 @@ function run(args, filename) {
   fs.writeFileSync(filename,output,{flag:'wx'});
   return {status:result.status,output};
 }
-for (const item of cases) {
+for (const item of selected) {
   const filename=inside(item.source);
   const source=fs.readFileSync(filename,'utf8').replaceAll('\r\n','\n');
   if(source.split(item.from).length-1!==1) throw new Error('Mutation anchor changed: '+item.name);
