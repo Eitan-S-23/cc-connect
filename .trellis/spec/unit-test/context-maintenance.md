@@ -36,3 +36,6 @@
 - A dedicated Linux/Windows gate uses pinned real Codex to generate history through
   a local mock API, then resume the cleaned history and read shortened inputs with
   the original ID. Cleanup/resume/read must send no additional model work request.
+- Real Codex retry maintenance runs in a dedicated Windows job, independent of
+  the long process/restart/full-suite job. Both jobs remain required; a native CLI
+  runner startup failure must never substitute for full-suite assertions or skips.

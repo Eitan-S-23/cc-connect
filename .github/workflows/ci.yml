@@ -47,6 +47,9 @@ jobs:
       - name: Verify structured Go failure reporting
         run: node --test .github/report-go-test.test.cjs
 
+      - name: Verify independent Windows native retry gate
+        run: node --test .github/retry-native-isolation.test.cjs
+
       - name: Lint GitHub workflows
         run: |
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.8

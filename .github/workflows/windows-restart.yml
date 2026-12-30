@@ -112,11 +112,6 @@ jobs:
         env:
           HOME: ${{ github.workspace }}\.cache\profile
         run: .github/windows-ci-command.ps1 retry-evidence-regressions node .github/retry-evidence-regression.cjs
-      - name: Verify real pinned Codex reads shortened original-thread history
-        timeout-minutes: 6
-        env:
-          HOME: ${{ github.workspace }}\.cache\profile
-        run: .github/windows-ci-command.ps1 retry-native-smoke node .github/retry-native-smoke.cjs
       - name: Full Windows tests
         id: windows_suite
         timeout-minutes: 20
@@ -152,4 +147,32 @@ jobs:
         with:
           name: windows-restart-evidence
           path: .cache/evidence/
+          retention-days: 14
+
+  native_retry:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: ${{ github.workspace }}
+    env:
+      HOME: ${{ github.workspace }}\.cache\profile
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          set-safe-directory: false
+      - name: Prepare isolated native retry tools and output paths
+        run: .github/windows-restart-env.ps1
+      - name: Verify real pinned Codex reads shortened original-thread history
+        timeout-minutes: 10
+        run: .github/windows-ci-command.ps1 retry-native-smoke node .github/retry-native-smoke.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-native-retry-evidence
+          path: |
+            .cache/evidence/retry-native-smoke.log
+            .cache/verification/retry-native-smoke.log
           retention-days: 14
