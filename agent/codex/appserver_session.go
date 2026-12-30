@@ -208,8 +208,10 @@ type appServerSession struct {
 	approvalsMu      sync.Mutex
 	pendingApprovals map[string]chan core.PermissionResult
 
-	threadID atomic.Value
-	alive    atomic.Bool
+	threadID             atomic.Value
+	alive                atomic.Bool
+	freshRecovery        atomic.Bool
+	recoveryInputStarted atomic.Bool
 
 	closeOnce sync.Once
 	wg        sync.WaitGroup
@@ -463,6 +465,7 @@ func (s *appServerSession) ensureThread(resumeID string) error {
 	}
 	s.applyThreadRuntimeState(resp.Cwd, resp.Model, resp.ReasoningEffort)
 	s.threadID.Store(resp.Thread.ID)
+	s.freshRecovery.Store(true)
 	slog.Info("codex app-server thread started", "thread_id", resp.Thread.ID)
 	return nil
 }
@@ -651,8 +654,10 @@ func (s *appServerSession) Send(prompt string, messageID string, images []core.I
 	}
 
 	if activeTurn != "" {
+		s.recoveryInputStarted.Store(true)
 		return s.steerTurn(threadID, activeTurn, input)
 	}
+	s.recoveryInputStarted.Store(true)
 	return s.startTurn(threadID, input, turnRevision)
 }
 

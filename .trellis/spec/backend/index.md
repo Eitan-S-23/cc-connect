@@ -10,6 +10,8 @@ describe contracts, not permission to build, install, restart or write elsewhere
 
 - [Reply display](display-mode.md): project-scoped mode selection and fixed rich
   completion timestamps.
+- [Provider quota and retry cleanup](provider-quota-retry.md): independent
+  quota queries, default-off card settings and scoped native failure cleanup.
 
 - [Live delegation](relay-live.md): global switch, private inbox routing,
   atomic idle admission and normal conversation output.

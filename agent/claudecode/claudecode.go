@@ -81,7 +81,8 @@ type Agent struct {
 	// means legacy spawn as the supervisor user. See core/runas.go.
 	spawnOpts core.SpawnOptions
 
-	mu sync.RWMutex
+	mu             sync.RWMutex
+	retryCleanupMu sync.Mutex
 }
 
 var claudeProviderManagedEnvVars = map[string]struct{}{

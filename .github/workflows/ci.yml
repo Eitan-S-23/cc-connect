@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, feature/relay-live-handoff-multiselect, feature/relay-live-ps-wake, feature/relay-live-context-maintenance]
+    branches: [main, feature/relay-live-handoff-multiselect, feature/relay-live-ps-wake, feature/relay-live-context-maintenance, feature/relay-live-quota-retry-handoff]
   pull_request:
     branches: [main]
   workflow_dispatch:

@@ -597,6 +597,9 @@ type Engine struct {
 	stopping            bool
 	replyFooterMu       sync.Mutex
 	replyFooterUsage    replyFooterUsageCache
+	providerQuotas      *ProviderQuotaService
+	quotaFormsMu        sync.Mutex
+	quotaForms          map[string]quotaSettingsForm
 
 	// pendingRestartNotify is queued at startup if a /restart was consumed
 	// from the run/restart_notify file. It is dispatched on the first
@@ -666,6 +669,7 @@ type interactiveState struct {
 	ccSessionKey             string
 	encryptedQueueHeld       bool
 	contextQueueHeld         bool
+	recoveryQueueHeld        bool
 	contextResumeOne         bool
 	contextPreview           *contextCleanupPreview
 	lastRecallProbeMessageID string
@@ -713,6 +717,7 @@ type interactiveState struct {
 	// foreground turn (including a queued turn after EventResult).
 	currentTurnUserMessageTimeMs int64
 	queueReceipt                 *sessionQueueReceipt
+	retryHistory                 *retryHistoryRun
 
 	// currentUserID / currentUserName identify the sender of the message that
 	// started the in-flight turn. They feed the attention-notify @mention and
@@ -4384,7 +4389,9 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 	state.activeSetup = msg.relaySetup
 	state.contextQueueHeld = session.contextHistoryBlocked()
 	state.contextResumeOne = msg.contextMaintenanceResume
+	state.recoveryQueueHeld = false
 	state.mu.Unlock()
+	e.beginRetryHistory(state, msg)
 	stopRecallMonitor := e.startMessageRecallMonitor(interactiveKey)
 	defer stopRecallMonitor()
 
@@ -4507,8 +4514,9 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 			sendDone <- fmt.Errorf("agent session became nil")
 			return
 		}
-		prompt, err := e.recoveryPrompt(agent, session, sessions, promptContent)
+		prompt, err := e.recoveryPrompt(agent, session, sessions, promptContent, as)
 		if err == nil {
+			e.captureRetryHistory(state, as, prompt, len(msg.Images)+len(msg.Files) > 0)
 			err = as.Send(prompt, msg.MessageID, msg.Images, msg.Files)
 		}
 		sendDone <- err
@@ -6028,6 +6036,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 					attention.failure = MsgAttentionSendFailed
 					contextHeld := e.holdContextQueueFailure(state, session, sessions, sessionKey, err, retry)
 					encryptedHeld := e.holdEncryptedQueueFailure(state, session, sessions, sessionKey, err, retry)
+					recoveryHeld := e.holdRecoveryQueueFailure(state, session, err)
 					slog.Error("failed to send prompt", "error", err, "session_key", sessionKey)
 					state.mu.Lock()
 					state.eventsNeedResync = true
@@ -6037,16 +6046,18 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 						stopTyping()
 						stopTyping = nil
 					}
-					if !contextHeld && !encryptedHeld && (retry == nil || state.agentSession == nil || !state.agentSession.Alive()) {
+					if !contextHeld && !encryptedHeld && !recoveryHeld && (retry == nil || state.agentSession == nil || !state.agentSession.Alive()) {
 						e.notifyDroppedQueuedMessages(state, err)
 					}
-					if !contextHeld && !encryptedHeld && (state.agentSession == nil || !state.agentSession.Alive()) {
+					if !contextHeld && !encryptedHeld && !recoveryHeld && (state.agentSession == nil || !state.agentSession.Alive()) {
 						e.cleanupInteractiveState(sessionKey, state)
 					}
 					state.mu.Lock()
 					p := state.platform
 					state.mu.Unlock()
-					if contextHeld {
+					if recoveryHeld {
+						e.send(p, replyCtx, e.i18n.T(MsgRecoveryDeliveryUnknown))
+					} else if contextHeld {
 						e.sendWithCard(p, replyCtx, e.contextPauseCard(sessionKey, session, ""))
 					} else {
 						e.send(p, replyCtx, fmt.Sprintf(e.i18n.T(MsgError), err))
@@ -6822,7 +6833,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				continue
 			}
 			completedAt := time.Now()
-			if session.hasRecoveryContext() && !event.Synthetic {
+			if (session.hasRecoveryContext() || retryHistoryNeedsSettlement(state)) && !event.Synthetic {
 				if err := settleRecoveryTurn(e.ctx, state.agentSession, pendingSend); err != nil {
 					pendingSend = nil
 					bufferedEvents = append([]Event{{Type: EventError, Error: err}}, bufferedEvents...)
@@ -6847,8 +6858,8 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 						}
 					}
 					if !event.Synthetic && currentID != ContinueSession {
-						if _, native := state.agent.(RecoveryContextReceiptProvider); native {
-							e.confirmRecoveryDelivery(state.agent, session, sessions)
+						if _, native := recoveryReceiptProvider(state.agent, []AgentSession{state.agentSession}); native {
+							e.confirmRecoveryDelivery(state.agent, session, sessions, state.agentSession)
 						} else {
 							session.clearRecoveryContext()
 						}
@@ -7205,6 +7216,10 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				slog.Debug("tts: not enabled", "tts_nil", e.tts == nil, "enabled", e.tts != nil && e.tts.Enabled, "tts_obj_nil", e.tts == nil || e.tts.TTS == nil)
 			}
 
+			if !event.Synthetic {
+				e.completeRetryHistory(state, session, sessions, sessionKey, lockGen)
+			}
+
 			// Auto-compress after finishing a turn, before sending any queued messages.
 			if triggerAutoCompress {
 				compressor, ok := e.agent.(ContextCompressor)
@@ -7236,7 +7251,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			// Check for queued messages — if present, continue the event loop
 			// for the next turn instead of returning.
 			state.mu.Lock()
-			if state.contextQueueHeld || session.contextHistoryBlocked() {
+			if state.contextQueueHeld || state.recoveryQueueHeld || session.contextHistoryBlocked() {
 				one := state.contextResumeOne
 				state.contextResumeOne = false
 				state.mu.Unlock()
@@ -7264,6 +7279,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				state.replyCtx = queued.replyCtx
 				state.currentMessageID = queued.messageID
 				state.queueReceipt = nil
+				state.retryHistory = nil
 				state.currentUserID = queued.userID
 				state.currentUserName = queued.userName
 				state.fromHeartbeat = queued.fromHeartbeat
@@ -7310,7 +7326,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 						nextSend <- fmt.Errorf("agent session became nil")
 						return
 					}
-					prompt, err := e.recoveryPrompt(replyAgent, session, sessions, queuedPrompt)
+					prompt, err := e.recoveryPrompt(replyAgent, session, sessions, queuedPrompt, as)
 					if err == nil {
 						err = as.Send(prompt, queued.messageID, queued.images, queued.files)
 					}
@@ -7635,7 +7651,7 @@ func (e *Engine) drainPendingMessages(state *interactiveState, session *Session,
 	idleReady := false
 	for {
 		state.mu.Lock()
-		if state.contextQueueHeld || session.contextHistoryBlocked() {
+		if state.contextQueueHeld || state.recoveryQueueHeld || session.contextHistoryBlocked() {
 			session.Unlock(lockGen)
 			state.mu.Unlock()
 			return true
@@ -7698,6 +7714,7 @@ func (e *Engine) drainPendingMessages(state *interactiveState, session *Session,
 		state.replyCtx = queued.replyCtx
 		state.currentMessageID = queued.messageID
 		state.queueReceipt = nil
+		state.retryHistory = nil
 		state.currentUserID = queued.userID
 		state.currentUserName = queued.userName
 		state.fromHeartbeat = queued.fromHeartbeat
@@ -7735,7 +7752,7 @@ func (e *Engine) drainPendingMessages(state *interactiveState, session *Session,
 				sendDone <- fmt.Errorf("agent session became nil")
 				return
 			}
-			prepared, err := e.recoveryPrompt(state.agent, session, sessions, prompt)
+			prepared, err := e.recoveryPrompt(state.agent, session, sessions, prompt, as)
 			if err == nil {
 				err = as.Send(prepared, queued.messageID, queued.images, queued.files)
 			}
@@ -10170,33 +10187,20 @@ func (e *Engine) cmdStatus(p Platform, msg *Message) {
 }
 
 func (e *Engine) cmdUsage(p Platform, msg *Message) {
-	agent, _, _, err := e.commandContext(p, msg)
-	if err != nil {
-		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgWsResolutionError, err))
+	args := splitCommandArgs(msg.Content)
+	if len(args) > 1 {
+		if args[1] == "quota" {
+			e.handleQuotaSettings(p, msg, args[2:])
+			return
+		}
+		if len(args) == 2 && args[1] == "refresh" {
+			e.queryUsage(p, msg, false)
+			return
+		}
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgQuotaUsage))
 		return
 	}
-
-	reporter, ok := agent.(UsageReporter)
-	if !ok {
-		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgUsageNotSupported))
-		return
-	}
-
-	fetchCtx, cancel := context.WithTimeout(e.ctx, 10*time.Second)
-	defer cancel()
-
-	report, err := reporter.GetUsage(fetchCtx)
-	if err != nil {
-		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgUsageFetchFailed, err))
-		return
-	}
-
-	if supportsCards(p) {
-		e.replyWithCard(p, msg.ReplyCtx, e.renderUsageCard(report))
-		return
-	}
-
-	e.reply(p, msg.ReplyCtx, formatUsageReport(report, e.i18n.CurrentLang()))
+	e.queryUsage(p, msg, true)
 }
 
 func formatUsageReport(report *UsageReport, lang Language) string {

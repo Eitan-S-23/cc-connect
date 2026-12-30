@@ -46,9 +46,10 @@ type queueItem struct {
 	Interval                      time.Duration
 	Due, EditingUntil             time.Time
 	Paused, Continue, Uncertain   bool
-	EncryptedHold                 bool   `json:"encrypted_hold,omitempty"`
-	ContextHold                   bool   `json:"context_hold,omitempty"`
-	Claim                         string // run or steer; written before dispatch, never automatically replayed
+	EncryptedHold                 bool                     `json:"encrypted_hold,omitempty"`
+	ContextHold                   bool                     `json:"context_hold,omitempty"`
+	RetryFailures                 []RetryHistoryCheckpoint `json:"retry_failures,omitempty"`
+	Claim                         string                   // run or steer; written before dispatch, never automatically replayed
 }
 
 func queueToken() string {
@@ -269,8 +270,10 @@ func (e *Engine) pauseQueueForStop(session, actor string) {
 
 // A process exit, shutdown, synthetic terminal or ambiguous send is not success.
 type sessionQueueReceipt struct {
-	id     string
-	result atomic.Int32
+	id            string
+	result        atomic.Int32
+	retryFailures []RetryHistoryCheckpoint
+	original      bool
 }
 
 const (
@@ -303,7 +306,11 @@ func (e *Engine) queueDispatchAllowed(msg *Message, session *Session, sm *Sessio
 func (st *interactiveState) recordQueueResult(success bool) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if st.queueReceipt == nil || st.stopped || st.attentionStopRequested {
+	if st.stopped || st.attentionStopRequested {
+		return
+	}
+	st.finishRetryHistoryLocked(success)
+	if st.queueReceipt == nil {
 		return
 	}
 	result := queueFailed
@@ -399,7 +406,7 @@ func (v queueItem) message(rc any) *Message {
 		SessionKey: v.Session, Platform: v.Platform, MessageID: v.Message,
 		UserID: v.Actor, UserName: v.UserName, ChannelID: v.Channel, ChannelKey: v.ChannelKey,
 		Content: v.Prompt, Images: v.Images, Files: v.Files, FromVoice: v.Voice,
-		ReplyCtx: rc, UserMessageTimeMs: v.CreatedMS, queueReceipt: &sessionQueueReceipt{id: v.ID},
+		ReplyCtx: rc, UserMessageTimeMs: v.CreatedMS, queueReceipt: &sessionQueueReceipt{id: v.ID, retryFailures: slices.Clone(v.RetryFailures), original: v.Done == 0},
 	}
 }
 
@@ -458,7 +465,7 @@ func (e *Engine) tryQueueTurn(v queueItem) {
 	go func() {
 		e.processInteractiveMessageWith(p, msg, session, agent, sm, v.Key, workspace, v.Session, gen)
 		result := msg.queueReceipt.result.Load()
-		if err := e.queue.finish(v.ID, result); err != nil {
+		if err := e.queue.finish(v.ID, result, msg.queueReceipt); err != nil {
 			slog.Error("save queue result", "error", err)
 			e.send(p, rc, e.i18n.T(qWriteError))
 		} else if result == 0 && e.ctx.Err() == nil {
@@ -467,7 +474,7 @@ func (e *Engine) tryQueueTurn(v queueItem) {
 	}()
 }
 
-func (q *sessionQueue) finish(id string, result int32) error {
+func (q *sessionQueue) finish(id string, result int32, receipts ...*sessionQueueReceipt) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	for i, v := range q.items {
@@ -499,6 +506,9 @@ func (q *sessionQueue) finish(id string, result int32) error {
 			}
 		}
 		v.Claim = ""
+		if len(receipts) > 0 && receipts[0] != nil {
+			v.RetryFailures = slices.Clone(receipts[0].retryFailures)
+		}
 		v.Revision = queueToken()
 		next[i] = v
 		return q.storeLocked(next)

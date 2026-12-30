@@ -12,11 +12,14 @@ import (
 )
 
 type contextHistoryCandidate struct {
-	updated       []byte
-	plan          core.ContextCleanupPlan
-	records       int
-	mirrorKeepers map[string]string
-	failures      map[string]*contextFailureFacts
+	updated         []byte
+	plan            core.ContextCleanupPlan
+	records         int
+	mirrorKeepers   map[string]string
+	failures        map[string]*contextFailureFacts
+	retryMode       bool
+	retryEdits      map[[2]string]contextProjectionEdit
+	retryUnmirrored bool
 }
 
 type contextFailureFacts struct {

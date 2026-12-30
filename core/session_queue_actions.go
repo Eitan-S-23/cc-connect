@@ -58,6 +58,19 @@ func (q *sessionQueue) change(s queueScope, before []queueItem, after []queueIte
 }
 
 func (e *Engine) cmdQueue(p Platform, msg *Message, args []string) {
+	if isRetryCleanupSettings(args) {
+		agent, _, _, err := e.commandContext(p, msg)
+		if err != nil {
+			e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgWsResolutionError, err))
+			return
+		}
+		settings := args[1:]
+		if args[0] == "settings" && len(settings) > 0 {
+			settings = []string{"invalid"}
+		}
+		e.replyWithCard(p, msg.ReplyCtx, e.retryCleanupCommandCard(agent, msg.UserID, settings))
+		return
+	}
 	a, ok := p.(queuePlatform)
 	if !ok || !a.SupportsCardForms() || msg.UserID == "" {
 		e.reply(p, msg.ReplyCtx, e.i18n.T(qUnavailable))

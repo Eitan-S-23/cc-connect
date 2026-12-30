@@ -40,6 +40,7 @@ type Session struct {
 	ContextProtectedThreadID string          `json:"context_protected_thread_id,omitempty"`
 	ContextRepairReady       bool            `json:"context_repair_ready,omitempty"`
 	RecoveryReceipts         map[string]bool `json:"recovery_receipts,omitempty"`
+	RecoveryAttempts         map[string]bool `json:"recovery_attempts,omitempty"`
 	HandoffUserID            string          `json:"handoff_user_id,omitempty"` // only this private recipient may start a pending handoff
 	// ActiveProvider is the agent provider name that was active when this
 	// session last took a turn. It is restored before --resume so that a
@@ -329,6 +330,7 @@ func (s *Session) SetAgentSessionID(id, agentType string) {
 	if s.AgentSessionID != id {
 		s.recordPastAgentSessionID()
 	}
+	s.bindRecoveryAttemptLocked(id)
 	s.AgentSessionID = id
 	s.AgentType = agentType
 }
@@ -345,6 +347,7 @@ func (s *Session) CompareAndSetAgentSessionID(id, agentType string) bool {
 	if s.AgentSessionID != "" && s.AgentSessionID != ContinueSession {
 		return false
 	}
+	s.bindRecoveryAttemptLocked(id)
 	s.AgentSessionID = id
 	s.AgentType = agentType
 	return true
@@ -837,6 +840,7 @@ func (s *Session) snapshotLocked() *Session {
 		ContextProtectedThreadID: s.ContextProtectedThreadID,
 		ContextRepairReady:       s.ContextRepairReady,
 		RecoveryReceipts:         cloneRecoveryReceipts(s.RecoveryReceipts),
+		RecoveryAttempts:         cloneRecoveryReceipts(s.RecoveryAttempts),
 		HandoffUserID:            s.HandoffUserID,
 		ActiveProvider:           s.ActiveProvider,
 		History:                  append([]HistoryEntry(nil), s.History...),
@@ -886,6 +890,13 @@ func (sm *SessionManager) Save() {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 	sm.saveLocked()
+}
+
+// SaveChecked is used before irreversible dispatches that need a durable claim.
+func (sm *SessionManager) SaveChecked() error {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	return sm.persistLocked()
 }
 
 func (sm *SessionManager) saveLocked() {

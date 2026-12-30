@@ -18,6 +18,9 @@ func (e *Engine) autoRetryCommandCard(args []string, sessionKey, userID string, 
 	if disabled {
 		return e.simpleCard(e.i18n.T(MsgAutoRetryTitle), "grey", e.i18n.Tf(MsgCommandDisabled, "/autoretry"))
 	}
+	if len(args) > 0 && args[0] == "cleanup" {
+		return e.retryCleanupCommandCard(e.agent, userID, args[1:])
+	}
 	feedback := ""
 	if len(args) > 0 {
 		if len(args) != 1 || (!strings.EqualFold(args[0], "on") && !strings.EqualFold(args[0], "off")) {
@@ -78,5 +81,5 @@ func (e *Engine) autoRetryCommandCard(args []string, sessionKey, userID string, 
 	} else {
 		off.Type = "primary"
 	}
-	return cb.ButtonsEqual(on, off, refresh).Note(e.i18n.T(MsgAutoRetryUsage)).Build()
+	return cb.ButtonsEqual(on, off, refresh).Buttons(DefaultBtn(e.i18n.T(MsgRetryCleanupTitle), "cmd:/autoretry cleanup")).Note(e.i18n.T(MsgAutoRetryUsage)).Build()
 }

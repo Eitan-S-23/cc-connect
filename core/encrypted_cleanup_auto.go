@@ -172,7 +172,7 @@ func (e *Engine) dispatchEncryptedContinuation(r *autoRetryRun, state *interacti
 	sm.Save()
 	next := make(chan error, 1)
 	go func() {
-		prepared, err := e.recoveryPrompt(state.agent, session, sm, encryptedCleanupContinuePrompt)
+		prepared, err := e.recoveryPrompt(state.agent, session, sm, encryptedCleanupContinuePrompt, as)
 		if err == nil {
 			err = as.Send(prepared, "", nil, nil)
 		}

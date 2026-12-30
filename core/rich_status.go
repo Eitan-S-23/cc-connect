@@ -31,13 +31,14 @@ type richTurnStatus struct {
 	sampleAt                     time.Time
 	sampleOutput                 int
 	rate                         float64
+	quota                        *richQuotaStatus
 }
 
 func (e *Engine) newRichStatus(mode string, start time.Time, agent Agent, session AgentSession, chat *Session, dir string) *richTurnStatus {
 	if mode != "rich" || !e.replyFooterEnabled {
 		return nil
 	}
-	r := &richTurnStatus{engine: e, session: session, start: start}
+	r := &richTurnStatus{engine: e, session: session, start: start, quota: e.newRichQuota(agent, chat)}
 	if e.showWorkdirIndicator {
 		r.dir = replyFooterWorkDir(session, agent, dir)
 	}
@@ -187,6 +188,9 @@ func (r *richTurnStatus) render(now time.Time, live bool, failure MsgKey, output
 	}
 	if r.dir != "" {
 		lines = append(lines, r.dir)
+	}
+	if quota := r.quota.line(live); quota != "" {
+		lines = append(lines, quota)
 	}
 	if live {
 		updated := r.updated

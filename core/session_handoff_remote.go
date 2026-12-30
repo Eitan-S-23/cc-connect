@@ -481,7 +481,7 @@ func (e *Engine) acceptRemoteHandoff(actor relayInbox, code string, agent Agent,
 	rm.mu.Unlock()
 	req.State = "accepted"
 	_ = rm.peers.Call(ctx, t.node, "handoff_result", req, nil)
-	notice := e.i18n.Tf(MsgRecoveryReady, target.Name)
+	notice := e.i18n.Tf(MsgHandoffReady, label, replacement.ID)
 	if h.history.ChatOnly {
 		notice += "\n" + e.i18n.T(MsgRecoveryChatOnly)
 	}

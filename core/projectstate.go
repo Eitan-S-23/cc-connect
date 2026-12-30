@@ -40,10 +40,12 @@ type projectStateData struct {
 	RefreshedModels         map[string]refreshedModelCatalog       `json:"refreshed_models,omitempty"`
 	RememberedModels        map[string][]string                    `json:"remembered_models,omitempty"`
 	AutoRetryEnabled        bool                                   `json:"auto_retry_enabled,omitempty"`
+	RetryCleanup            bool                                   `json:"retry_cleanup,omitempty"`
 	EncryptedCleanupAuto    bool                                   `json:"encrypted_cleanup_auto,omitempty"`
 	NotifyEnabled           *bool                                  `json:"notify_enabled,omitempty"`
 	NotifyTriggers          *NotifyTriggers                        `json:"notify_triggers,omitempty"`
 	CardMode                string                                 `json:"card_mode,omitempty"`
+	ProviderQuota           *ProviderQuotaSettings                 `json:"provider_quota,omitempty"`
 	WorkDirOverride         string                                 `json:"work_dir_override,omitempty"`
 	WorkspaceDirOverrides   map[string]string                      `json:"workspace_dir_overrides,omitempty"`
 	WorkspaceModelOverrides map[string]string                      `json:"workspace_model_overrides,omitempty"`
@@ -108,6 +110,24 @@ func (ps *ProjectStateStore) AutoRetryEnabled() bool {
 	ps.mu.RLock()
 	defer ps.mu.RUnlock()
 	return ps.state.AutoRetryEnabled
+}
+
+func (ps *ProjectStateStore) RetryCleanupEnabled() bool {
+	ps.mu.RLock()
+	defer ps.mu.RUnlock()
+	return ps.state.RetryCleanup
+}
+
+func (ps *ProjectStateStore) SetRetryCleanup(enabled bool) error {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	previous := ps.state.RetryCleanup
+	ps.state.RetryCleanup = enabled
+	if err := ps.saveLocked(); err != nil {
+		ps.state.RetryCleanup = previous
+		return err
+	}
+	return nil
 }
 
 func (ps *ProjectStateStore) EncryptedCleanupAutoEnabled() bool {

@@ -2595,7 +2595,8 @@ var messages = map[MsgKey]map[Language]string{
 			"/bind [project|remove]\n  Manage relay binding in group chats\n\n" +
 			"/workspace [init]\n  Manage workspace\n\n" +
 			"/doctor\n  Run system diagnostics\n\n" +
-			"/usage\n  Show account/model quota usage\n\n" +
+			"/usage [refresh|quota]\n  Show native usage and provider quota; configure footer refresh\n\n" +
+			"/queue settings\n  Configure default-OFF retry cleanup after success (Claude Code/Codex)\n\n" +
 			"/sum\n  View recorded token usage and turns\n\n" +
 			"/upgrade [confirm|URL]\n  Check for updates and self-update\n\n" +
 			"/restart\n  Restart cc-connect service\n\n" +
@@ -2646,7 +2647,8 @@ var messages = map[MsgKey]map[Language]string{
 			"/bind [项目名|remove]\n  管理群聊中继绑定\n\n" +
 			"/workspace [init]\n  管理工作区\n\n" +
 			"/doctor\n  运行系统诊断\n\n" +
-			"/usage\n  查看账号/模型限额使用情况\n\n" +
+			"/usage [refresh|quota]\n  查看原生用量和供应商额度，设置富文本刷新\n\n" +
+			"/queue settings\n  设置默认关闭的成功后重试清理（Claude Code/Codex）\n\n" +
 			"/sum\n  查看 Token 用量和轮次统计\n\n" +
 			"/upgrade [confirm|URL]\n  检查更新并自动升级\n\n" +
 			"/restart\n  重启 cc-connect 服务\n\n" +
@@ -2696,7 +2698,8 @@ var messages = map[MsgKey]map[Language]string{
 			"/bind [項目名|remove]\n  管理群聊中繼綁定\n\n" +
 			"/workspace [init]\n  管理工作區\n\n" +
 			"/doctor\n  執行系統診斷\n\n" +
-			"/usage\n  查看帳號/模型限額使用情況\n\n" +
+			"/usage [refresh|quota]\n  查看原生用量和供應商額度，設定富文字刷新\n\n" +
+			"/queue settings\n  設定預設關閉的成功後重試整理（Claude Code/Codex）\n\n" +
 			"/sum\n  查看 Token 用量和輪次統計\n\n" +
 			"/upgrade [confirm|URL]\n  檢查更新並自動升級\n\n" +
 			"/restart\n  重啟 cc-connect 服務\n\n" +
@@ -2745,7 +2748,8 @@ var messages = map[MsgKey]map[Language]string{
 			"/bind [プロジェクト|remove]\n  グループチャットのリレー管理\n\n" +
 			"/workspace [init]\n  ワークスペース管理\n\n" +
 			"/doctor\n  システム診断を実行\n\n" +
-			"/usage\n  アカウント/モデル使用量を表示\n\n" +
+			"/usage [refresh|quota]\n  使用量とプロバイダー残高、カード更新を設定\n\n" +
+			"/queue settings\n  成功後の再試行履歴整理（初期無効、Claude Code/Codex）\n\n" +
 			"/sum\n  トークンとターンの集計\n\n" +
 			"/upgrade [confirm|URL]\n  アップデートを確認して自動更新\n\n" +
 			"/restart\n  cc-connect サービスを再起動\n\n" +
@@ -2794,7 +2798,8 @@ var messages = map[MsgKey]map[Language]string{
 			"/bind [proyecto|remove]\n  Gestionar retransmisión en chats de grupo\n\n" +
 			"/workspace [init]\n  Gestionar workspace\n\n" +
 			"/doctor\n  Ejecutar diagnósticos del sistema\n\n" +
-			"/usage\n  Mostrar uso de cuota de cuenta/modelo\n\n" +
+			"/usage [refresh|quota]\n  Uso nativo y cuota del proveedor; ajustes de tarjeta\n\n" +
+			"/queue settings\n  Limpieza tras éxito, desactivada por defecto (Claude Code/Codex)\n\n" +
 			"/sum\n  Ver tokens y turnos registrados\n\n" +
 			"/upgrade [confirm|URL]\n  Buscar actualizaciones y auto-actualizar\n\n" +
 			"/restart\n  Reiniciar el servicio cc-connect\n\n" +
@@ -2960,7 +2965,7 @@ var messages = map[MsgKey]map[Language]string{
 		LangEnglish: "**System**\n" +
 			"/config [get|set|reload] — Runtime configuration\n" +
 			"/doctor — System diagnostics\n" +
-			"/usage — Account/model quota usage\n" +
+			"/usage [refresh|quota] — Native usage, provider quota and footer settings\n" +
 			"/sum — Token and turn summary\n" +
 			"/whoami — Show your User ID\n" +
 			"/upgrade — Check for updates\n" +
@@ -2970,7 +2975,7 @@ var messages = map[MsgKey]map[Language]string{
 		LangChinese: "**系统**\n" +
 			"/config [get|set|reload] — 运行时配置\n" +
 			"/doctor — 系统诊断\n" +
-			"/usage — 账号/模型限额\n" +
+			"/usage [refresh|quota] — 原生用量、供应商额度和富文本设置\n" +
 			"/sum — 用量统计\n" +
 			"/whoami — 查看你的 User ID\n" +
 			"/upgrade — 检查更新\n" +
@@ -2980,7 +2985,7 @@ var messages = map[MsgKey]map[Language]string{
 		LangTraditionalChinese: "**系統**\n" +
 			"/config [get|set|reload] — 執行階段配置\n" +
 			"/doctor — 系統診斷\n" +
-			"/usage — 帳號/模型限額\n" +
+			"/usage [refresh|quota] — 原生用量、供應商額度和富文字設定\n" +
 			"/sum — 用量統計\n" +
 			"/whoami — 查看你的 User ID\n" +
 			"/upgrade — 檢查更新\n" +
@@ -2990,7 +2995,7 @@ var messages = map[MsgKey]map[Language]string{
 		LangJapanese: "**システム**\n" +
 			"/config [get|set|reload] — ランタイム設定\n" +
 			"/doctor — システム診断\n" +
-			"/usage — アカウント/モデル使用量\n" +
+			"/usage [refresh|quota] — 使用量・残高・カード設定\n" +
 			"/sum — 使用量集計\n" +
 			"/whoami — User ID を表示\n" +
 			"/upgrade — アップデート確認\n" +
@@ -3000,7 +3005,7 @@ var messages = map[MsgKey]map[Language]string{
 		LangSpanish: "**Sistema**\n" +
 			"/config [get|set|reload] — Configuración\n" +
 			"/doctor — Diagnósticos del sistema\n" +
-			"/usage — Uso de cuota de cuenta/modelo\n" +
+			"/usage [refresh|quota] — Uso nativo, cuota y ajustes de tarjeta\n" +
 			"/sum — Resumen de uso\n" +
 			"/whoami — Mostrar tu User ID\n" +
 			"/upgrade — Buscar actualizaciones\n" +
@@ -6771,6 +6776,15 @@ func (i *I18n) T(key MsgKey) string {
 	}
 	if !ok {
 		msg, ok = contextMaintenanceMessages[key]
+	}
+	if !ok {
+		msg, ok = handoffReceiptMessages[key]
+	}
+	if !ok {
+		msg, ok = providerQuotaMessages[key]
+	}
+	if !ok {
+		msg, ok = retryCleanupMessages[key]
 	}
 	if ok {
 		if translated, ok := msg[lang]; ok {

@@ -11,7 +11,7 @@ import (
 )
 
 func privateCardCommand(action string) bool {
-	for _, command := range []string{"/relay", "/bind", "/handoff", "/project", "/provider manage", "/upgrade auth"} {
+	for _, command := range []string{"/relay", "/bind", "/handoff", "/project", "/provider manage", "/upgrade auth", "/usage quota", "/usage refresh"} {
 		if action == "cmd:"+command || strings.HasPrefix(action, "cmd:"+command+" ") {
 			return true
 		}

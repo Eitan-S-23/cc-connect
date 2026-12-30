@@ -166,7 +166,25 @@ func (e *Engine) cmdHandoff(p Platform, msg *Message, args []string) {
 	}
 	var notice string
 	if args[0] == "accept" {
+		rm.mu.RLock()
+		invitation := rm.handoffs[args[1]]
+		rm.mu.RUnlock()
 		notice = e.acceptHandoff(actor, args[1], agent, sm, key)
+		if detacher, ok := p.(CardFormReplyDetacher); ok {
+			// A form reply is only callback feedback. Keep a durable result in
+			// the same chat as well, instead of putting the entire result in a toast.
+			rm.mu.RLock()
+			accepted := invitation != nil && (invitation.accepted || invitation.remote != nil && invitation.remote.state == "accepted")
+			retryable := rm.handoffs[args[1]] == invitation && invitation != nil && time.Now().Before(invitation.expires)
+			rm.mu.RUnlock()
+			if accepted || !retryable {
+				e.replyWithCard(p, msg.ReplyCtx, NewCard().Title(e.i18n.T(MsgHandoff), "blue").Markdown(notice).Build())
+				e.reply(p, detacher.DetachCardFormReply(msg.ReplyCtx), notice)
+			} else {
+				e.reply(p, msg.ReplyCtx, notice)
+			}
+			return
+		}
 	} else {
 		notice = e.offerHandoff(actor, args, agent, sm)
 	}
@@ -425,6 +443,7 @@ func (e *Engine) acceptHandoff(actor relayInbox, code string, agent Agent, sm *S
 	rm.mu.Lock()
 	h.accepted = true
 	rm.mu.Unlock()
+	h.notifyAccepted(h.to.name)
 	replacement.mu.Lock()
 	replacementGen := replacement.lockGen
 	replacement.mu.Unlock()
@@ -433,7 +452,7 @@ func (e *Engine) acceptHandoff(actor relayInbox, code string, agent Agent, sm *S
 	if previous != nil {
 		e.cleanupInteractiveState(key, previous)
 	}
-	notice := e.i18n.Tf(MsgRecoveryReady, target.Name)
+	notice := e.i18n.Tf(MsgHandoffReady, h.from.name, replacement.ID)
 	if h.history.ChatOnly {
 		notice += "\n" + e.i18n.T(MsgRecoveryChatOnly)
 	}
@@ -441,4 +460,17 @@ func (e *Engine) acceptHandoff(actor relayInbox, code string, agent Agent, sm *S
 		notice += "\n" + e.i18n.T(MsgRecoveryTruncated)
 	}
 	return notice
+}
+
+func (h *sessionHandoff) notifyAccepted(label string) {
+	p := h.from.platformForName(h.link.Source.Platform)
+	if rc, ok := p.(ReplyContextReconstructor); ok {
+		replyCtx, err := rc.ReconstructReplyCtx(h.link.Source.SessionKey)
+		if err == nil {
+			err = h.from.sendWithError(p, replyCtx, h.from.i18n.Tf(MsgHandoffAccepted, label))
+		}
+		if err != nil {
+			slog.Warn("handoff: source receipt notification failed", "project", h.from.name, "error", err)
+		}
+	}
 }

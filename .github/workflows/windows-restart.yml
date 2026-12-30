@@ -99,6 +99,14 @@ jobs:
         env:
           HOME: ${{ github.workspace }}\.cache\profile
         run: .github/windows-ci-command.ps1 context-regressions node .github/context-maintenance-regression.cjs
+      - name: Windows quota, native delivery and retry cleanup
+        timeout-minutes: 6
+        run: .github/windows-ci-command.ps1 quota-retry-handoff-focused go test -json -tags 'goolm,no_web' -count=1 -timeout 4m ./core ./agent/codex ./agent/claudecode ./agent/antigravity ./platform/feishu -run 'TestRetryHistory|TestProviderQuota|TestRecoveryFirst|TestRecoveryLive|TestRecoveryUnconfirmed|TestHandoffAcceptance|TestHandoffBusy|TestCUJ_Quota|TestCUJ_Retry'
+      - name: Prove Windows quota forms and native retry cleanup regressions
+        timeout-minutes: 10
+        env:
+          HOME: ${{ github.workspace }}\.cache\profile
+        run: .github/windows-ci-command.ps1 quota-retry-handoff-regressions node .github/quota-retry-handoff-regression.cjs
       - name: Full Windows tests
         id: windows_suite
         timeout-minutes: 20

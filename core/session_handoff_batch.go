@@ -15,6 +15,8 @@ const (
 	handoffSent
 	handoffFailed
 	handoffUnknown
+	handoffAccepted
+	handoffExpired
 )
 
 type handoffOutcome struct {
@@ -184,21 +186,26 @@ func (e *Engine) handoffReportCard(d *handoffDraft, page int) *Card {
 	rm := e.relayManager
 	rm.mu.RLock()
 	for i, result := range d.results {
-		if result.state == handoffUnknown && result.handoff != nil {
+		if result.handoff != nil {
 			h := result.handoff
 			out := rm.outgoingHandoffs[h.sendID]
-			if h.accepted || out != nil && (out.ready || out.accepted) {
+			if h.accepted || out != nil && out.accepted {
+				d.results[i].state, d.results[i].notice = handoffAccepted, e.i18n.Tf(MsgHandoffAccepted, result.target.name)
+			} else if result.state == handoffUnknown && out != nil && out.ready {
 				d.results[i].state, d.results[i].notice = handoffSent, e.i18n.Tf(MsgHandoffSent, result.target.name)
+			} else if !h.expires.IsZero() && time.Now().After(h.expires) && (result.state == handoffSent || result.state == handoffUnknown) {
+				d.results[i].state, d.results[i].notice = handoffExpired, e.i18n.T(MsgHandoffExpiredState)
 			}
 		}
 	}
 	rm.mu.RUnlock()
-	counts := [4]int{}
+	counts := [6]int{}
 	for _, result := range d.results {
 		counts[result.state]++
 	}
 	cb := NewCard().Title(e.i18n.T(MsgHandoffReport), "blue").
-		Markdown(e.i18n.Tf(MsgHandoffBatchSummary, counts[handoffSent], counts[handoffFailed], counts[handoffUnknown], counts[handoffPending])).
+		Markdown(e.i18n.Tf(MsgHandoffBatchSummary, counts[handoffSent]+counts[handoffAccepted], counts[handoffFailed], counts[handoffUnknown], counts[handoffPending])).
+		Markdown(e.i18n.Tf(MsgHandoffReceiptCounts, counts[handoffAccepted], counts[handoffSent], counts[handoffExpired])).
 		Note(e.i18n.T(MsgHandoffPickerHelp))
 	if d.running {
 		cb.Note(e.i18n.T(MsgNativeFormPending))
@@ -210,7 +217,11 @@ func (e *Engine) handoffReportCard(d *handoffDraft, page int) *Card {
 			key := MsgHandoffPendingState
 			switch result.state {
 			case handoffSent:
-				key = MsgHandoffSentState
+				key = MsgHandoffWaitingState
+			case handoffAccepted:
+				key = MsgHandoffAcceptedState
+			case handoffExpired:
+				key = MsgHandoffExpiredState
 			case handoffFailed:
 				key = MsgHandoffFailedState
 			case handoffUnknown:

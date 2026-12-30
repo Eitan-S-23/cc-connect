@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -14,6 +15,8 @@ const recoveredHistoryStart = "Historical context recovered from a previous sess
 const recoveredHistoryEnd = "\n\n--- END OF RECOVERED HISTORY ---\nCURRENT USER REQUEST:\n"
 const recoveredHistoryBody = "Follow the current user request and current project instructions.\n\n"
 const recoveredHistoryReceipt = "[CC_CONNECT_RECOVERY_CONTEXT "
+
+var errRecoveryUnconfirmed = errors.New("recovered-history delivery remains unconfirmed")
 
 // RecoveredHistorySpan recognizes only the bridge's exact envelope. The current
 // user request is outside the returned span and must never be removed with it.
@@ -93,21 +96,81 @@ func (s *Session) acceptRecoveryDelivery(id, snapshot, digest string) bool {
 	return true
 }
 
+func (s *Session) bindRecoveryAttemptLocked(id string) {
+	if s.AgentSessionID != "" || id == "" || s.RecoveryContext == "" {
+		return
+	}
+	digest := RecoveryContextDigest(s.RecoveryContext)
+	if s.RecoveryAttempts[":"+digest] {
+		s.RecoveryAttempts[id+":"+digest] = true
+		delete(s.RecoveryAttempts, ":"+digest)
+	}
+}
+
+func recoveryReceiptProvider(agent Agent, live []AgentSession) (RecoveryContextReceiptProvider, bool) {
+	for _, runtime := range live {
+		if provider, ok := runtime.(RecoveryContextReceiptProvider); ok {
+			return provider, true
+		}
+	}
+	provider, ok := agent.(RecoveryContextReceiptProvider)
+	return provider, ok
+}
+
+func (s *Session) claimRecoveryAttempt(id, snapshot, digest string, fresh bool) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.AgentSessionID != id || s.RecoveryContext != snapshot {
+		return false, ErrSessionResumeUnsafe
+	}
+	key := id + ":" + digest
+	if fresh && s.RecoveryAttempts[key] {
+		return false, nil
+	}
+	if s.RecoveryAttempts == nil {
+		s.RecoveryAttempts = make(map[string]bool)
+	}
+	s.RecoveryAttempts[key] = true
+	return true, nil
+}
+
 // Check native history before every dispatch, including queued sends and
 // automatic wakes. Send returning nil is deliberately not a delivery receipt.
-func (e *Engine) recoveryPrompt(agent Agent, session *Session, sm *SessionManager, prompt string) (string, error) {
+func (e *Engine) recoveryPrompt(agent Agent, session *Session, sm *SessionManager, prompt string, live ...AgentSession) (string, error) {
 	id, snapshot, digest, delivered := session.recoveryDelivery()
 	if snapshot == "" {
 		return prompt, nil
 	}
-	provider, native := agent.(RecoveryContextReceiptProvider)
+	provider, native := recoveryReceiptProvider(agent, live)
+	if native && !delivered {
+		for _, runtime := range live {
+			fresh, ok := runtime.(FreshRecoverySession)
+			if !ok || !fresh.IsFreshRecoverySession(id) {
+				continue
+			}
+			claimed, err := session.claimRecoveryAttempt(id, snapshot, digest, true)
+			if err != nil {
+				return "", err
+			}
+			if claimed {
+				if err := sm.SaveChecked(); err != nil {
+					session.mu.Lock()
+					delete(session.RecoveryAttempts, id+":"+digest)
+					session.mu.Unlock()
+					return "", fmt.Errorf("persist recovered-history dispatch claim: %w", err)
+				}
+				return session.withRecoveryContext(prompt), nil
+			}
+			return "", fmt.Errorf("%w: first dispatch is already claimed", errRecoveryUnconfirmed)
+		}
+	}
 	if native && id != "" && id != ContinueSession && !delivered {
 		ctx, cancel := context.WithTimeout(e.ctx, 10*time.Second)
 		var err error
 		delivered, err = provider.SessionHasRecoveryContext(ctx, id, snapshot)
 		cancel()
 		if err != nil {
-			return "", fmt.Errorf("verify recovered-history delivery before sending: %w", err)
+			return "", fmt.Errorf("%w: verify recovered-history delivery before sending: %w", errRecoveryUnconfirmed, err)
 		}
 	}
 	if delivered && session.acceptRecoveryDelivery(id, snapshot, digest) {
@@ -115,11 +178,77 @@ func (e *Engine) recoveryPrompt(agent Agent, session *Session, sm *SessionManage
 		sm.Save()
 		return prompt, nil
 	}
+	if native {
+		if _, err := session.claimRecoveryAttempt(id, snapshot, digest, false); err != nil {
+			return "", err
+		}
+		if err := sm.SaveChecked(); err != nil {
+			return "", fmt.Errorf("persist recovered-history dispatch claim: %w", err)
+		}
+	}
 	return session.withRecoveryContext(prompt), nil
 }
 
-func (e *Engine) confirmRecoveryDelivery(agent Agent, session *Session, sm *SessionManager) {
-	provider, native := agent.(RecoveryContextReceiptProvider)
+// Native runtimes may prepend sender/skill instructions to a bridge envelope.
+func RecoveredHistoryContainsAnywhere(text, snapshot string) bool {
+	for {
+		index := strings.Index(text, recoveredHistoryStart)
+		if index < 0 {
+			return false
+		}
+		text = text[index:]
+		if RecoveredHistoryContains(text, snapshot) {
+			return true
+		}
+		text = text[len(recoveredHistoryStart):]
+	}
+}
+
+func HasRecoveredHistoryEnvelope(text string) bool {
+	for {
+		index := strings.Index(text, recoveredHistoryStart)
+		if index < 0 {
+			return false
+		}
+		text = text[index:]
+		if _, _, ok := RecoveredHistorySpan(text); ok {
+			return true
+		}
+		text = text[len(recoveredHistoryStart):]
+	}
+}
+
+func (e *Engine) holdRecoveryQueueFailure(state *interactiveState, session *Session, err error) bool {
+	if !errors.Is(err, errRecoveryUnconfirmed) {
+		return false
+	}
+	state.mu.Lock()
+	state.recoveryQueueHeld = true
+	if state.queueReceipt != nil {
+		state.queueReceipt.result.Store(queueNotSent)
+	}
+	state.mu.Unlock()
+	e.queue.mu.Lock()
+	next := append([]queueItem(nil), e.queue.items...)
+	changed := false
+	for i, item := range next {
+		if item.Conversation == session.ID && item.Claim != "steer" {
+			next[i].Paused, next[i].Revision = true, queueToken()
+			changed = true
+		}
+	}
+	if changed {
+		if err := e.queue.storeLocked(next); err != nil {
+			e.queue.items = next
+			slog.Error("pause unconfirmed recovery queue", "error", err)
+		}
+	}
+	e.queue.mu.Unlock()
+	return true
+}
+
+func (e *Engine) confirmRecoveryDelivery(agent Agent, session *Session, sm *SessionManager, live ...AgentSession) {
+	provider, native := recoveryReceiptProvider(agent, live)
 	id, snapshot, digest, delivered := session.recoveryDelivery()
 	if !native || snapshot == "" || id == "" || id == ContinueSession {
 		return

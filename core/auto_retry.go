@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -164,6 +165,9 @@ func (e *Engine) retryStillCurrent(r *autoRetryRun, state *interactiveState, ses
 }
 
 func (e *Engine) waitAutoRetry(r *autoRetryRun, state *interactiveState, session *Session, sessions *SessionManager, as AgentSession, policy RateLimitRetrySession, err error) bool {
+	if errors.Is(err, errRecoveryUnconfirmed) {
+		return false
+	}
 	delay, eligible := policy.RateLimitRetryDelay(err)
 	if !eligible {
 		return false
@@ -373,8 +377,9 @@ func (e *Engine) dispatchAutoRetry(r *autoRetryRun, state *interactiveState, ses
 	}
 	next := make(chan error, 1)
 	go func() {
-		prepared, err := e.recoveryPrompt(state.agent, session, sessions, prompt)
+		prepared, err := e.recoveryPrompt(state.agent, session, sessions, prompt, as)
 		if err == nil {
+			e.captureRetryHistory(state, as, prepared, false)
 			err = as.Send(prepared, "", nil, nil)
 		}
 		next <- err
@@ -395,7 +400,7 @@ func (e *Engine) processInteractiveEvents(state *interactiveState, session *Sess
 	agent := state.agent
 	sourceKey := state.ccSessionKey
 	state.mu.Unlock()
-	defer e.confirmRecoveryDelivery(agent, session, sessions)
+	defer e.confirmRecoveryDelivery(agent, session, sessions, as)
 	policy, supported := as.(RateLimitRetrySession)
 	var accounting sumTurn
 	accounting.begin(e, agent, as, session, turnStart)

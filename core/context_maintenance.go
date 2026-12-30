@@ -7,6 +7,7 @@ import "context"
 type ContextCleanupPlan struct {
 	Revision           string
 	DuplicateSnapshots int
+	RetryRequests      int
 	FailureRecords     int
 	ProjectionUpdates  int
 	Messages           int
@@ -31,6 +32,12 @@ type SessionContextCleaner interface {
 // model success. An unreadable history is an error, not proof of non-delivery.
 type RecoveryContextReceiptProvider interface {
 	SessionHasRecoveryContext(context.Context, string, string) (bool, error)
+}
+
+// FreshRecoverySession proves that this exact live thread has never sent input.
+// A missing transcript alone must never be used as evidence of a fresh thread.
+type FreshRecoverySession interface {
+	IsFreshRecoverySession(string) bool
 }
 
 // ContextMaintenanceStarter resumes exactly this thread without sending work.

@@ -126,6 +126,12 @@ func rejectSharedContextHistory(ctx context.Context, root *os.Root, id string) e
 }
 
 func analyzeCodexContext(ctx context.Context, home, id string) (core.ContextCleanupPlan, error) {
+	return analyzeCodexContextWithBuilder(ctx, home, id, buildContextCleanup)
+}
+
+type contextCleanupBuilder func(context.Context, []byte, string) (contextHistoryCandidate, error)
+
+func analyzeCodexContextWithBuilder(ctx context.Context, home, id string, build contextCleanupBuilder) (core.ContextCleanupPlan, error) {
 	if err := reconcileContextRepair(ctx, home, id, false); err != nil {
 		return core.ContextCleanupPlan{}, err
 	}
@@ -143,7 +149,7 @@ func analyzeCodexContext(ctx context.Context, home, id string) (core.ContextClea
 	if err != nil {
 		return core.ContextCleanupPlan{}, err
 	}
-	candidate, err := buildContextCleanup(ctx, data, id)
+	candidate, err := build(ctx, data, id)
 	if err != nil {
 		return core.ContextCleanupPlan{}, err
 	}
@@ -226,6 +232,10 @@ func cleanCodexContext(ctx context.Context, home, id, revision string) (result c
 }
 
 func cleanCodexContextWithHook(ctx context.Context, home, id, revision string, afterReplace func() error) (result core.ContextCleanupResult, err error) {
+	return cleanCodexContextWithBuilder(ctx, home, id, revision, buildContextCleanup, afterReplace)
+}
+
+func cleanCodexContextWithBuilder(ctx context.Context, home, id, revision string, build contextCleanupBuilder, afterReplace func() error) (result core.ContextCleanupResult, err error) {
 	if err := reconcileContextRepair(ctx, home, id, true); err != nil {
 		return result, err
 	}
@@ -247,7 +257,7 @@ func cleanCodexContextWithHook(ctx context.Context, home, id, revision string, a
 	if err != nil || !os.SameFile(info, bound) {
 		return result, fmt.Errorf("native history identity changed before cleanup")
 	}
-	candidate, err := buildContextCleanup(ctx, original, id)
+	candidate, err := build(ctx, original, id)
 	if err != nil {
 		return result, err
 	}

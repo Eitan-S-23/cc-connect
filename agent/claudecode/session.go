@@ -29,20 +29,23 @@ import (
 // (avoiding --dangerously-skip-permissions which fails under root).
 type claudeSession struct {
 	core.RetrySupport
-	cmd             *exec.Cmd
-	stdin           io.WriteCloser
-	stdinMu         sync.Mutex
-	events          chan core.Event
-	sessionID       atomic.Value // stores string
-	permissionMode  atomic.Value // stores string
-	autoApprove     atomic.Bool
-	acceptEditsOnly atomic.Bool
-	dontAsk         atomic.Bool
-	workDir         string
-	ctx             context.Context
-	cancel          context.CancelFunc
-	done            chan struct{}
-	alive           atomic.Bool
+	cmd                  *exec.Cmd
+	stdin                io.WriteCloser
+	stdinMu              sync.Mutex
+	events               chan core.Event
+	sessionID            atomic.Value // stores string
+	permissionMode       atomic.Value // stores string
+	autoApprove          atomic.Bool
+	acceptEditsOnly      atomic.Bool
+	dontAsk              atomic.Bool
+	workDir              string
+	ctx                  context.Context
+	cancel               context.CancelFunc
+	done                 chan struct{}
+	alive                atomic.Bool
+	freshRecovery        bool
+	recoveryInputStarted atomic.Bool
+	sessionConfigDir     string
 
 	// activeModel stores the model id reported by the CLI's init event (e.g.
 	// "claude-opus-4-7[1m]"). It may be empty if the init event hasn't
@@ -482,6 +485,7 @@ func newClaudeSession(ctx context.Context, workDir, cliBin string, cliExtraArgs 
 		cleanupPromptPath = promptFilePath
 	}
 
+	configDir, _ := claudeSessionConfigDir(cmd.Env, workDir, spawnOpts)
 	cs := &claudeSession{
 		cmd:                 cmd,
 		stdin:               stdin,
@@ -494,6 +498,8 @@ func newClaudeSession(ctx context.Context, workDir, cliBin string, cliExtraArgs 
 		ccHooks:             newCCPermissionHookRunner(workDir),
 		startupWarning:      rootDowngradeWarning,
 		promptFilePath:      cleanupPromptPath,
+		freshRecovery:       sessionID == "" || sessionID == core.ContinueSession,
+		sessionConfigDir:    configDir,
 	}
 	cs.setPermissionMode(mode)
 	cs.sessionID.Store(sessionID)
@@ -1072,12 +1078,14 @@ func (cs *claudeSession) Send(prompt string, messageID string, images []core.Ima
 	}
 
 	if len(images) == 0 && len(files) == 0 {
+		cs.recoveryInputStarted.Store(true)
 		return cs.writeJSON(map[string]any{
 			"type":    "user",
 			"message": map[string]any{"role": "user", "content": prompt},
 		})
 	}
 
+	cs.recoveryInputStarted.Store(true)
 	return cs.writeJSON(map[string]any{
 		"type":    "user",
 		"message": map[string]any{"role": "user", "content": cs.userContent(prompt, messageID, images, files)},

@@ -154,6 +154,10 @@ func openContextProjection(ctx context.Context, root *os.Root, id string, candid
 		seen[digest] = keeper
 	}
 	retained := make(map[string]bool)
+	retryMatched := make(map[[2]string]bool)
+	if candidate.retryMode && candidate.retryUnmirrored && len(p.items) > 0 {
+		return nil, fmt.Errorf("retry cleanup has no exact native mirror for the projected edits")
+	}
 	for _, row := range p.items {
 		text, textOK := row["item_json"].(string)
 		itemID, idOK := row["item_id"].(string)
@@ -162,6 +166,18 @@ func openContextProjection(ctx context.Context, root *os.Root, id string, candid
 		var item map[string]json.RawMessage
 		if !textOK || !idOK || !turnOK || !ordinalOK || ordinal < 0 || ordinal >= int64(candidate.records) || json.Unmarshal([]byte(text), &item) != nil || cleanupJSONString(item["id"]) != itemID {
 			return nil, fmt.Errorf("invalid native projection item identity")
+		}
+		if candidate.retryMode {
+			key := [2]string{turnID, itemID}
+			if edit, found := candidate.retryEdits[key]; found {
+				var before, native any
+				if json.Unmarshal([]byte(text), &before) != nil || json.Unmarshal([]byte(edit.before), &native) != nil || !reflect.DeepEqual(before, native) {
+					return nil, fmt.Errorf("retry projection differs from its exact native mirror")
+				}
+				p.edits = append(p.edits, contextProjectionEdit{turnID, itemID, text, edit.after})
+				retryMatched[key] = true
+			}
+			continue
 		}
 		var content []struct{ Type, Text string }
 		if strings.EqualFold(cleanupJSONString(item["type"]), "UserMessage") && json.Unmarshal(item["content"], &content) == nil {
@@ -181,6 +197,9 @@ func openContextProjection(ctx context.Context, root *os.Root, id string, candid
 		if snapshots+failures > 0 {
 			p.edits = append(p.edits, contextProjectionEdit{turnID, itemID, text, string(updated)})
 		}
+	}
+	if candidate.retryMode && len(p.items) > 0 && len(retryMatched) != len(candidate.retryEdits) {
+		return nil, fmt.Errorf("retry projection is missing an exact native item")
 	}
 	for _, edit := range p.edits {
 		var item struct{ Content []struct{ Text string } }

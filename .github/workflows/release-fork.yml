@@ -121,6 +121,7 @@ jobs:
           test -z "$(gofmt -l core/session_handoff*.go core/native_form.go platform/feishu/card_form.go platform/feishu/private_chat.go platform/feishu/handoff_form_test.go platform/feishu/codex_reasoning_test.go)"
           test -z "$(gofmt -l core/session_queue*.go internal/relaytask/*.go platform/feishu/relay_ps_wake_test.go platform/feishu/native_form_engine_test.go)"
           test -z "$(gofmt -l core/context*.go core/recovery_delivery*.go core/native_compress*.go agent/codex/context*.go agent/codex/recovery_delivery.go platform/feishu/context_maintenance_test.go)"
+          test -z "$(gofmt -l core/provider_quota*.go core/retry_history*.go core/recovery_first_dispatch_test.go core/handoff_receipt*.go agent/codex/retry_history*.go agent/codex/recovery_live*.go agent/claudecode/retry_history*.go agent/claudecode/recovery_delivery.go agent/*/provider_quota.go platform/feishu/provider_quota_test.go)"
 
       - name: Require tmux for real recovery window tests
         run: |
@@ -159,6 +160,12 @@ jobs:
 
       - name: Prove snapshot receipts, context barriers, projection rollback and native callbacks
         run: bash .github/ci-command.sh context-regressions node .github/context-maintenance-regression.cjs
+
+      - name: Verify quota, native first delivery and retry cleanup
+        run: bash .github/ci-command.sh quota-retry-handoff-focused go test -json -race -tags 'goolm,no_web' -count=1 -timeout 4m ./core ./agent/codex ./agent/claudecode ./agent/antigravity ./platform/feishu -run 'TestRetryHistory|TestProviderQuota|TestRecoveryFirst|TestRecoveryLive|TestRecoveryUnconfirmed|TestHandoffAcceptance|TestHandoffBusy|TestCUJ_Quota|TestCUJ_Retry'
+
+      - name: Prove quota forms, native first delivery and both retry cleaners
+        run: bash .github/ci-command.sh quota-retry-handoff-regressions node .github/quota-retry-handoff-regression.cjs
 
       - name: Run full default repository tests
         run: bash .github/ci-command.sh default-tests go test -json -count=1 -timeout 10m ./...

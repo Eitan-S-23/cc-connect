@@ -19,7 +19,8 @@ func (s *Session) historyBlocked() bool {
 func (s *Session) contextIdentityProtected() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.ContextProtectedThreadID != "" && s.ContextProtectedThreadID == s.AgentSessionID
+	return s.ContextProtectedThreadID != "" && s.ContextProtectedThreadID == s.AgentSessionID ||
+		s.RecoveryContext != "" && (s.RecoveryAttempts[s.AgentSessionID+":"+RecoveryContextDigest(s.RecoveryContext)] || s.RecoveryAttempts[":"+RecoveryContextDigest(s.RecoveryContext)])
 }
 
 func (e *Engine) historyPauseMessage(s *Session) string {
