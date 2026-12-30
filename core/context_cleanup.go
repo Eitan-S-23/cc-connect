@@ -196,7 +196,14 @@ func (e *Engine) confirmContextCleanup(p Platform, msg *Message, agent Agent, sm
 		}
 	}
 	if session.contextHistoryBlocked() {
-		e.replyWithCard(p, msg.ReplyCtx, e.contextRepairCard(session, text))
+		session.mu.Lock()
+		ready := session.ContextRepairReady
+		session.mu.Unlock()
+		if ready {
+			e.replyWithCard(p, msg.ReplyCtx, e.contextRepairCard(session, text))
+		} else {
+			e.replyWithCard(p, msg.ReplyCtx, e.contextPauseCard(key, session, text))
+		}
 	} else {
 		e.replyWithCard(p, msg.ReplyCtx, NewCard().Title(e.i18n.T(MsgContextRepairedTitle), "green").Markdown(text).Build())
 	}
@@ -254,7 +261,10 @@ func (e *Engine) resumeContextMaintenance(p Platform, msg *Message, agent Agent,
 		state.mu.Unlock()
 		if pending {
 			restored := e.getOrCreateInteractiveStateWithPolicy(key, p, msg.ReplyCtx, session, sm, agent, msg.SessionKey, true, state)
-			if restored != state || restored.agentSession == nil || restored.agentSession.CurrentSessionID() != id {
+			restored.mu.Lock()
+			runtime, stopped := restored.agentSession, restored.stopped
+			restored.mu.Unlock()
+			if restored != state || runtime == nil || runtime.CurrentSessionID() != id || stopped {
 				e.reply(p, msg.ReplyCtx, e.i18n.T(MsgContextUnsafeResume))
 				return
 			}

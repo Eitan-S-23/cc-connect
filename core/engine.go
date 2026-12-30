@@ -3377,6 +3377,17 @@ func (e *Engine) handleMessage(p Platform, msg *Message) {
 		// Unrecognized slash command — fall through to agent as normal message
 	}
 
+	// A paused native thread must not accept an abandoned permission/question
+	// reply as work. Slash repair controls above remain available.
+	if active := sessions.FindByID(sessions.ActiveSessionID(msg.SessionKey)); active != nil && active.contextHistoryBlocked() {
+		if msg.FromHeartbeat || msg.schedule != nil || msg.relayTurn != nil || msg.relaySetup != nil || msg.relayFollowup != nil {
+			return
+		}
+		e.cancelAutoRetry(msg.SessionKey)
+		e.enqueueContextBlockedMessage(p, msg, active, agent, interactiveKey, supportsSessionQueue(p, msg))
+		return
+	}
+
 	// Permission responses bypass the session lock.
 	// Must be after workspace resolution so interactiveKey is correct.
 	var userInputHandled bool

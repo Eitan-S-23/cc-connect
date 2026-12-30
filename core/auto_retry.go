@@ -428,7 +428,7 @@ func (e *Engine) processInteractiveEvents(state *interactiveState, session *Sess
 		state.mu.Lock()
 		replyCtx = state.replyCtx
 		state.mu.Unlock()
-		if canClean && r != nil && err != nil && turn == nil && e.encryptedCleanupAutoEnabled() {
+		if canClean && r != nil && err != nil && turn == nil && !session.contextHistoryBlocked() && e.encryptedCleanupAutoEnabled() {
 			if recovery, ok := agent.(SessionRecoveryProvider); ok && recovery.CanRecoverSession(err) {
 				if r.claimEncryptedRepair() {
 					if policy != nil {

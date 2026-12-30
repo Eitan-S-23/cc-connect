@@ -58,12 +58,19 @@ func codexHasRecoveryContext(ctx context.Context, reader io.Reader, id, snapshot
 		if row.Type != "response_item" {
 			continue
 		}
+		var kind struct{ Type, Role string }
+		if json.Unmarshal(row.Payload, &kind) != nil {
+			return false, fmt.Errorf("native response item cannot be classified")
+		}
+		if kind.Type != "message" || kind.Role != "user" {
+			continue
+		}
 		var item struct {
 			Type, Role string
 			Content    []struct{ Type, Text string }
 		}
 		if json.Unmarshal(row.Payload, &item) != nil {
-			continue
+			return false, fmt.Errorf("native user input cannot be read")
 		}
 		if item.Type != "message" || item.Role != "user" {
 			continue

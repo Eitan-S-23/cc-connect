@@ -217,6 +217,15 @@ func (p *contextProjection) apply(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	expected := p.expectedItems()
+	state, stateErr := queryContextProjection(ctx, p.tx, "thread_history_projection_state", id)
+	if stateErr != nil || !reflect.DeepEqual(after, expected) || !reflect.DeepEqual(state, p.state) {
+		return fmt.Errorf("history projection verification failed")
+	}
+	return nil
+}
+
+func (p *contextProjection) expectedItems() []map[string]any {
 	var expected []map[string]any
 	if len(p.items) > 0 {
 		expected = make([]map[string]any, len(p.items))
@@ -236,11 +245,12 @@ func (p *contextProjection) apply(ctx context.Context, id string) error {
 			expected[i]["item_json"] = edited
 		}
 	}
-	state, stateErr := queryContextProjection(ctx, p.tx, "thread_history_projection_state", id)
-	if stateErr != nil || !reflect.DeepEqual(after, expected) || !reflect.DeepEqual(state, p.state) {
-		return fmt.Errorf("history projection verification failed")
-	}
-	return nil
+	return expected
+}
+
+func contextProjectionHash(items, state []map[string]any) string {
+	data, _ := json.Marshal(struct{ Items, State []map[string]any }{items, state})
+	return core.RecoveryContextDigest(string(data))
 }
 
 func contextCleanupRevision(original []byte, p *contextProjection) string {

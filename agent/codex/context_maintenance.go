@@ -32,6 +32,9 @@ func (a *Agent) StartContextMaintenance(ctx context.Context, id, provider string
 	if _, err := originalThreadProvider(home, dir, id); err != nil {
 		return nil, fmt.Errorf("%w: %v", core.ErrSessionResumeUnsafe, err)
 	}
+	if err := reconcileContextRepair(ctx, resolveCodexHomeDir(home), id, true); err != nil {
+		return nil, err
+	}
 	session, err := a.startProviderSession(ctx, id, provider, true)
 	if err != nil {
 		return nil, err

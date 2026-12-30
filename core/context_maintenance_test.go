@@ -306,6 +306,20 @@ func TestContextQueueActionsCannotBypassPausedNativeThread(t *testing.T) {
 	}
 }
 
+func TestContextGuardSuppressesAutomaticEncryptedRepairDuringOneContinuation(t *testing.T) {
+	e, p, a, s := newContextTestFixture(t, []Event{encryptedFailure()})
+	s.ContextBlockedThreadID, s.ContextProtectedThreadID, s.ContextRepairReady = "broken-thread", "broken-thread", true
+	if err := e.projectState.SetEncryptedCleanupAuto(true); err != nil {
+		t.Fatal(err)
+	}
+	encryptedSend(e, p, "/clean-context continue", "original-window")
+	liveWait(t, func() bool { return !s.Busy() && len(a.prompts()) == 1 })
+	_, _, cleanups := a.snapshot()
+	if len(cleanups) != 0 || !s.contextHistoryBlocked() || !s.encryptedHistoryBlocked() {
+		t.Fatal("automatic encrypted recovery bypassed the context pause")
+	}
+}
+
 func TestContextMaintenanceTranslationsAndMobileRows(t *testing.T) {
 	for key, translations := range contextMaintenanceMessages {
 		for _, lang := range []Language{LangEnglish, LangChinese, LangTraditionalChinese, LangJapanese, LangSpanish} {

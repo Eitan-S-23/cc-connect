@@ -9,6 +9,9 @@ import (
 const encryptedCleanupContinuePrompt = "\u8bf7\u7ee7\u7eed\u4e4b\u524d\u7684\u5de5\u4f5c"
 
 func (e *Engine) encryptedCleanupCurrent(r *autoRetryRun, state *interactiveState, session *Session, sm *SessionManager, key string, gen uint64, id string, selection time.Time, runtime AgentSession) bool {
+	if session.contextHistoryBlocked() {
+		return false
+	}
 	if r == nil || r.ctx.Err() != nil || !e.encryptedCleanupAutoEnabled() || !session.ownsTurn(gen) ||
 		session.GetAgentSessionID() != id ||
 		!session.GetExplicitActivatedAt().Equal(selection) {

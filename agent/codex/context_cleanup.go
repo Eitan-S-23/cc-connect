@@ -3,6 +3,7 @@ package codex
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -125,6 +126,9 @@ func rejectSharedContextHistory(ctx context.Context, root *os.Root, id string) e
 }
 
 func analyzeCodexContext(ctx context.Context, home, id string) (core.ContextCleanupPlan, error) {
+	if err := reconcileContextRepair(ctx, home, id, false); err != nil {
+		return core.ContextCleanupPlan{}, err
+	}
 	root, name, err := openContextCleanupRoot(home, id)
 	if err != nil {
 		return core.ContextCleanupPlan{}, err
@@ -222,6 +226,9 @@ func cleanCodexContext(ctx context.Context, home, id, revision string) (result c
 }
 
 func cleanCodexContextWithHook(ctx context.Context, home, id, revision string, afterReplace func() error) (result core.ContextCleanupResult, err error) {
+	if err := reconcileContextRepair(ctx, home, id, true); err != nil {
+		return result, err
+	}
 	root, name, err := openContextCleanupRoot(home, id)
 	if err != nil {
 		return result, err
@@ -235,6 +242,10 @@ func cleanCodexContextWithHook(ctx context.Context, home, id, revision string, a
 	original, info, err := readContextRollout(ctx, file)
 	if err != nil || info.Mode().Perm()&0o222 == 0 {
 		return result, fmt.Errorf("native history cannot be exclusively repaired: %w", errors.Join(err, os.ErrPermission))
+	}
+	bound, err := statEncryptedCleanupHistory(root, name)
+	if err != nil || !os.SameFile(info, bound) {
+		return result, fmt.Errorf("native history identity changed before cleanup")
 	}
 	candidate, err := buildContextCleanup(ctx, original, id)
 	if err != nil {
@@ -262,10 +273,8 @@ func cleanCodexContextWithHook(ctx context.Context, home, id, revision string, a
 		return result, fmt.Errorf("backup failed; history is unchanged: %w", err)
 	}
 	result.BackupPath = filepath.Join(root.Name(), backup)
-	backupData, err := json.MarshalIndent(struct {
-		Thread, Rollout, BeforeSHA256, AfterSHA256 string
-		Items, ProjectionState                     []map[string]any
-	}{id, name, core.RecoveryContextDigest(string(original)), core.RecoveryContextDigest(string(candidate.updated)), projection.items, projection.state}, "", "  ")
+	journal := contextRepairBackup{id, name, core.RecoveryContextDigest(string(original)), core.RecoveryContextDigest(string(candidate.updated)), contextProjectionHash(projection.items, projection.state), contextProjectionHash(projection.expectedItems(), projection.state), projection.items, projection.state}
+	backupData, err := json.MarshalIndent(journal, "", "  ")
 	if err != nil {
 		return result, err
 	}
@@ -276,14 +285,36 @@ func cleanCodexContextWithHook(ctx context.Context, home, id, revision string, a
 	if err := writeEncryptedCleanupFile(backupFile, backupData); err != nil {
 		return result, fmt.Errorf("projection backup failed; history is unchanged: %w", err)
 	}
+	replaced, commitAttempted, restored := false, false, false
+	defer func() {
+		settled := err == nil
+		if err != nil && (!replaced || restored) && !commitAttempted {
+			if projection.tx != nil {
+				rollbackErr := projection.tx.Rollback()
+				settled = rollbackErr == nil || errors.Is(rollbackErr, sql.ErrTxDone)
+			} else {
+				settled = true
+			}
+		}
+		if settled {
+			status := "committed"
+			if err != nil {
+				status = "rolled-back"
+			}
+			if receiptErr := contextRepairReceipt(root, backup, journal, status); receiptErr != nil {
+				err = errors.Join(err, fmt.Errorf("cannot persist repair receipt; retain backup: %w", receiptErr))
+			}
+		}
+	}()
 	if err := projection.apply(ctx, id); err != nil {
 		return result, err
 	}
-	replaced, err := replaceContextRollout(ctx, root, name, file, info, original, candidate.updated)
+	replaced, err = replaceContextRollout(ctx, root, name, file, info, original, candidate.updated)
 	if err == nil && afterReplace != nil {
 		err = afterReplace()
 	}
 	if err == nil && projection.tx != nil {
+		commitAttempted = true
 		err = projection.tx.Commit()
 	}
 	if err != nil {
@@ -294,6 +325,7 @@ func cleanCodexContextWithHook(ctx context.Context, home, id, revision string, a
 			if rollbackErr := restoreContextRollout(root, name, original, candidate.updated); rollbackErr != nil {
 				return result, fmt.Errorf("repair failed (%v); rollout rollback also failed (%v); retain backup %s", err, rollbackErr, result.BackupPath)
 			}
+			restored = true
 		}
 		return result, fmt.Errorf("context repair failed and was rolled back: %w", err)
 	}
