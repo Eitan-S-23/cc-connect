@@ -25,9 +25,15 @@ func TestManagedSkillsRegisteredAgentHomes(t *testing.T) {
 			}
 			a, dir := newRetryContractAgent(t, name)
 			expectedHome := home
-			if name == "codex" || name == "codex-app-server" {
-				// Retry fixtures explicitly isolate Codex's native store from HOME.
+			explicitNativeHome := false
+			// Retry fixtures explicitly isolate these native stores from HOME.
+			switch name {
+			case "codex", "codex-app-server":
 				expectedHome = filepath.Join(dir, "codex-home")
+				explicitNativeHome = true
+			case "claudecode":
+				expectedHome = filepath.Join(dir, "claude-config")
+				explicitNativeHome = true
 			}
 			if p, ok := a.(core.ManagedSkillProvider); ok {
 				root := p.ManagedSkillDir("")
@@ -35,9 +41,9 @@ func TestManagedSkillsRegisteredAgentHomes(t *testing.T) {
 				if err != nil || !filepath.IsLocal(rel) || filepath.Base(root) != "skills" {
 					t.Fatalf("unexpected home %s", root)
 				}
-				if name == "codex" || name == "codex-app-server" {
+				if explicitNativeHome {
 					if root != filepath.Join(expectedHome, "skills") {
-						t.Fatalf("Codex skills did not use the explicit native home: %s", root)
+						t.Fatalf("%s skills did not use the explicit native home: %s", name, root)
 					}
 				}
 			}
