@@ -57,6 +57,13 @@ for the default regressions.
   structured ERROR, truncated stream or mismatched conversation cannot become
   success just because the exit status is zero. Preserve identity on errors so
   user and relay retries both resume the same conversation.
+- Own stderr's read handle with `os.Pipe` rather than `Cmd.StderrPipe`:
+  `Cmd.Wait` closes its own pipes before a slow scanner necessarily consumes
+  the final diagnostic. Close the parent's write handle immediately after
+  startup, reap the CLI, then await the scanner. A descendant holding stderr
+  may delay completion only for the command's bounded wait budget (one second
+  by default); close that reader and reject unconfirmed clean completion.
+  Preserve captured diagnostics and conversation identity on nonzero exit.
 - Native `step_update` tool frames carry `step_index`, `state`, `tool_name`, and
   `tool_info`. Emit one ToolUse and one terminal ToolResult per index, including
   terminal-only frames. Retain failures/output; do not fabricate thinking text.
@@ -100,6 +107,10 @@ Run `TestAgyRefreshUsesActiveProviderCatalog`, `TestAgyCatalogFailureLeavesNoPar
 counting terminal events; seeing `EventError` first does not prove there is no
 queued success. `TestAgyNativeEffortContract` is opt-in and uses a copied CLI,
 an isolated profile and a synthetic endpoint, not a running bot.
+Also run `TestAgyStderrRemainsReadableAfterProcessExit` and
+`TestAgyInheritedStderrDoesNotBlockTurnCompletion`. The stderr ownership test
+must fail with the previous `StderrPipe` implementation, and repeated terminal
+event tests must pass on both Linux and Windows.
 
 Wrong: emit an error, then emit a result to signal cleanup. Core can treat that
 result as a second, successful turn and announce `Done`. Correct: complete

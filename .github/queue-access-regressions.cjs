@@ -66,6 +66,7 @@ for (const [filename, name, test] of regressions) {
 const isolationRegressions = [
   ['core/restart_notify_durable_test.go', 'readRestartReceiptForTest(', 'TestRestartNotifyReceiptObservationWaitsForJournalWriter', './core'],
   ['agent/codex/retry_history_native_test.go', 'nativeRetrySmokeArgs(', 'TestRetryHistoryNativeSmokeDisablesBackgroundPluginDiscovery', './agent/codex'],
+  ['agent/antigravity/session.go', 'startAntigravityCommand(', 'TestAgyStderrRemainsReadableAfterProcessExit', './agent/antigravity'],
 ];
 for (const [filename, name, test, packagePath] of isolationRegressions) {
   const currentPath = path.join(root, filename);
@@ -74,6 +75,12 @@ for (const [filename, name, test, packagePath] of isolationRegressions) {
   let original = current.slice(start, end);
   if (packagePath === './core') {
     original = 'func readRestartReceiptForTest(dataDir string) ([]byte, error) {\n\treturn os.ReadFile(filepath.Join(dataDir, "run", "restart_notify"))\n}\n\n';
+  } else if (packagePath === './agent/antigravity') {
+    original = 'func startAntigravityCommand(cmd *exec.Cmd) (io.ReadCloser, io.ReadCloser, error) {\n' +
+      '\tstdout, err := cmd.StdoutPipe()\n\tif err != nil { return nil, nil, err }\n' +
+      '\tstderr, err := cmd.StderrPipe()\n\tif err != nil { _ = stdout.Close(); return nil, nil, err }\n' +
+      '\tif err = cmd.Start(); err != nil { _ = stdout.Close(); _ = stderr.Close(); return nil, nil, err }\n' +
+      '\treturn stdout, stderr, nil\n}\n\n';
   } else {
     for (const setting of ['features.plugins=false', 'features.plugin_discovery_prefetch=false', 'features.recommended_plugins=false',
       'features.apps=false', 'plugins._default.enabled=false', 'check_for_update_on_startup=false']) {
@@ -93,4 +100,4 @@ for (const [filename, name, test, packagePath] of isolationRegressions) {
   const after = run('^' + test + '$', null, test + '-after', packagePath);
   if (after.status !== 0 || !after.output.includes('--- PASS: ' + test)) throw new Error('Fixed isolation regression did not pass');
 }
-process.stdout.write('All four queue/access and verification-isolation regressions fail before and pass after the fix.\n');
+process.stdout.write('All five queue/access and verification-isolation regressions fail before and pass after the fix.\n');

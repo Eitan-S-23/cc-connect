@@ -148,6 +148,7 @@ jobs:
         run: |
           bash .github/ci-command.sh queue-access-regressions node .github/queue-access-regressions.cjs
           bash .github/ci-command.sh queue-access-focused go test -json -race -tags 'goolm,no_web' -count=1 -timeout 4m ./core ./platform/feishu -run 'TestSessionQueue|TestRelayAccess|TestCUJ_Q2|TestCUJ_RA1'
+          bash .github/ci-command.sh agy-stderr-focused go test -json -race -tags 'goolm,no_web' -count=100 -timeout 4m ./agent/antigravity -run 'TestAgyTurnEmitsOneTerminalEvent|TestAgyStderrRemainsReadableAfterProcessExit|TestAgyInheritedStderrDoesNotBlockTurnCompletion'
 
       - name: Prove handoff multi-selection, mobile rows and same-chat callbacks
         run: bash .github/ci-command.sh handoff-multiselect-regressions node .github/handoff-multiselect-regression.cjs

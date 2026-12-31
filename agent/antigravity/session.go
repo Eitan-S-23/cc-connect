@@ -231,18 +231,9 @@ func (as *antigravitySession) Send(prompt string, messageID string, images []cor
 
 	// Keep stdin disconnected: agy --print consumes piped stdin to EOF before
 	// processing the prompt, so an open pipe would deadlock the turn.
-	stdout, err := cmd.StdoutPipe()
+	stdout, stderrPipe, err := startAntigravityCommand(cmd)
 	if err != nil {
-		return fmt.Errorf("antigravitySession: stdout pipe: %w", err)
-	}
-
-	stderrPipe, err := cmd.StderrPipe()
-	if err != nil {
-		return fmt.Errorf("antigravitySession: stderr pipe: %w", err)
-	}
-
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("antigravitySession: start: %w", err)
+		return err
 	}
 
 	started = true
@@ -284,9 +275,58 @@ func (as *antigravitySession) buildAntigravityArgs(chatID string, isResume bool,
 	return args
 }
 
+func startAntigravityCommand(cmd *exec.Cmd) (io.ReadCloser, io.ReadCloser, error) {
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, nil, fmt.Errorf("antigravitySession: stdout pipe: %w", err)
+	}
+	// Cmd.Wait closes StderrPipe before a slow reader can consume its tail.
+	stderr, stderrWriter, err := os.Pipe()
+	if err != nil {
+		_ = stdout.Close()
+		return nil, nil, fmt.Errorf("antigravitySession: stderr pipe: %w", err)
+	}
+	defer func() {
+		if err := stderrWriter.Close(); err != nil {
+			slog.Warn("antigravitySession: close parent stderr writer", "error", err)
+		}
+	}()
+	cmd.Stderr = stderrWriter
+	if err = cmd.Start(); err != nil {
+		_ = stdout.Close()
+		_ = stderr.Close()
+		return nil, nil, fmt.Errorf("antigravitySession: start: %w", err)
+	}
+	return stdout, stderr, nil
+}
+
+func drainAntigravityStderr(stderr io.Reader, done <-chan struct{}, delay time.Duration) error {
+	if delay <= 0 {
+		delay = time.Second
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return nil
+	case <-timer.C:
+	}
+	// A descendant may retain the write handle after the CLI has exited.
+	if closer, ok := stderr.(io.Closer); ok {
+		if err := closer.Close(); err != nil {
+			return fmt.Errorf("close unconfirmed stderr stream: %w", err)
+		}
+		<-done
+	}
+	return fmt.Errorf("stderr did not close after process exit")
+}
+
 func (as *antigravitySession) readLoop(ctx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, stdout io.ReadCloser, stderrPipe io.Reader, tempFiles []string) {
 	defer as.EndRetryWork()
 	defer as.wg.Done()
+	if closer, ok := stderrPipe.(io.Closer); ok {
+		defer func() { _ = closer.Close() }()
+	}
 	var (
 		readErr       error
 		stderrMu      sync.Mutex
@@ -353,7 +393,7 @@ func (as *antigravitySession) readLoop(ctx context.Context, cancel context.Cance
 		}
 
 		waitErr := cmd.Wait()
-		<-stderrDone
+		stderrErr := drainAntigravityStderr(stderrPipe, stderrDone, cmd.WaitDelay)
 		if waitErr == nil {
 			waitErr = ctx.Err()
 		}
@@ -381,6 +421,8 @@ func (as *antigravitySession) readLoop(ctx context.Context, cancel context.Cance
 			}
 			slog.Error("antigravitySession: process failed", "error", waitErr, "stderr", stderrMsg)
 			terminal = core.Event{Type: core.EventError, SessionID: as.CurrentSessionID(), Error: fmt.Errorf("%s", stderrMsg)}
+		case stderrErr != nil && !idleReaped.Load():
+			terminal = core.Event{Type: core.EventError, SessionID: as.CurrentSessionID(), Error: fmt.Errorf("read stderr: %w", stderrErr)}
 		}
 
 		select {

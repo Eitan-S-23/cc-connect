@@ -86,6 +86,9 @@ jobs:
       - name: Windows queue creation and selected approval notifications
         timeout-minutes: 6
         run: .github/windows-ci-command.ps1 queue-access-focused go test -json -tags 'goolm,no_web' -count=1 -timeout 4m ./core ./platform/feishu -run 'TestSessionQueue|TestRelayAccess|TestCUJ_Q2|TestCUJ_RA1'
+      - name: Windows Antigravity stderr ownership and bounded completion
+        timeout-minutes: 6
+        run: .github/windows-ci-command.ps1 agy-stderr-focused go test -json -tags 'goolm,no_web' -count=100 -timeout 4m ./agent/antigravity -run 'TestAgyTurnEmitsOneTerminalEvent|TestAgyStderrRemainsReadableAfterProcessExit|TestAgyInheritedStderrDoesNotBlockTurnCompletion'
       - name: Prove Windows queue and approval notification regressions
         timeout-minutes: 10
         env:
