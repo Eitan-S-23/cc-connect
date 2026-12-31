@@ -33,9 +33,29 @@
 - Verify unrelated empty rollout versus real incoming/outgoing native references,
   incremental-tail reads, stale prefix rejection, retired refused chains and
   backup-budget refusal without deleting earlier evidence.
+- Prove one completed native turn may include exact manual supplements, but
+  foreign threads or distinct turns still refuse cleanup. A settled-prefix receipt
+  must preserve later appended turns and reject modified prefix boundaries.
+- Prove unrelated encrypted backups cannot exhaust the selected retry-thread
+  quota. Check configured/exact/oversized limits, linked scopes and insufficient
+  physical disk reserve without deleting or moving any older backup.
+- Refused maintenance checkpoints survive session reload independently of queue
+  execution counts. Drive inspection and explicit retry through ReceiveMessage;
+  require no new model input/history, unchanged native ID, queue count and pause.
+  Cover wrong actor/route/provider/workspace/native thread, busy/disabled/unsupported
+  state, bounded receipts, save rollback and explicit metadata-only discard.
+  Render and click real Feishu pending/discard cards through the engine.
+- Inject receipt settlement I/O failure after successful cleanup; retain committed
+  metadata, hold automatic queues and reject cleanup replay without changing counts.
+  Reject invalid or overflowed filesystem block counts before reserving disk space.
 - A dedicated Linux/Windows gate uses pinned real Codex to generate history through
   a local mock API, then resume the cleaned history and read shortened inputs with
   the original ID. Cleanup/resume/read must send no additional model work request.
+- The native gate also steers an actual running successful turn, preserves the
+  supplement through cleanup/projection/resume and captures a settled prefix after
+  closing the producer. Both native cases are mandatory: retain the original five
+  model-call assertion. Each case keeps a 60-second context; the combined test
+  timeout is three minutes and cold compilation has a five-minute process budget.
 - Disable unrelated plugin bootstrap/prefetch, recommended plugins, apps and
   startup updates in that fixture only. Re-read effective native feature flags
   after start and resume; preserve the five model calls, original ID and all

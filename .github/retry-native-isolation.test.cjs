@@ -35,8 +35,9 @@ test('ordinary CI and release verification enforce the native isolation contract
 
 test('cold native compilation has a bounded budget without weakening runtime assertions', () => {
   const source = read('.github/retry-native-smoke.cjs');
-  assert.match(source, /'-timeout=90s'/);
-  assert.match(source.slice(source.indexOf('const result=spawnSync')), /timeout:240000/);
+  assert.match(source, /'-timeout=3m'/);
+  assert.match(source.slice(source.indexOf('const result=spawnSync')), /timeout:300000/);
+  assert.match(source, /--- PASS: TestRetryHistoryNativeCodexSteeredSuccessPreservesSupplement/);
 });
 
 test('real native history fixture disables unrelated plugin bootstrap and verifies effective flags', () => {

@@ -59,7 +59,7 @@ func (q *sessionQueue) change(s queueScope, before []queueItem, after []queueIte
 
 func (e *Engine) cmdQueue(p Platform, msg *Message, args []string) {
 	if isRetryCleanupSettings(args) {
-		agent, _, _, err := e.commandContext(p, msg)
+		agent, sm, key, err := e.commandContext(p, msg)
 		if err != nil {
 			e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgWsResolutionError, err))
 			return
@@ -67,6 +67,10 @@ func (e *Engine) cmdQueue(p Platform, msg *Message, args []string) {
 		settings := args[1:]
 		if args[0] == "settings" && len(settings) > 0 {
 			settings = []string{"invalid"}
+		}
+		if len(settings) > 0 && (settings[0] == "pending" || settings[0] == "retry" || settings[0] == "forget" || settings[0] == "forget-confirm") {
+			e.replyWithCard(p, msg.ReplyCtx, e.retryCleanupMaintenanceCard(p, msg, settings, agent, sm, key))
+			return
 		}
 		e.replyWithCard(p, msg.ReplyCtx, e.retryCleanupCommandCard(agent, msg.UserID, settings))
 		return

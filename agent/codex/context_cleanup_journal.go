@@ -77,6 +77,15 @@ func reconcileContextRepair(ctx context.Context, home, id string, settle bool) e
 	if err != nil {
 		return err
 	}
+	retryDirectory := filepath.Join(root.Name(), core.RetryHistoryBackupDirectory(id))
+	if err := validateEncryptedCleanupPath(root.Name(), retryDirectory); err != nil {
+		return err
+	}
+	retryMatches, err := filepath.Glob(filepath.Join(retryDirectory, "*"+id+"*.jsonl.projection.json"))
+	if err != nil {
+		return err
+	}
+	matches = append(matches, retryMatches...)
 	for _, match := range matches {
 		if err := ctx.Err(); err != nil {
 			return err

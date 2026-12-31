@@ -184,7 +184,7 @@ func cleanClaudeRetryHistory(ctx context.Context, config, work, id string, reque
 	defer func() { err = errors.Join(err, root.Close()) }()
 	name := id + ".jsonl"
 	store := core.RecoveryContextDigest(filepath.Join(root.Name(), name))
-	for _, cp := range append(append([]core.RetryHistoryCheckpoint(nil), request.Failed...), request.Succeeded) {
+	for _, cp := range request.Checkpoints() {
 		if cp.StoreDigest != store {
 			return result, core.ErrSessionResumeUnsafe
 		}
@@ -210,13 +210,17 @@ func cleanClaudeRetryHistory(ctx context.Context, config, work, id string, reque
 	if bytes.Equal(original, updated) {
 		return result, nil
 	}
-	if err := core.CheckRetryHistoryBackupBudget(root, "repair-backups", int64(len(original))); err != nil {
+	backupDirectory := core.RetryHistoryBackupDirectory(id)
+	if err := validateClaudeRetryPath(filepath.Join(root.Name(), backupDirectory)); err != nil {
 		return result, err
 	}
-	if err := root.MkdirAll("repair-backups", 0700); err != nil {
+	if err := core.CheckRetryHistoryBackupBudget(root, backupDirectory, int64(len(original)), request.BackupBudgetBytes); err != nil {
 		return result, err
 	}
-	backup := filepath.Join("repair-backups", id+".retry-"+uuid.NewString()+".jsonl")
+	if err := root.MkdirAll(backupDirectory, 0700); err != nil {
+		return result, err
+	}
+	backup := filepath.Join(backupDirectory, id+".retry-"+uuid.NewString()+".jsonl")
 	backupFile, err := root.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return result, err
@@ -377,9 +381,9 @@ func buildClaudeRetryCleanup(ctx context.Context, original []byte, id string, re
 		rows = append(rows, row)
 		offset = row.end
 	}
-	success := classifyClaudeRetry(rows, request.Succeeded, int64(len(original)))
+	success := classifyClaudeRetry(rows, request.Succeeded, request.SuccessEnd(int64(len(original))))
 	if success.users != 1 || !success.matched || !success.success || success.failed {
-		return nil, result, fmt.Errorf("native Claude terminal success is not corroborated by this transcript")
+		return nil, result, fmt.Errorf("%w: native Claude terminal success is not corroborated by this transcript", core.ErrRetryHistorySuccessUnconfirmed)
 	}
 	updated := bytes.Clone(original)
 	keepFailureSummary := true

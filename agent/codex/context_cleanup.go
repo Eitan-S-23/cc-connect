@@ -293,12 +293,17 @@ func cleanCodexContextWithBuilder(ctx context.Context, home, id, revision string
 	if err != nil {
 		return result, err
 	}
+	backupDirectory := encryptedBackupDirectory
 	if candidate.retryMode {
-		if err := core.CheckRetryHistoryBackupBudget(root, encryptedBackupDirectory, int64(len(original))+int64(len(backupData))+256); err != nil {
+		backupDirectory = core.RetryHistoryBackupDirectory(id)
+		if err := validateEncryptedCleanupPath(root.Name(), filepath.Join(root.Name(), backupDirectory)); err != nil {
+			return result, err
+		}
+		if err := core.CheckRetryHistoryBackupBudget(root, backupDirectory, int64(len(original))+int64(len(backupData))+256, candidate.retryBudget); err != nil {
 			return result, err
 		}
 	}
-	backup, err := backupEncryptedHistory(ctx, root, name, original)
+	backup, err := backupEncryptedHistoryInDirectory(ctx, root, name, original, backupDirectory)
 	if err != nil {
 		return result, fmt.Errorf("backup failed; history is unchanged: %w", err)
 	}

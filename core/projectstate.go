@@ -41,6 +41,7 @@ type projectStateData struct {
 	RememberedModels        map[string][]string                    `json:"remembered_models,omitempty"`
 	AutoRetryEnabled        bool                                   `json:"auto_retry_enabled,omitempty"`
 	RetryCleanup            bool                                   `json:"retry_cleanup,omitempty"`
+	RetryCleanupBackupMiB   int                                    `json:"retry_cleanup_backup_mib,omitempty"`
 	EncryptedCleanupAuto    bool                                   `json:"encrypted_cleanup_auto,omitempty"`
 	NotifyEnabled           *bool                                  `json:"notify_enabled,omitempty"`
 	NotifyTriggers          *NotifyTriggers                        `json:"notify_triggers,omitempty"`
@@ -116,6 +117,30 @@ func (ps *ProjectStateStore) RetryCleanupEnabled() bool {
 	ps.mu.RLock()
 	defer ps.mu.RUnlock()
 	return ps.state.RetryCleanup
+}
+
+func (ps *ProjectStateStore) RetryCleanupBackupLimit() int64 {
+	ps.mu.RLock()
+	defer ps.mu.RUnlock()
+	if ps.state.RetryCleanupBackupMiB >= 16 && ps.state.RetryCleanupBackupMiB <= 16384 {
+		return int64(ps.state.RetryCleanupBackupMiB) << 20
+	}
+	return RetryHistoryBackupBudgetBytes
+}
+
+func (ps *ProjectStateStore) SetRetryCleanupBackupMiB(value int) error {
+	if value < 16 || value > 16384 {
+		return fmt.Errorf("retry cleanup backup limit must be 16-16384 MiB per native thread")
+	}
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	previous := ps.state.RetryCleanupBackupMiB
+	ps.state.RetryCleanupBackupMiB = value
+	if err := ps.saveLocked(); err != nil {
+		ps.state.RetryCleanupBackupMiB = previous
+		return err
+	}
+	return nil
 }
 
 func (ps *ProjectStateStore) SetRetryCleanup(enabled bool) error {

@@ -34,16 +34,17 @@ type Session struct {
 	NativeReboundFrom   string   `json:"native_rebound_from,omitempty"`
 	// RecoveryContext is a pending readable export, not backend encrypted state.
 	// Native delivery receipts consume it independently of model completion.
-	RecoveredFrom            string          `json:"recovered_from,omitempty"`
-	RecoveryContext          string          `json:"recovery_context,omitempty"`
-	RecoveryTruncated        bool            `json:"recovery_truncated,omitempty"`
-	EncryptedBlockedThreadID string          `json:"encrypted_blocked_thread_id,omitempty"`
-	ContextBlockedThreadID   string          `json:"context_blocked_thread_id,omitempty"`
-	ContextProtectedThreadID string          `json:"context_protected_thread_id,omitempty"`
-	ContextRepairReady       bool            `json:"context_repair_ready,omitempty"`
-	RecoveryReceipts         map[string]bool `json:"recovery_receipts,omitempty"`
-	RecoveryAttempts         map[string]bool `json:"recovery_attempts,omitempty"`
-	HandoffUserID            string          `json:"handoff_user_id,omitempty"` // only this private recipient may start a pending handoff
+	RecoveredFrom            string                `json:"recovered_from,omitempty"`
+	RecoveryContext          string                `json:"recovery_context,omitempty"`
+	RecoveryTruncated        bool                  `json:"recovery_truncated,omitempty"`
+	EncryptedBlockedThreadID string                `json:"encrypted_blocked_thread_id,omitempty"`
+	ContextBlockedThreadID   string                `json:"context_blocked_thread_id,omitempty"`
+	ContextProtectedThreadID string                `json:"context_protected_thread_id,omitempty"`
+	ContextRepairReady       bool                  `json:"context_repair_ready,omitempty"`
+	RecoveryReceipts         map[string]bool       `json:"recovery_receipts,omitempty"`
+	RecoveryAttempts         map[string]bool       `json:"recovery_attempts,omitempty"`
+	RetryCleanupReceipts     []RetryCleanupReceipt `json:"retry_cleanup_receipts,omitempty"`
+	HandoffUserID            string                `json:"handoff_user_id,omitempty"` // only this private recipient may start a pending handoff
 	// ActiveProvider is the agent provider name that was active when this
 	// session last took a turn. It is restored before --resume so that a
 	// cc-connect process restart does not silently drop a user's
@@ -850,6 +851,7 @@ func (s *Session) snapshotLocked() *Session {
 		ContextRepairReady:       s.ContextRepairReady,
 		RecoveryReceipts:         cloneRecoveryReceipts(s.RecoveryReceipts),
 		RecoveryAttempts:         cloneRecoveryReceipts(s.RecoveryAttempts),
+		RetryCleanupReceipts:     cloneRetryCleanupReceipts(s.RetryCleanupReceipts),
 		HandoffUserID:            s.HandoffUserID,
 		ActiveProvider:           s.ActiveProvider,
 		History:                  append([]HistoryEntry(nil), s.History...),

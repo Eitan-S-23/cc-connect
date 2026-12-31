@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -28,9 +27,26 @@ type RetryHistoryCheckpoint struct {
 }
 
 type RetryHistoryRequest struct {
-	Failed         []RetryHistoryCheckpoint
-	Succeeded      RetryHistoryCheckpoint
-	NativeTerminal bool
+	Failed            []RetryHistoryCheckpoint `json:"failed"`
+	Succeeded         RetryHistoryCheckpoint   `json:"succeeded"`
+	NativeTerminal    bool                     `json:"native_terminal"`
+	Settled           *RetryHistoryCheckpoint  `json:"settled,omitempty"`
+	BackupBudgetBytes int64                    `json:"backup_budget_bytes,omitempty"`
+}
+
+func (r RetryHistoryRequest) Checkpoints() []RetryHistoryCheckpoint {
+	checkpoints := append(slices.Clone(r.Failed), r.Succeeded)
+	if r.Settled != nil {
+		checkpoints = append(checkpoints, *r.Settled)
+	}
+	return checkpoints
+}
+
+func (r RetryHistoryRequest) SuccessEnd(size int64) int64 {
+	if r.Settled != nil {
+		return r.Settled.Offset
+	}
+	return size
 }
 
 type RetryHistoryResult struct {
@@ -76,7 +92,7 @@ func ValidateRetryHistoryRequest(data []byte, id string, request RetryHistoryReq
 	previous := int64(-1)
 	h := sha256.New()
 	hashed := int64(0)
-	for _, cp := range append(slices.Clone(request.Failed), request.Succeeded) {
+	for _, cp := range request.Checkpoints() {
 		if err := validateRetryHistoryBoundary(data, id, cp); err != nil {
 			return err
 		}
@@ -97,12 +113,15 @@ func ValidateRetryHistoryRequest(data []byte, id string, request RetryHistoryReq
 }
 
 type retryHistoryRun struct {
-	failed     []RetryHistoryCheckpoint
-	current    *RetryHistoryCheckpoint
-	succeeded  *RetryHistoryCheckpoint
-	keepNext   bool
-	chainID    string
-	lastResult *RetryHistoryCheckpoint
+	failed          []RetryHistoryCheckpoint
+	current         *RetryHistoryCheckpoint
+	succeeded       *RetryHistoryCheckpoint
+	keepNext        bool
+	chainID         string
+	lastResult      *RetryHistoryCheckpoint
+	settled         *RetryHistoryCheckpoint
+	pendingID       string
+	maintenanceOnly bool
 }
 
 func (e *Engine) retryCleanupEnabled() bool {
@@ -149,6 +168,7 @@ func (e *Engine) captureRetryHistory(state *interactiveState, as AgentSession, p
 		return
 	}
 	run.current, run.succeeded, run.lastResult = nil, nil, nil
+	run.settled, run.pendingID = nil, ""
 	if err == nil && cp.ThreadID != "" && cp.Offset >= 0 {
 		cp.KeepRequest, run.keepNext = run.keepNext, false
 		cp.ChainID, cp.AttemptID = run.chainID, queueToken()
@@ -205,7 +225,7 @@ func (e *Engine) completeRetryHistory(state *interactiveState, session *Session,
 	}
 	var request RetryHistoryRequest
 	if run != nil && run.succeeded != nil {
-		request = RetryHistoryRequest{slices.Clone(run.failed), *run.succeeded, true}
+		request = RetryHistoryRequest{Failed: slices.Clone(run.failed), Succeeded: *run.succeeded, NativeTerminal: true, Settled: run.settled}
 	}
 	state.mu.Unlock()
 	cleaner, supported := agent.(SessionRetryHistoryCleaner)
@@ -224,23 +244,42 @@ func (e *Engine) completeRetryHistory(state *interactiveState, session *Session,
 		session.mu.Lock()
 		session.ContextProtectedThreadID = previousProtection
 		session.mu.Unlock()
-		e.send(p, rc, e.i18n.T(MsgRetryCleanupFailed))
+		e.holdRetryCleanup(state, session)
+		e.send(p, rc, e.i18n.T(MsgRetryCleanupReceiptSaveFailed))
 		return
 	}
-	if err := e.closeContextMaintenanceRuntime(key, state, id); err != nil {
-		state.mu.Lock()
-		state.recoveryQueueHeld = true
-		state.mu.Unlock()
-		e.queue.pauseRetryMaintenance(session.ID)
-		e.send(p, rc, e.i18n.T(MsgRetryCleanupUnsafe))
+	state.mu.Lock()
+	if run.pendingID == "" {
+		run.pendingID = queueToken()
+	}
+	pendingID := run.pendingID
+	state.mu.Unlock()
+	request.BackupBudgetBytes = e.retryCleanupBudget()
+	if err := e.saveRetryCleanupReceipt(session, sm, agent, source, actor, pendingID, "running", request, MsgRetryCleanupRetryStarted, ""); err != nil {
+		if retryCleanupReason(err) == MsgRetryCleanupReceiptFull {
+			retireRetryHistory(state, run)
+			e.send(p, rc, e.i18n.T(MsgRetryCleanupReceiptFull)+"\n"+e.i18n.T(MsgRetryCleanupPendingHelp))
+			return
+		}
+		e.holdRetryCleanup(state, session)
+		e.send(p, rc, e.i18n.T(retryCleanupReason(err))+"\n"+e.i18n.T(MsgRetryCleanupReceiptSaveFailed))
 		return
+	}
+	defer retireRetryHistory(state, run)
+	if err := e.closeContextMaintenanceRuntime(key, state, id); err != nil {
+		e.holdRetryCleanup(state, session)
+		e.retryCleanupFailure(state, p, rc, session, sm, agent, source, actor, pendingID, request, ErrSessionResumeUnsafe, "")
+		return
+	}
+	var err error
+	if err = captureSettledRetryHistory(e.ctx, as, &request); err == nil {
+		err = e.saveRetryCleanupReceipt(session, sm, agent, source, actor, pendingID, "prepared", request, MsgRetryCleanupRetryStarted, "")
 	}
 	sm.mu.Lock()
 	current := sm.activeSession[source] == session.ID && sm.sessions[session.ID] == session && session.ownsTurn(gen) &&
 		session.GetAgentSessionID() == id && session.GetExplicitActivatedAt().Equal(selection) && !state.isStopped()
 	var result RetryHistoryResult
-	var err error
-	if current && e.retryCleanupEnabled() {
+	if current && e.retryCleanupEnabled() && err == nil {
 		ctx, cancel := context.WithTimeout(e.ctx, 60*time.Second)
 		result, err = cleaner.CleanRetryHistory(ctx, id, request)
 		cancel()
@@ -251,26 +290,23 @@ func (e *Engine) completeRetryHistory(state *interactiveState, session *Session,
 	}
 	if err != nil {
 		slog.Warn("retry history cleanup refused", "project", e.name, "thread", id, "error", e.contextMaintenanceError(agent, err))
-		message := MsgRetryCleanupFailed
-		if errors.Is(err, ErrRetryHistoryBackupBudget) {
-			message = MsgRetryCleanupBackupFull
-		}
-		e.send(p, rc, e.i18n.T(message))
+		e.retryCleanupFailure(state, p, rc, session, sm, agent, source, actor, pendingID, request, err, result.BackupPath)
 	} else {
+		settleErr := e.saveRetryCleanupReceipt(session, sm, agent, source, actor, pendingID, "committed", request, MsgRetryCleanupReceiptCommitted, result.BackupPath)
+		if settleErr == nil {
+			settleErr = removeRetryCleanupReceipt(session, sm, pendingID)
+		}
+		if settleErr != nil {
+			e.holdRetryCleanup(state, session)
+			slog.Error("settle retry cleanup receipt", "project", e.name, "thread", id, "error", settleErr)
+			e.send(p, rc, e.i18n.T(MsgRetryCleanupReceiptSaveFailed))
+		}
 		if result.Requests+result.Failures > 0 {
 			e.send(p, rc, e.i18n.Tf(MsgRetryCleanupDone, result.Requests, result.Failures, result.Bytes, id, result.BackupPath))
+		} else {
+			e.send(p, rc, e.i18n.T(MsgRetryCleanupNoChanges))
 		}
 	}
-	// The work already succeeded. Retain refused native content, but do not
-	// retry the same maintenance after every subsequent successful queue turn.
-	state.mu.Lock()
-	if state.retryHistory == run {
-		run.failed, run.succeeded, run.lastResult = nil, nil, nil
-		if state.queueReceipt != nil {
-			state.queueReceipt.retryFailures = nil
-		}
-	}
-	state.mu.Unlock()
 	// Restore only the exact selected thread, keeping the originating chat and
 	// its pending input. No work prompt is sent by maintenance itself.
 	if state.isStopped() || !session.ownsTurn(gen) || !contextSelectionCurrent(sm, source, session, id, selection) {
@@ -283,11 +319,21 @@ func (e *Engine) completeRetryHistory(state *interactiveState, session *Session,
 	restored.currentUserID = actor
 	restored.mu.Unlock()
 	if restored != state || runtime == nil || runtime.CurrentSessionID() != id || !runtime.Alive() {
-		state.mu.Lock()
-		state.recoveryQueueHeld = true
-		state.mu.Unlock()
-		e.queue.pauseRetryMaintenance(session.ID)
+		e.holdRetryCleanup(state, session)
 		e.send(p, rc, e.i18n.T(MsgRetryCleanupUnsafe))
+	}
+}
+
+// Retire execution provenance after the durable maintenance receipt exists.
+// A refused cleanup is retried only by an explicit maintenance command.
+func retireRetryHistory(state *interactiveState, run *retryHistoryRun) {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.retryHistory == run {
+		run.failed, run.succeeded, run.lastResult = nil, nil, nil
+		if state.queueReceipt != nil && !run.maintenanceOnly {
+			state.queueReceipt.retryFailures = nil
+		}
 	}
 }
 

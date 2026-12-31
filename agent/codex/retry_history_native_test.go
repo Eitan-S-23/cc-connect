@@ -172,6 +172,11 @@ func TestRetryHistoryNativeCodexResumesShortenedInputsWithoutWorkPrompt(t *testi
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
+	settled, err := s.CaptureRetryHistory(ctx, "")
+	if err != nil {
+		t.Fatal("capture real settled native history after teardown", err)
+	}
+	request.Settled = &settled
 	s = nil
 	name := findSessionFile(id, home)
 	original, err := os.ReadFile(name)
@@ -239,5 +244,191 @@ func TestRetryHistoryNativeCodexResumesShortenedInputsWithoutWorkPrompt(t *testi
 	}
 	if networkRequests.Load() != beforeMaintenance {
 		t.Fatal("maintenance sent a model work request")
+	}
+}
+
+func waitNativeRetryFixture(t *testing.T, ctx context.Context, session *appServerSession, failed bool) {
+	t.Helper()
+	for {
+		select {
+		case event, ok := <-session.Events():
+			if !ok {
+				t.Fatal("native retry fixture ended before a terminal result")
+			}
+			if event.Type == core.EventError {
+				if _, recognized := core.RateLimitRetryDelay(event.Error); !failed || !recognized || event.Synthetic {
+					t.Fatal("unexpected native fixture error", event.Error)
+				}
+				if err := session.PrepareRetry(ctx); err != nil {
+					t.Fatal("native failure did not settle", err)
+				}
+				return
+			}
+			if event.Type == core.EventResult && event.Done {
+				if failed || event.Synthetic {
+					t.Fatal("unconfirmed native terminal result")
+				}
+				return
+			}
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for native retry fixture")
+		}
+	}
+}
+
+func TestRetryHistoryNativeCodexSteeredSuccessPreservesSupplement(t *testing.T) {
+	cli := os.Getenv("CC_RETRY_NATIVE_CODEX")
+	if cli == "" {
+		t.Skip("real native CLI is required by the dedicated release gate")
+	}
+	if !filepath.IsAbs(cli) {
+		t.Fatal("native smoke requires an explicit CLI path")
+	}
+	var requests atomic.Int32
+	var fail, hold atomic.Bool
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/responses" {
+			http.NotFound(w, r)
+			return
+		}
+		n := requests.Add(1)
+		if fail.Load() {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			if _, err := fmt.Fprint(w, `{"error":{"code":"rate_limit_exceeded","message":"HTTP 429 Too Many Requests"}}`); err != nil {
+				t.Errorf("write fixture failure: %v", err)
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		if _, err := fmt.Fprintf(w, "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_%d\",\"status\":\"in_progress\"}}\n\n", n); err != nil {
+			t.Errorf("write fixture start: %v", err)
+			return
+		}
+		if hold.CompareAndSwap(true, false) {
+			w.(http.Flusher).Flush()
+			entered <- struct{}{}
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		if _, err := fmt.Fprintf(w,
+			"data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"role\":\"assistant\",\"id\":\"msg_%d\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"fixture answer\",\"annotations\":[]}]}}\n\n"+
+				"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_%d\",\"status\":\"completed\"}}\n\n", n, n); err != nil {
+			t.Errorf("write fixture completion: %v", err)
+		}
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	home, work := t.TempDir(), t.TempDir()
+	args := nativeRetrySmokeArgs(server.URL + "/v1")
+	start := func(id string) *appServerSession {
+		t.Helper()
+		s, err := newAppServerSession(ctx, cli, args, "stdio://", work, "gpt-5.4", "low", "relay-readonly", id, "", "retry_smoke",
+			[]string{"OPENAI_API_KEY=local-test-only", "CODEX_API_KEY=local-test-only"}, home, "", "", "", 0)
+		if err != nil {
+			t.Fatal("start/resume native steering fixture", err)
+		}
+		return s
+	}
+	s := start("")
+	defer func() {
+		if s != nil {
+			_ = s.Close()
+		}
+	}()
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	if err := s.Send("seed", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitNativeRetryFixture(t, ctx, s, false)
+	id := s.CurrentSessionID()
+	prompt := strings.Repeat("original retry requirement ", 5)
+	request := core.RetryHistoryRequest{NativeTerminal: true}
+	for i := 0; i < 3; i++ {
+		checkpoint, err := s.CaptureRetryHistory(ctx, prompt)
+		if err != nil {
+			t.Fatal("capture steering fixture", err)
+		}
+		checkpoint.ChainID, checkpoint.AttemptID = "native-steered-chain", fmt.Sprintf("steered-attempt-%d", i)
+		checkpoint.KeepRequest = i == 0
+		fail.Store(i < 2)
+		hold.Store(i == 2)
+		if err := s.Send(prompt, "", nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if i < 2 {
+			waitNativeRetryFixture(t, ctx, s, true)
+			checkpoint.FailureKind = "rate_limit"
+			request.Failed = append(request.Failed, checkpoint)
+			continue
+		}
+		select {
+		case <-entered:
+		case <-ctx.Done():
+			t.Fatal("native successful turn did not reach local API")
+		}
+		if sent, err := s.SteerUserInput("keep native manual supplement"); err != nil || !sent {
+			t.Fatal("native same-turn steering was not accepted", err)
+		}
+		close(release)
+		waitNativeRetryFixture(t, ctx, s, false)
+		checkpoint.Succeeded = true
+		request.Succeeded = checkpoint
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	settled, err := s.CaptureRetryHistory(ctx, "")
+	if err != nil {
+		t.Fatal("capture settled steering fixture", err)
+	}
+	request.Settled = &settled
+	s = nil
+	beforeRequests := requests.Load()
+	a := &Agent{codexHome: home, workDir: work}
+	result, err := a.CleanRetryHistory(ctx, id, request)
+	if err != nil || result.Requests != 1 || result.Bytes <= 0 {
+		t.Fatal("real same-turn supplement prevented retry cleanup", result, err)
+	}
+	s = start(id)
+	var response struct {
+		Thread struct {
+			ID    string
+			Turns []struct {
+				Items []struct {
+					Type    string
+					Content []struct{ Type, Text string }
+				}
+			}
+		}
+	}
+	if err := s.requestContext(ctx, "thread/read", map[string]any{"threadId": id, "includeTurns": true}, &response, 10*time.Second); err != nil {
+		t.Fatal("read cleaned steering fixture", err)
+	}
+	counts := make(map[string]int)
+	for _, turn := range response.Thread.Turns {
+		for _, item := range turn.Items {
+			if strings.EqualFold(item.Type, "userMessage") {
+				for _, part := range item.Content {
+					if part.Type == "text" {
+						counts[part.Text]++
+					}
+				}
+			}
+		}
+	}
+	if response.Thread.ID != id || s.CurrentSessionID() != id || counts["keep native manual supplement"] != 1 || counts[prompt] != 2 || counts["[retry]"] != 1 || requests.Load() != beforeRequests {
+		t.Fatal("maintenance lost input/ID or sent model work", counts)
 	}
 }

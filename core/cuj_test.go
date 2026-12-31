@@ -58,6 +58,10 @@ func TestCUJ_Retry2_Live429QueueSuccessCleansInOriginalChatWithoutMetadataPrompt
 	runRetryLiveEvidenceJourney(t)
 }
 
+func TestCUJ_Retry3_RefusedMaintenanceSurvivesReloadAndRetriesWithoutWork(t *testing.T) {
+	runRetryPendingMaintenanceJourney(t)
+}
+
 func TestCUJ_Handoff1_QueuedRecipientMessage(t *testing.T) {
 	runHandoffQueuedRecipientJourney(t)
 }

@@ -156,14 +156,18 @@ func writeEncryptedCleanupFile(file *os.File, data []byte) error {
 }
 
 func backupEncryptedHistory(ctx context.Context, root *os.Root, name string, original []byte) (string, error) {
+	return backupEncryptedHistoryInDirectory(ctx, root, name, original, encryptedBackupDirectory)
+}
+
+func backupEncryptedHistoryInDirectory(ctx context.Context, root *os.Root, name string, original []byte, directory string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if err := root.MkdirAll(encryptedBackupDirectory, 0o700); err != nil {
+	if err := root.MkdirAll(directory, 0o700); err != nil {
 		return "", err
 	}
 	prefix := strings.TrimSuffix(filepath.Base(name), ".jsonl") + "." + time.Now().UTC().Format("20060102-150405") + "."
-	file, backup, err := newEncryptedCleanupFile(root, encryptedBackupDirectory, prefix)
+	file, backup, err := newEncryptedCleanupFile(root, directory, prefix)
 	if err != nil {
 		return "", err
 	}

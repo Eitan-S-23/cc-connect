@@ -61,7 +61,7 @@ func (a *Agent) CleanRetryHistory(ctx context.Context, id string, request core.R
 	}
 	store := core.RecoveryContextDigest(filepath.Join(root.Name(), name))
 	closeContextResource(root)
-	for _, cp := range append(append([]core.RetryHistoryCheckpoint(nil), request.Failed...), request.Succeeded) {
+	for _, cp := range request.Checkpoints() {
 		if cp.StoreDigest != store {
 			return core.RetryHistoryResult{}, core.ErrSessionResumeUnsafe
 		}
@@ -88,6 +88,8 @@ type retryCodexFacts struct {
 	matched, failed, completed, tools, useful bool
 	finalText                                 bool
 	errors                                    map[string]bool
+	ambiguousTurn, foreignThread              bool
+	starts, completions                       int
 }
 
 func retryErrorText(payload map[string]json.RawMessage) (string, bool) {
@@ -149,14 +151,19 @@ func classifyCodexRetry(rows []retryCodexRow, cp core.RetryHistoryCheckpoint, en
 			continue
 		}
 		p := row.payload
+		if thread := cleanupJSONString(p["thread_id"]); thread != "" && thread != cp.ThreadID {
+			facts.foreignThread = true
+		}
 		if id := cleanupJSONString(p["turn_id"]); id != "" {
 			if facts.turn != "" && facts.turn != id {
-				facts.useful = true
+				facts.useful, facts.ambiguousTurn = true, true
 			}
 			facts.turn = id
 		}
 		if cleanupJSONString(row.fields["type"]) == "event_msg" {
 			switch cleanupJSONString(p["type"]) {
+			case "task_started":
+				facts.starts++
 			case "error":
 				if text, ok := retryErrorText(p); ok {
 					facts.failed, facts.errors[text] = true, true
@@ -164,6 +171,7 @@ func classifyCodexRetry(rows []retryCodexRow, cp core.RetryHistoryCheckpoint, en
 					facts.useful = true
 				}
 			case "task_complete":
+				facts.completions++
 				facts.completed = true
 				if cleanupJSONString(p["last_agent_message"]) != "" {
 					facts.finalText, facts.useful = true, true
@@ -249,7 +257,7 @@ func padRetryCodexRow(updated []byte, row retryCodexRow) ([]byte, error) {
 }
 
 func buildCodexRetryCleanup(ctx context.Context, original []byte, id string, request core.RetryHistoryRequest) (contextHistoryCandidate, error) {
-	result := contextHistoryCandidate{updated: bytes.Clone(original), retryMode: true, retryEdits: make(map[[2]string]contextProjectionEdit)}
+	result := contextHistoryCandidate{updated: bytes.Clone(original), retryMode: true, retryBudget: request.BackupBudgetBytes, retryEdits: make(map[[2]string]contextProjectionEdit)}
 	if !utf8.Valid(original) {
 		return result, fmt.Errorf("native retry history is not UTF-8")
 	}
@@ -273,9 +281,13 @@ func buildCodexRetryCleanup(ctx context.Context, original []byte, id string, req
 		return result, core.ErrSessionResumeUnsafe
 	}
 	result.records = len(rows)
-	success := classifyCodexRetry(rows, request.Succeeded, int64(len(original)))
-	if success.turn == "" || success.users != 1 || !success.matched || !success.completed || success.failed || (!success.finalText && !success.tools) {
-		return result, fmt.Errorf("native retry success is not corroborated by this exact rollout")
+	success := classifyCodexRetry(rows, request.Succeeded, request.SuccessEnd(int64(len(original))))
+	// Extra inputs in this exact completed turn are preserved, never candidates
+	// for removal. Distinct turns must not corroborate an earlier retry.
+	if success.turn == "" || success.users < 1 || !success.matched || !success.completed || success.failed ||
+		success.ambiguousTurn || success.foreignThread || success.completions != 1 || success.starts > 1 ||
+		(success.users > 1 && success.starts != 1) || (!success.finalText && !success.tools) {
+		return result, fmt.Errorf("%w: native retry success is not corroborated by this exact rollout", core.ErrRetryHistorySuccessUnconfirmed)
 	}
 	keepFailureSummary := true
 	for index, cp := range request.Failed {

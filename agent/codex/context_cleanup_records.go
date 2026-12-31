@@ -18,6 +18,7 @@ type contextHistoryCandidate struct {
 	mirrorKeepers   map[string]string
 	failures        map[string]*contextFailureFacts
 	retryMode       bool
+	retryBudget     int64
 	retryEdits      map[[2]string]contextProjectionEdit
 	retryUnmirrored bool
 }

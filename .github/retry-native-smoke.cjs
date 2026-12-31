@@ -22,8 +22,8 @@ function walk(dir,depth=0){if(depth>12)return;for(const item of fs.readdirSync(d
 walk(directory);
 if(candidates.length!==1)throw new Error('No unique pinned native executable');
 const env={...process.env,CC_RETRY_NATIVE_CODEX:candidates[0]};
-// A fresh native job also compiles Go dependencies; the test runtime stays bounded at 90 seconds.
-const result=spawnSync(process.env.GO_BINARY||'go',['test','-tags=goolm,no_web','-count=1','-timeout=90s','-v','./agent/codex','-run','^TestRetryHistoryNativeCodexResumesShortenedInputsWithoutWorkPrompt$'],{cwd:root,env,encoding:'utf8',windowsHide:true,timeout:240000,maxBuffer:8*1024*1024});
+// Two isolated cases each keep their 60-second runtime deadline; cold compilation is separate.
+const result=spawnSync(process.env.GO_BINARY||'go',['test','-tags=goolm,no_web','-count=1','-timeout=3m','-v','./agent/codex','-run','^TestRetryHistoryNativeCodex(ResumesShortenedInputsWithoutWorkPrompt|SteeredSuccessPreservesSupplement)$'],{cwd:root,env,encoding:'utf8',windowsHide:true,timeout:300000,maxBuffer:8*1024*1024});
 const output=(result.stdout||'')+(result.stderr||'');fs.writeFileSync(report,output);
-if(result.status!==0||!output.includes('--- PASS: TestRetryHistoryNativeCodexResumesShortenedInputsWithoutWorkPrompt'))throw new Error('Real native original-thread resume failed: '+output.slice(-8000));
+if(result.status!==0||!output.includes('--- PASS: TestRetryHistoryNativeCodexResumesShortenedInputsWithoutWorkPrompt')||!output.includes('--- PASS: TestRetryHistoryNativeCodexSteeredSuccessPreservesSupplement'))throw new Error('Real native original-thread resume failed: '+output.slice(-8000));
 process.stdout.write('Pinned native Codex generated local mock turns and read shortened inputs in the original thread; maintenance sent no work prompt or model request.\n');

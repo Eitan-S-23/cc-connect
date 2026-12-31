@@ -27,13 +27,36 @@ prefix offset/hash, prompt digest and bounded chain/attempt IDs; persist with th
 existing queue, not a new polling database. Never infer association by timestamp
 or searching unscoped logs. Metadata stays out of prompts. Unknown, synthetic,
 cancelled or useful-output attempts remain protected; native success still needs
-real output or tools. Retire a settled chain even if cleanup was refused.
+real output or tools. Codex may accept more than one user input only inside one
+unambiguous completed native turn with a matching original input. Preserve every
+successful-turn input, including manual/media supplements. Pin a settled native
+prefix after teardown; later turns cannot corroborate or be edited by this chain.
+
+Save a scoped maintenance receipt before cleanup and retain its exact checkpoints
+after refusal. Retire execution provenance, not failed maintenance evidence.
+Receipts live in the existing session store and are bounded to four per local
+conversation without silent eviction. Pin project/source/native thread/agent/
+workspace/provider. `/queue cleanup pending` is administrator-only inspection;
+`retry <id>` performs only explicit idle maintenance and never sends work or
+resumes paused tasks. Duplicate/stale/wrong-scope/disabled commands cannot act.
+`forget <id>` previews metadata-only discard and `forget-confirm <id>` removes
+only that receipt, never native history or backups. A committed receipt with
+failed settlement is not eligible to run cleanup again.
+Retain its committed in-memory state after a failed receipt write, and hold both
+automatic input and saved queues on actual receipt/protection I/O failures.
 
 Reuse an incremental native prefix SHA-256 state within one runtime and rehash
 only the newly appended tail. Final settled-prefix verification is a single
 ordered pass. Replacement, truncation and ambiguous prefixes remain fail-closed.
-Before automatic backup creation, check the 512 MiB directory budget including
-Codex projection journals. Refuse growth rather than deleting older evidence.
+New retry backups use repair-backups/retry-history/<SHA-256(native ID)> in the
+adapter's verified native store. Check only that thread's retry directory,
+including projection journals/receipts. Default 512 MiB; an administrator may
+set 16-16384 MiB per bot with `/queue cleanup budget <MiB>`. Other threads and
+legacy encrypted/context-repair backups do not consume this quota. Independently
+require free disk space for three times the pending backup bytes plus 64 MiB
+of reserve. Fail closed on invalid/unavailable space information and linked paths.
+Do not migrate, evict or delete existing backups. Reconcile both legacy and
+new thread-scoped Codex projection journals on original-thread resume.
 
 Before the next queued turn, close and await only the exact current runtime,
 pin native ID, selection and effective native store; back up first and perform
@@ -58,3 +81,6 @@ Tests cover both native formats, 500 failures then success, unknown/partial/tool
 records, scoped projections, exact backups, offsets, rollback, setting CAS,
 cache isolation, real Feishu callbacks and original-chat receipts. Linux and
 Windows overlay regressions prove behavioral failures without altering source.
+Cleanup notices distinguish native-success verification, per-thread backup quota,
+actual disk space and maintenance-receipt failures. Existing retired/untracked
+chains are never recreated retroactively by searching logs or retry keywords.
