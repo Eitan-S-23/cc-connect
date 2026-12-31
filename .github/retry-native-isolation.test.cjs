@@ -38,3 +38,16 @@ test('cold native compilation has a bounded budget without weakening runtime ass
   assert.match(source, /'-timeout=90s'/);
   assert.match(source.slice(source.indexOf('const result=spawnSync')), /timeout:240000/);
 });
+
+test('real native history fixture disables unrelated plugin bootstrap and verifies effective flags', () => {
+  const source = read('agent/codex/retry_history_native_test.go');
+  for (const setting of ['features.plugins=false', 'features.plugin_discovery_prefetch=false', 'features.recommended_plugins=false',
+    'features.apps=false', 'plugins._default.enabled=false', 'check_for_update_on_startup=false']) {
+    assert.ok(source.includes('"' + setting + '"'), setting);
+  }
+  assert.match(source, /"config\/read"/);
+  assert.match(source, /config\.Config\.Features\[feature\]/);
+  assert.match(source, /beforeMaintenance != 5/);
+  assert.match(source, /s\.CurrentSessionID\(\) != id/);
+  assert.match(source, /networkRequests\.Load\(\) != beforeMaintenance/);
+});

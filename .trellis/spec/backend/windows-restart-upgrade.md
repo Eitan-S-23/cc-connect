@@ -43,6 +43,10 @@
   a stable delivery ID on durable platforms. Preserve unconfirmed failures for
   diagnostics; a completed receipt never replays on the next boot. Notification
   failure never prevents activation or rollback startup.
+- Durable notification tests observe the receipt under `restartDeliveryMu`, the
+  same lock used by journal writers. A platform Send receipt is not proof that
+  the following atomic receipt rewrite has finished. Keep read failures fatal
+  and verify that an observer waits while the journal writer holds the lock.
 - See `docs/windows-restart-upgrade.md` for bootstrap maintenance and limitations.
 
 ## Scenario: The old Windows supervisor hands off a restart

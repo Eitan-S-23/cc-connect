@@ -257,7 +257,7 @@ func (p *accessFormTestPlatform) SendCard(ctx context.Context, rc any, card *Car
 	return p.Send(ctx, rc, card.RenderText())
 }
 
-func TestCUJ_RelayAccessNotificationSelectionCreatesOneRequest(t *testing.T) {
+func runRelayAccessNotificationSelectionCreatesOneRequest(t *testing.T) {
 	f, a, platforms, _ := accessNoticeFixture(t)
 	p := &accessFormTestPlatform{liveTestPlatform: f.pa, cards: make(chan *Card, 10)}
 	f.a.platforms = []Platform{p}

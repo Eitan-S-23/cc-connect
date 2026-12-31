@@ -42,6 +42,14 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func TestCUJ_Q2_CreateTaskBeforeDispatch(t *testing.T) {
+	runSessionQueueCreateBeforeDispatch(t)
+}
+
+func TestCUJ_RA1_NotificationSelectionCreatesOneRequest(t *testing.T) {
+	runRelayAccessNotificationSelectionCreatesOneRequest(t)
+}
+
 func TestCUJ_Context1_RepairOriginalThreadAndExplicitResume(t *testing.T) {
 	runContextMaintenanceRepairJourney(t)
 }

@@ -147,7 +147,7 @@ jobs:
       - name: Prove native queue creation and selected approval notifications
         run: |
           bash .github/ci-command.sh queue-access-regressions node .github/queue-access-regressions.cjs
-          bash .github/ci-command.sh queue-access-focused go test -json -race -tags 'goolm,no_web' -count=1 -timeout 4m ./core ./platform/feishu -run 'TestSessionQueue|TestRelayAccess|TestCUJ_SessionQueueCreate|TestCUJ_RelayAccess'
+          bash .github/ci-command.sh queue-access-focused go test -json -race -tags 'goolm,no_web' -count=1 -timeout 4m ./core ./platform/feishu -run 'TestSessionQueue|TestRelayAccess|TestCUJ_Q2|TestCUJ_RA1'
 
       - name: Prove handoff multi-selection, mobile rows and same-chat callbacks
         run: bash .github/ci-command.sh handoff-multiselect-regressions node .github/handoff-multiselect-regression.cjs

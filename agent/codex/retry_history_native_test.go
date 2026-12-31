@@ -17,6 +17,35 @@ import (
 	"github.com/chenhg5/cc-connect/core"
 )
 
+func nativeRetrySmokeArgs(baseURL string) []string {
+	// History maintenance does not need plugin bootstrap or update downloads.
+	return []string{"-c", fmt.Sprintf("model_providers.retry_smoke.base_url=%q", baseURL),
+		"-c", "model_providers.retry_smoke.request_max_retries=0", "-c", "model_providers.retry_smoke.stream_max_retries=0",
+		"-c", "model_providers.retry_smoke.name=\"local-fixture\"", "-c", "model_providers.retry_smoke.wire_api=\"responses\"",
+		"-c", "model_providers.retry_smoke.env_key=\"OPENAI_API_KEY\"", "-c", "model_providers.retry_smoke.requires_openai_auth=false",
+		"-c", "model_providers.retry_smoke.supports_websockets=false", "-c", "features.shell_snapshot=false", "-c", "features.shell_tool=false",
+		"-c", "analytics.enabled=false", "-c", "feedback.enabled=false",
+		"-c", "features.plugins=false", "-c", "features.plugin_discovery_prefetch=false", "-c", "features.recommended_plugins=false",
+		"-c", "features.apps=false", "-c", "plugins._default.enabled=false", "-c", "check_for_update_on_startup=false"}
+}
+
+func TestRetryHistoryNativeSmokeDisablesBackgroundPluginDiscovery(t *testing.T) {
+	args := nativeRetrySmokeArgs("http://127.0.0.1:1/v1")
+	settings := make(map[string]bool)
+	for i := 0; i+1 < len(args); i += 2 {
+		if args[i] != "-c" {
+			t.Fatal("unexpected native smoke argument")
+		}
+		settings[args[i+1]] = true
+	}
+	for _, setting := range []string{"features.plugins=false", "features.plugin_discovery_prefetch=false", "features.recommended_plugins=false",
+		"features.apps=false", "plugins._default.enabled=false", "check_for_update_on_startup=false"} {
+		if !settings[setting] {
+			t.Error("native history fixture must disable unrelated background work:", setting)
+		}
+	}
+}
+
 func TestRetryHistoryNativeCodexResumesShortenedInputsWithoutWorkPrompt(t *testing.T) {
 	cli := os.Getenv("CC_RETRY_NATIVE_CODEX")
 	if cli == "" {
@@ -52,12 +81,7 @@ func TestRetryHistoryNativeCodexResumesShortenedInputsWithoutWorkPrompt(t *testi
 		}
 	}))
 	defer server.Close()
-	args := []string{"-c", fmt.Sprintf("model_providers.retry_smoke.base_url=%q", server.URL+"/v1"),
-		"-c", "model_providers.retry_smoke.request_max_retries=0", "-c", "model_providers.retry_smoke.stream_max_retries=0",
-		"-c", "model_providers.retry_smoke.name=\"local-fixture\"", "-c", "model_providers.retry_smoke.wire_api=\"responses\"",
-		"-c", "model_providers.retry_smoke.env_key=\"OPENAI_API_KEY\"", "-c", "model_providers.retry_smoke.requires_openai_auth=false",
-		"-c", "model_providers.retry_smoke.supports_websockets=false", "-c", "features.shell_snapshot=false", "-c", "features.shell_tool=false",
-		"-c", "analytics.enabled=false", "-c", "feedback.enabled=false"}
+	args := nativeRetrySmokeArgs(server.URL + "/v1")
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	home, work := t.TempDir(), t.TempDir()
@@ -67,6 +91,19 @@ func TestRetryHistoryNativeCodexResumesShortenedInputsWithoutWorkPrompt(t *testi
 			[]string{"OPENAI_API_KEY=local-test-only", "CODEX_API_KEY=local-test-only"}, home, "", "", "", 0)
 		if err != nil {
 			t.Fatal("real native start/resume failed", err)
+		}
+		var config struct {
+			Config struct{ Features map[string]json.RawMessage }
+		}
+		if err := s.requestContext(ctx, "config/read", map[string]any{"includeLayers": false}, &config, 10*time.Second); err != nil {
+			t.Fatal("read isolated native configuration", err)
+		}
+		for _, feature := range []string{"plugins", "plugin_discovery_prefetch", "recommended_plugins", "apps"} {
+			value, exists := config.Config.Features[feature]
+			var enabled bool
+			if !exists || json.Unmarshal(value, &enabled) != nil || enabled {
+				t.Fatal("native history fixture background feature was not disabled:", feature)
+			}
 		}
 		return s
 	}

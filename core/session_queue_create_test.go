@@ -50,7 +50,7 @@ func openQueueCreation(t *testing.T, e *Engine, p Platform) (*Message, queueCrea
 	return msg, d
 }
 
-func TestCUJ_SessionQueueCreateBeforeDispatch(t *testing.T) {
+func runSessionQueueCreateBeforeDispatch(t *testing.T) {
 	p := &queueTestPlatform{stubPlatformEngine: &stubPlatformEngine{n: "test"}, cards: make(chan *Card, 10)}
 	e := NewEngine("test", &stubAgent{}, []Platform{p}, "", LangEnglish)
 	t.Cleanup(e.cancel)

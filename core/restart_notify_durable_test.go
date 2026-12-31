@@ -45,6 +45,58 @@ func TestRestartNotifyUpgradeSurvivesInterruptedShutdown(t *testing.T) {
 	}
 }
 
+func readRestartReceiptForTest(dataDir string) ([]byte, error) {
+	// Send completes before the receipt rewrite; share the journal's write lock.
+	restartDeliveryMu.Lock()
+	defer restartDeliveryMu.Unlock()
+	return os.ReadFile(filepath.Join(dataDir, "run", "restart_notify"))
+}
+
+func TestRestartNotifyReceiptObservationWaitsForJournalWriter(t *testing.T) {
+	dir := t.TempDir()
+	if err := SaveRestartNotify(dir, RestartRequest{Project: "writer", NotifyDelivered: true}); err != nil {
+		t.Fatal(err)
+	}
+	restartDeliveryMu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			restartDeliveryMu.Unlock()
+		}
+	}()
+	type result struct {
+		raw []byte
+		err error
+	}
+	started, done := make(chan struct{}), make(chan result, 1)
+	go func() {
+		close(started)
+		raw, err := readRestartReceiptForTest(dir)
+		done <- result{raw, err}
+	}()
+	<-started
+	early := false
+	select {
+	case <-done:
+		early = true
+	case <-time.After(50 * time.Millisecond):
+	}
+	restartDeliveryMu.Unlock()
+	locked = false
+	if early {
+		t.Fatal("receipt observer read while the journal writer was active")
+	}
+	select {
+	case got := <-done:
+		var receipt RestartRequest
+		if got.err != nil || json.Unmarshal(got.raw, &receipt) != nil || receipt.Project != "writer" || !receipt.NotifyDelivered {
+			t.Fatal("receipt observer did not read the committed state", got.err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("receipt observer did not resume after the writer unlocked")
+	}
+}
+
 func TestRestartNotifyDurableOnlyInitiatingProject(t *testing.T) {
 	dir := t.TempDir()
 	a, b := &restartNotifyStub{name: "fixture"}, &restartNotifyStub{name: "fixture"}
@@ -68,7 +120,7 @@ func TestRestartNotifyDurableOnlyInitiatingProject(t *testing.T) {
 	}
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
-		raw, err := os.ReadFile(filepath.Join(dir, "run", "restart_notify"))
+		raw, err := readRestartReceiptForTest(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
