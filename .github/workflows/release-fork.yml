@@ -183,6 +183,9 @@ jobs:
       - name: Verify scoped maintenance commands and rendered Feishu callbacks
         run: bash .github/ci-command.sh retry-cleanup-focused go test -json -race -tags 'goolm,no_web' -count=1 -timeout 4m ./core ./agent/codex ./agent/claudecode ./platform/feishu -run 'TestRetryHistory|TestRetryCleanup|TestCUJ_Retry'
 
+      - name: Verify the NetBSD native free-space API compiles
+        run: bash .github/ci-command.sh retry-cleanup-netbsd env GOOS=netbsd GOARCH=amd64 CGO_ENABLED=0 go build core/retry_history_space.go core/retry_history_space_netbsd.go core/retry_history_errors.go
+
       - name: Verify shortened history resumes in real pinned Codex without work
         run: bash .github/ci-command.sh retry-native-smoke node .github/retry-native-smoke.cjs
 

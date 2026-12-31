@@ -57,6 +57,9 @@ require free disk space for three times the pending backup bytes plus 64 MiB
 of reserve. Fail closed on invalid/unavailable space information and linked paths.
 Do not migrate, evict or delete existing backups. Reconcile both legacy and
 new thread-scoped Codex projection journals on original-thread resume.
+NetBSD requires Statvfs.Bavail and Frsize, not its empty Statfs_t compatibility
+placeholder. Cross-compile the native space-check files to guard that API boundary;
+this does not claim full NetBSD support for unrelated native SQLite dependencies.
 
 Before the next queued turn, close and await only the exact current runtime,
 pin native ID, selection and effective native store; back up first and perform
