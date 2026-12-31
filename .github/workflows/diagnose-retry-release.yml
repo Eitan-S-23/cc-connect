@@ -1,0 +1,22 @@
+name: Diagnose retry evidence archive verification
+on:
+  push:
+    branches: ['ops/diagnose-retry-evidence-release']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect-original-archive-check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          set-safe-directory: false
+      - name: Read exact original failed archive-check logs without publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/diagnose-retry-release.cjs
