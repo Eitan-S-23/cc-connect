@@ -230,7 +230,7 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 			dispatchRC.privateChat = private
 		}
 		p.dispatchCoreMessage(&core.Message{
-			SessionKey: sessionKey, Platform: p.platformName, UserID: userID,
+			SessionKey: sessionKey, Platform: p.platformName, UserID: userID, MessageID: messageID,
 			Content: strings.TrimPrefix(action, "cmd:"), ReplyCtx: dispatchRC,
 			Form: submission,
 		})

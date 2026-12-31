@@ -19,6 +19,58 @@ type relayAccessRequest struct {
 	Owner           relaypeer.Owner
 	DecidedBy       relaypeer.Owner
 	Created         time.Time
+	Notify          []relayAccessTarget `json:"notify,omitempty"`
+}
+
+type relayAccessTarget struct {
+	Owner      relaypeer.Owner
+	Generation string
+}
+
+func (rm *RelayManager) accessTargetValidLocked(target relayAccessTarget) bool {
+	owner := target.Owner
+	inbox, ok := rm.live.Inboxes[owner.Project]
+	return ok && target.Generation != "" && strings.HasPrefix(owner.Session, owner.Platform+":") &&
+		inbox.Platform == owner.Platform && inbox.SessionKey == owner.Session && inbox.UserID == owner.User &&
+		rm.live.InboxGenerations[owner.Project] == target.Generation && rm.instanceAuthorityLocked(owner)
+}
+
+func (rm *RelayManager) accessTargetValid(target relayAccessTarget) bool {
+	rm.mu.RLock()
+	defer rm.mu.RUnlock()
+	return rm.accessTargetValidLocked(target)
+}
+
+func (rm *RelayManager) accessTargetAvailable(target relayAccessTarget) bool {
+	rm.mu.RLock()
+	valid := rm.accessTargetValidLocked(target)
+	engine := rm.engines[target.Owner.Project]
+	rm.mu.RUnlock()
+	if !valid || engine == nil {
+		return false
+	}
+	// A verified receiving chat does not need an active model conversation.
+	reconstructor, ok := engine.platformForName(target.Owner.Platform).(ReplyContextReconstructor)
+	if !ok {
+		return false
+	}
+	_, err := reconstructor.ReconstructReplyCtx(target.Owner.Session)
+	return err == nil
+}
+
+func (rm *RelayManager) accessNotificationTargets() []relayAccessTarget {
+	rm.mu.RLock()
+	var targets []relayAccessTarget
+	for project, inbox := range rm.live.Inboxes {
+		target := relayAccessTarget{Owner: relaypeer.Owner{Project: project, Platform: inbox.Platform, Session: inbox.SessionKey, User: inbox.UserID}, Generation: rm.live.InboxGenerations[project]}
+		if rm.accessTargetValidLocked(target) {
+			targets = append(targets, target)
+		}
+	}
+	slices.SortFunc(targets, func(a, b relayAccessTarget) int { return strings.Compare(a.Owner.Project, b.Owner.Project) })
+	rm.mu.RUnlock()
+	targets = slices.DeleteFunc(targets, func(target relayAccessTarget) bool { return !rm.accessTargetAvailable(target) })
+	return targets
 }
 
 type relayAccessState struct {
@@ -129,22 +181,64 @@ func (rm *RelayManager) accessCandidates(platform string) []RelayInstanceAdmin {
 }
 
 func (rm *RelayManager) requestInstanceAccess(owner relaypeer.Owner, role string) error {
+	// Legacy pending requests remain visible, but never infer broadcast recipients.
+	return rm.createAccessRequest(owner, role, "", nil)
+}
+
+func (rm *RelayManager) createAccessRequest(owner relaypeer.Owner, role, id string, targets []relayAccessTarget) error {
 	if !slices.Contains([]string{"directory", "administrator"}, role) {
 		return errors.New("relay: unknown instance role")
 	}
 	if err := rm.authorizeManagementRoute(owner); err != nil {
 		return err
 	}
-	return rm.updateAccess(func(s *relayAccessState) error {
-		for _, request := range s.Requests {
-			if request.Owner == owner && request.Role == role && request.State == "pending" {
-				return nil
+	available := true
+	for _, target := range targets {
+		if !rm.accessTargetAvailable(target) {
+			available = false
+			break
+		}
+	}
+	alreadyCreated := errors.New("relay: access request already created")
+	err := rm.updateAccess(func(s *relayAccessState) error {
+		if id != "" {
+			if previous, ok := s.Requests[id]; ok {
+				if previous.Owner != owner || previous.Role != role || !slices.Equal(previous.Notify, targets) {
+					return errors.New("relay: invalid access request identity")
+				}
+				return alreadyCreated
+			}
+			if len(targets) == 0 {
+				return errors.New("relay: select an approval notification project")
 			}
 		}
-		request := relayAccessRequest{ID: relaytask.NewID(), Owner: owner, Role: role, State: "pending", Created: time.Now()}
+		if !available {
+			return errors.New("relay: approval notification target changed")
+		}
+		for _, target := range targets {
+			if !rm.accessTargetValidLocked(target) {
+				return errors.New("relay: approval notification target changed")
+			}
+		}
+		for _, request := range s.Requests {
+			if request.Owner == owner && request.Role == role && request.State == "pending" {
+				if id != "" {
+					return errors.New("relay: access request already pending")
+				}
+				return alreadyCreated
+			}
+		}
+		if id == "" {
+			id = relaytask.NewID()
+		}
+		request := relayAccessRequest{ID: id, Owner: owner, Role: role, State: "pending", Created: time.Now(), Notify: slices.Clone(targets)}
 		s.Requests[request.ID] = request
 		return nil
 	})
+	if errors.Is(err, alreadyCreated) {
+		return nil
+	}
+	return err
 }
 
 func (rm *RelayManager) applyAccessForm(f relayBulkForm) error {
@@ -213,13 +307,6 @@ func (rm *RelayManager) deliverAccessNotices() {
 	for _, r := range rm.access.Requests {
 		requests = append(requests, r)
 	}
-	var admins []relaypeer.Owner
-	for project, inbox := range rm.live.Inboxes {
-		owner := relaypeer.Owner{Project: project, Platform: inbox.Platform, Session: inbox.SessionKey, User: inbox.UserID}
-		if rm.instanceAuthorityLocked(owner) {
-			admins = append(admins, owner)
-		}
-	}
 	rm.mu.RUnlock()
 	state, err := rm.managementSnapshot()
 	if err != nil {
@@ -232,7 +319,12 @@ func (rm *RelayManager) deliverAccessNotices() {
 		}
 		owners := []relaypeer.Owner{request.Owner}
 		if request.State == "pending" {
-			owners = admins
+			owners = nil
+			for _, target := range request.Notify {
+				if rm.accessTargetAvailable(target) {
+					owners = append(owners, target.Owner)
+				}
+			}
 		}
 		for _, owner := range owners {
 			if count >= 8 {
@@ -243,12 +335,19 @@ func (rm *RelayManager) deliverAccessNotices() {
 				Owner     relaypeer.Owner
 			}{request.ID, request.State, owner})
 			receipt := state.Notices[key]
-			if receipt.Sent || receipt.Attempts >= 5 || time.Now().Before(receipt.Next) || rm.authorizeManagementRoute(owner) != nil {
+			if receipt.Sent || receipt.Attempts >= 5 || time.Now().Before(receipt.Next) || request.State != "pending" && rm.authorizeManagementRoute(owner) != nil {
 				continue
 			}
 			rm.mu.RLock()
 			engine := rm.engines[owner.Project]
+			current := rm.access.Requests[request.ID]
 			rm.mu.RUnlock()
+			if engine == nil || current.State != request.State {
+				continue
+			}
+			if request.State == "pending" && !slices.ContainsFunc(request.Notify, func(target relayAccessTarget) bool { return target.Owner == owner && rm.accessTargetValid(target) }) {
+				continue
+			}
 			platform := engine.platformForName(owner.Platform)
 			rc, ok := platform.(ReplyContextReconstructor)
 			if !ok {
@@ -265,7 +364,11 @@ func (rm *RelayManager) deliverAccessNotices() {
 				continue
 			}
 			count++
-			card := NewCard().Title(engine.i18n.T("relay_access_requests"), "blue").Markdown(request.Owner.Project + " · " + engine.i18n.T(MsgKey("relay_"+request.Role)) + " · " + engine.i18n.T(MsgKey("relay_access_"+request.State))).ButtonsEqual(DefaultBtn(engine.i18n.T("relay_access"), "cmd:/relay manage access")).Build()
+			action, label := "access", "relay_access"
+			if request.State == "pending" {
+				action, label = "access-requests", "relay_access_requests"
+			}
+			card := NewCard().Title(engine.i18n.T("relay_access_requests"), "blue").Markdown(request.Owner.Project + " · " + engine.i18n.T(MsgKey("relay_"+request.Role)) + " · " + engine.i18n.T(MsgKey("relay_access_"+request.State))).ButtonsEqual(DefaultBtn(engine.i18n.T(MsgKey(label)), "cmd:/relay manage "+action)).Build()
 			ctx, cancel := context.WithTimeout(rm.taskCtx, 2*time.Second)
 			if sender, ok := platform.(CardSender); ok {
 				err = sender.SendCard(ctx, reply, card)

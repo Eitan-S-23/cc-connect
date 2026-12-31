@@ -5,6 +5,9 @@ describe contracts, not permission to build, install, restart or write elsewhere
 
 ## Pre-Development Checklist
 
+- [Queue creation and access notices](queue-access.md): draft-only native task
+  creation, atomic admission and explicitly selected approval notification projects.
+
 - [Context maintenance](context-maintenance.md): native receipts, exact-ID
   compaction, confirmed history cleanup and persistent context-exhaustion pauses.
 

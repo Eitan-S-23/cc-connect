@@ -1,6 +1,14 @@
 package core
 
 const (
+	qAdd          MsgKey = "session_queue_add"
+	qCreate       MsgKey = "session_queue_create"
+	qCreated      MsgKey = "session_queue_created"
+	qCreateHint   MsgKey = "session_queue_create_hint"
+	qPrompt       MsgKey = "session_queue_prompt"
+	qCreateState  MsgKey = "session_queue_create_state"
+	qAlreadyAdded MsgKey = "session_queue_already_added"
+	qDraftLimit   MsgKey = "session_queue_draft_limit"
 	qSaveHeld     MsgKey = "session_queue_save_held"
 	qTitle        MsgKey = "queue"
 	qAdded        MsgKey = "session_queue_added"
@@ -71,6 +79,14 @@ const (
 )
 
 var queueMessages = map[MsgKey]map[Language]string{
+	qAdd:          relayWords("Add task", "添加任务", "新增工作", "タスクを追加", "Agregar tarea"),
+	qCreate:       relayWords("Confirm & queue", "确认入队", "確認加入佇列", "確認して追加", "Confirmar y agregar"),
+	qCreated:      relayWords("Task queued with your settings", "任务已按设置入队", "工作已依設定加入佇列", "設定どおりに追加しました", "Tarea agregada con tu configuracion"),
+	qCreateHint:   relayWords("Nothing runs until you confirm. Total runs include the first run. Existing tasks keep running. This form expires after 30 minutes.", "确认后才入队；总次数包含首次执行。填写期间其他任务正常运行，表单 30 分钟后失效。", "確認後才加入佇列；總次數包含首次執行。填寫期間其他工作正常執行，表單 30 分鐘後失效。", "確認するまで実行しません。回数は初回を含みます。他のタスクは続行し、フォームは30分で期限切れです。", "No se ejecuta hasta confirmar. El total incluye la primera ejecucion. Las otras tareas siguen. El formulario vence en 30 minutos."),
+	qPrompt:       relayWords("Task content", "任务内容", "工作內容", "タスク内容", "Contenido de la tarea"),
+	qCreateState:  relayWords("After admission", "入队后状态", "加入佇列後狀態", "追加後の状態", "Estado al agregar"),
+	qAlreadyAdded: relayWords("Already queued; this submission will not add another task", "该任务已入队，本次提交不会重复添加", "此工作已加入佇列，本次送出不會重複新增", "追加済みです。重複して追加しません", "Ya se agrego; este envio no crea otra tarea"),
+	qDraftLimit:   relayWords("Too many recent task forms. Wait for old forms to expire.", "近期任务表单过多，请等待旧表单失效后再添加。", "近期工作表單過多，請等待舊表單失效後再新增。", "最近のフォームが多すぎます。古いフォームの期限切れを待ってください。", "Demasiados formularios recientes. Espera a que caduquen."),
 	qSaveHeld:     relayWords("Save & keep editing", "保存并继续编辑", "儲存並繼續編輯", "保存して編集を継続", "Guardar y seguir editando"),
 	qTitle:        relayWords("Session queue", "任务队列", "工作佇列", "タスクキュー", "Cola de tareas"),
 	qAdded:        relayWords("Queued · #%d", "已排队 · 第 %d 位", "已排隊 · 第 %d 位", "待機中 · %d 番", "En cola · nº %d"),

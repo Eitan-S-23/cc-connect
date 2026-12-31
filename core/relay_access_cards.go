@@ -36,8 +36,27 @@ func (e *Engine) accessCard(owner relaypeer.Owner) *Card {
 		}
 	}
 	rm.mu.RUnlock()
+	state, _ := rm.managementSnapshot()
 	for _, request := range own {
 		cb.Markdown(e.i18n.T(MsgKey("relay_"+request.Role)) + " · " + e.i18n.T(MsgKey("relay_access_"+request.State)))
+		for _, target := range request.Notify {
+			status := "relay_access_notify_selected"
+			if !rm.accessTargetAvailable(target) {
+				status = "relay_access_notify_unavailable"
+			} else {
+				key := "access:" + bindingValueSnapshot(struct {
+					ID, State string
+					Owner     relaypeer.Owner
+				}{request.ID, "pending", target.Owner})
+				receipt := state.Notices[key]
+				if receipt.Sent {
+					status = "relay_access_notify_sent"
+				} else if receipt.Attempts > 0 {
+					status = "relay_access_notify_unsent"
+				}
+			}
+			cb.Note(target.Owner.Project + " · " + e.i18n.T(MsgKey(status)))
+		}
 	}
 	if admin {
 		cb.ButtonsEqual(PrimaryBtn(e.i18n.T("relay_access_edit"), "cmd:/relay manage access-edit"))
@@ -49,6 +68,24 @@ func (e *Engine) accessCard(owner relaypeer.Owner) *Card {
 		cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_request_admin"), "cmd:/relay manage access-request administrator"))
 	}
 	return cb.ButtonsEqual(DefaultBtn(e.i18n.T("relay_refresh"), "cmd:/relay manage access")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_instances"), "cmd:/relay manage instances")).Build()
+}
+
+func (e *Engine) accessNotificationCard(owner relaypeer.Owner, role string) (*Card, error) {
+	if !slices.Contains([]string{"directory", "administrator"}, role) {
+		return nil, errors.New("relay: invalid instance role")
+	}
+	rm := e.relayManager
+	var items []relayBulkItem
+	for _, candidate := range rm.accessNotificationTargets() {
+		target := candidate
+		snapshot := bindingValueSnapshot(target)
+		items = append(items, relayBulkItem{ID: snapshot, Label: target.Owner.Project + " · " + target.Owner.Platform, Snapshot: snapshot, Notice: &target})
+	}
+	if len(items) == 0 {
+		return NewCard().Title(e.i18n.T("relay_bulk_access-notify"), "orange").Note(e.i18n.T("relay_access_notify_empty")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_access"), "cmd:/relay manage access")).Build(), nil
+	}
+	f, err := rm.newBulkForm(owner, "access-notify", role, items)
+	return e.bulkCard(f), err
 }
 
 func (e *Engine) accessFormCard(owner relaypeer.Owner, requests bool) (*Card, error) {

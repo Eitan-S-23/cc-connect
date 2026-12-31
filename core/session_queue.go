@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -36,6 +37,7 @@ type queueScope struct {
 type queueItem struct {
 	queueScope
 	ID, Revision, Message         string
+	ReplyMessage                  string `json:"reply_message,omitempty"`
 	UserName, Channel, ChannelKey string
 	Prompt, WorkDir, Agent        string
 	Images                        []ImageAttachment
@@ -65,17 +67,22 @@ func (v queueItem) ready(now time.Time) bool {
 }
 
 type sessionQueue struct {
-	mu    sync.Mutex
-	items []queueItem
-	path  string
-	once  sync.Once
-	wake  chan struct{}
+	mu     sync.Mutex
+	items  []queueItem
+	drafts map[string]queueCreationDraft
+	path   string
+	once   sync.Once
+	wake   chan struct{}
 }
 
 // Only immutable copies of the slice escape mu. Edits never mutate attachment data.
 func (q *sessionQueue) storeLocked(items []queueItem) error {
+	return q.storeStateLocked(items, q.drafts)
+}
+
+func (q *sessionQueue) storeStateLocked(items []queueItem, drafts map[string]queueCreationDraft) error {
 	if q.path != "" {
-		raw, err := json.Marshal(items)
+		raw, err := json.Marshal(queueDiskState{Version: 1, Items: items, Drafts: drafts})
 		if err != nil {
 			return err
 		}
@@ -87,6 +94,7 @@ func (q *sessionQueue) storeLocked(items []queueItem) error {
 		}
 	}
 	q.items = items
+	q.drafts = drafts
 	if q.wake != nil {
 		select {
 		case q.wake <- struct{}{}:
@@ -111,9 +119,27 @@ func (e *Engine) loadSessionQueue() error {
 	if err != nil {
 		return err
 	}
-	var items []queueItem
-	if err = json.Unmarshal(raw, &items); err != nil {
+	var state queueDiskState
+	if bytes.HasPrefix(bytes.TrimSpace(raw), []byte("[")) || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		err = json.Unmarshal(raw, &state.Items)
+	} else {
+		err = json.Unmarshal(raw, &state)
+		if err == nil && state.Version != 1 {
+			err = errors.New("unsupported saved queue version")
+		}
+	}
+	if err != nil {
 		return err
+	}
+	items := state.Items
+	if len(state.Drafts) > 256 {
+		return errors.New("invalid saved queue draft count")
+	}
+	for id, draft := range state.Drafts {
+		v := draft.Item
+		if id == "" || id != v.ID || v.Revision == "" || v.Actor == "" || v.Session == "" || v.Conversation == "" || draft.Expires.IsZero() {
+			return errors.New("invalid saved queue draft")
+		}
 	}
 	seen := make(map[string]bool)
 	rewrite := false
@@ -130,9 +156,10 @@ func (e *Engine) loadSessionQueue() error {
 		}
 	}
 	if rewrite {
-		return q.storeLocked(items)
+		return q.storeStateLocked(items, state.Drafts)
 	}
 	q.items = items
+	q.drafts = state.Drafts
 	return nil
 }
 
@@ -438,7 +465,11 @@ func (e *Engine) tryQueueTurn(v queueItem) {
 	if session == nil || session.Busy() || session.historyBlocked() {
 		return
 	}
-	rc, err := p.QueueReplyContext(v.Session, v.Actor, v.Message)
+	replyMessage := v.Message
+	if v.ReplyMessage != "" {
+		replyMessage = v.ReplyMessage
+	}
+	rc, err := p.QueueReplyContext(v.Session, v.Actor, replyMessage)
 	msg := v.message(rc)
 	if err != nil || agent.Name() != v.Agent || e.matchBannedWord(v.Prompt) != "" || e.commandWorkDir(agent, msg) != v.WorkDir {
 		e.queue.pauseBlocked(v)

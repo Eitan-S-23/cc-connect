@@ -77,6 +77,19 @@ func (e *Engine) cmdQueue(p Platform, msg *Message, args []string) {
 		return
 	}
 	_, sm := e.sessionContextForKey(msg.SessionKey)
+	if len(args) > 0 && (args[0] == "add" || args[0] == "create" || args[0] == "cancel-create") {
+		card, reason := e.queueCreationAction(p, msg, args)
+		if reason != "" {
+			reply := e.i18n.T(reason)
+			if reason == MsgQueueFull {
+				reply = e.i18n.Tf(reason, e.maxQueuedMessages)
+			}
+			e.reply(p, msg.ReplyCtx, reply)
+			return
+		}
+		e.replyWithCard(p, msg.ReplyCtx, card)
+		return
+	}
 	s := queueScope{p.Name(), msg.SessionKey, e.interactiveKeyForSessionKey(msg.SessionKey), sm.ActiveSessionID(msg.SessionKey), msg.UserID}
 	items := e.queue.view(s)
 	card, reason := e.queueAction(s, items, args, msg.Form)

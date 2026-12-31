@@ -83,7 +83,7 @@ func TestSessionQueueNarrowScreenButtons(t *testing.T) {
 				return count
 			}
 			// A middle task exposes all four movement actions.
-			require.Equal(t, 17, check("middle", e.queueCard(items, items[1].ID, "", "")))
+			require.Equal(t, 18, check("middle", e.queueCard(items, items[1].ID, "", "")))
 			require.Equal(t, 6, check("admission", e.queueAdmission(items[1], 2)))
 			check("first", e.queueCard(items, items[0].ID, "", qSaved))
 			check("last", e.queueCard(items, items[2].ID, "", ""))
@@ -123,7 +123,7 @@ func TestSessionQueueNarrowScreenButtons(t *testing.T) {
 			long.Prompt = strings.Repeat("长", 2000)
 			require.Equal(t, 3, check("edit sections", e.editQueueCard(long, 1)))
 			items[1].Claim = "run"
-			require.Equal(t, 9, check("running", e.queueCard(items, items[1].ID, "", "")))
+			require.Equal(t, 10, check("running", e.queueCard(items, items[1].ID, "", "")))
 		})
 	}
 }

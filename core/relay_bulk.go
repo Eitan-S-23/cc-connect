@@ -20,6 +20,7 @@ type relayBulkItem struct {
 	Binding   *relayBindingRemoval
 	Principal *RelayInstanceAdmin
 	Approvals []relayBulkApproval
+	Notice    *relayAccessTarget
 }
 
 type relayBulkForm struct {
@@ -68,6 +69,9 @@ func (f relayBulkForm) pageItems() []relayBulkItem {
 func (e *Engine) bulkCard(f relayBulkForm) *Card {
 	cb := NewCard().Title(e.i18n.T(MsgKey("relay_bulk_"+f.Kind)), "blue")
 	if f.State == "applied" {
+		if f.Kind == "access-notify" {
+			return cb.Note(e.i18n.T("relay_access_submitted")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_access"), "cmd:/relay manage access")).Build()
+		}
 		return cb.Note(e.i18n.T("relay_bulk_applied")).ButtonsEqual(DefaultBtn(e.i18n.T("relay_home"), "cmd:/relay manage home")).Build()
 	}
 	if f.State == "preview" {
@@ -126,6 +130,10 @@ func (e *Engine) bulkCard(f relayBulkForm) *Card {
 	case "access":
 		actions, values = []string{"grant", "revoke"}, []string{"directory", "administrator"}
 		cb.Note(e.i18n.T("relay_access_help"))
+	case "access-notify":
+		actions = []string{"notify"}
+		cb.Note(e.i18n.T("relay_access_notify_help"))
+		cb.Note(e.i18n.T(MsgKey("relay_" + f.Batch)))
 	}
 	actionField := CardFormField{Name: "action", Label: e.i18n.T("relay_bulk_action"), Required: true, DefaultValue: f.Action}
 	for _, action := range actions {
@@ -138,7 +146,9 @@ func (e *Engine) bulkCard(f relayBulkForm) *Card {
 	if actionField.DefaultValue == "" && len(actions) > 0 {
 		actionField.DefaultValue = actions[0]
 	}
-	form.Fields = append(form.Fields, actionField)
+	if f.Kind != "access-notify" {
+		form.Fields = append(form.Fields, actionField)
+	}
 	if len(values) > 0 {
 		field := CardFormField{Name: "value", Label: e.i18n.T("relay_field_preset"), DefaultValue: f.Value, Required: true}
 		switch f.Kind {
@@ -210,6 +220,9 @@ func (rm *RelayManager) saveBulkForm(owner relaypeer.Owner, sub *CardFormSubmiss
 			}
 		}
 		f.Action, f.Value = sub.Values["action"], sub.Values["value"]
+		if f.Kind == "access-notify" {
+			f.Action, f.Value = "notify", f.Batch
+		}
 		if f.Kind == "bindings" {
 			f.Decision = sub.Values["decision"]
 			if f.Decision == "" {
@@ -223,7 +236,8 @@ func (rm *RelayManager) saveBulkForm(owner relaypeer.Owner, sub *CardFormSubmiss
 			f.Kind == "incoming" && f.Action == "revoke" ||
 			(f.Kind == "execution" && f.Action == "permission" || f.Kind == "incoming" && f.Action == "merge") && slices.Contains([]string{RelayReadOnly, RelayWorkspace, RelayFullAccess}, f.Value) ||
 			(f.Kind == "approvals" || f.Kind == "requests") && slices.Contains([]string{"approve", "reject"}, f.Action) ||
-			f.Kind == "access" && slices.Contains([]string{"grant", "revoke"}, f.Action) && slices.Contains([]string{"directory", "administrator"}, f.Value)
+			f.Kind == "access" && slices.Contains([]string{"grant", "revoke"}, f.Action) && slices.Contains([]string{"directory", "administrator"}, f.Value) ||
+			f.Kind == "access-notify" && f.Action == "notify" && slices.Contains([]string{"directory", "administrator"}, f.Value)
 		if !valid {
 			return errors.New("relay: invalid management action")
 		}
@@ -254,6 +268,9 @@ func (rm *RelayManager) saveBulkForm(owner relaypeer.Owner, sub *CardFormSubmiss
 			return errors.New("relay: unknown management form action")
 		}
 		if f.State == "preview" && len(f.Selected) == 0 {
+			if f.Kind == "access-notify" {
+				return errors.New("relay: select an approval notification project")
+			}
 			return errors.New("relay: select at least one project")
 		}
 		f.Revision++
@@ -397,6 +414,18 @@ func (e *Engine) confirmBulk(owner relaypeer.Owner, id string) (*Card, error) {
 		err = e.applyIncomingBindings(f)
 	} else if f.Kind == "access" || f.Kind == "requests" {
 		err = rm.applyAccessForm(f)
+	} else if f.Kind == "access-notify" {
+		var targets []relayAccessTarget
+		for _, item := range f.Items {
+			if !slices.Contains(f.Selected, item.ID) {
+				continue
+			}
+			if item.Notice == nil || item.Snapshot != bindingValueSnapshot(*item.Notice) {
+				return nil, errors.New("relay: invalid approval notification project")
+			}
+			targets = append(targets, *item.Notice)
+		}
+		err = rm.createAccessRequest(owner, f.Batch, f.ID, targets)
 	} else if f.Kind == "approvals" {
 		for _, item := range f.Items {
 			if !slices.Contains(f.Selected, item.ID) {

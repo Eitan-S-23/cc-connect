@@ -330,6 +330,12 @@ func (e *Engine) relayPairError(err error) string {
 		return e.i18n.T(MsgRelayRequestBusy)
 	}
 	switch err.Error() {
+	case "relay: select an approval notification project":
+		return e.i18n.T("relay_access_notify_required")
+	case "relay: approval notification target changed":
+		return e.i18n.T("relay_access_notify_changed")
+	case "relay: access request already pending":
+		return e.i18n.T("relay_access_notify_pending")
 	case "relay: peer already paired; change permissions explicitly":
 		return e.i18n.T(MsgRelayAlreadyPaired)
 	case "relay: select 1-100 other projects":

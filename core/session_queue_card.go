@@ -110,6 +110,7 @@ func (e *Engine) queueCard(items []queueItem, selected, filter string, notice Ms
 		cb.Note(t(qEmpty))
 	}
 	cb.ButtonsCompact(DefaultBtn(t(qSearch), queueActionValue("search")), DefaultBtn(t(qRefresh), queueCmd))
+	cb.ButtonsEqual(PrimaryBtn(t(qAdd), queueActionValue("add")))
 	cb.ButtonsEqual(DefaultBtn(t(MsgRetryCleanupTitle), queueActionValue("settings")))
 	if idx < 0 {
 		return cb.Build()

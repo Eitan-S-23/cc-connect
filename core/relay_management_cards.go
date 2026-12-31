@@ -328,8 +328,7 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 		if len(args) != 2 {
 			err = errors.New("relay: role required")
 		} else {
-			err = rm.requestInstanceAccess(owner, args[1])
-			card = e.accessCard(owner)
+			card, err = e.accessNotificationCard(owner, args[1])
 		}
 	case "bindings-edit":
 		card, err = e.bindingEditCard(owner)
