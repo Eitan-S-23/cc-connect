@@ -4,6 +4,13 @@ Use real Engine, SessionManager and RelayManager; stub only platform transport
 and agent execution. Drive setup through ReceiveMessage, emit controlled agent
 events, and assert actual target output before producing the final EventResult.
 
+Remote handoff fixtures install and mark the final platform adapter ready before
+starting peer pairing, which can notify registered engines asynchronously. Never
+replace Engine.platforms after peer readers start. Guard that initialization
+boundary, assert the registered/ready adapter identity, and restore the old pairing
+order in the regression overlay to prove failure before and success after. Keep
+the full handoff race gate; do not add sleeps or change production routing locks.
+
 - CUJ: register B inbox, enable globally in A, bind B, dispatch, observe target
   progress/tool output, finish, verify A result and B conversation continuity.
 - Activity: another chat, workspace, side session, legacy relay and teardown all

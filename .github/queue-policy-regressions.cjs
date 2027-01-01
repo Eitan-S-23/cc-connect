@@ -75,6 +75,14 @@ const regressions = [
       return source.slice(0, start) + source.slice(end);
     },
   },
+  {
+    filename: 'core/session_handoff_remote_test.go', test: 'TestRemoteHandoffFixturePlatformInitialization', packagePath: './core',
+    mutate: source => replaceOnce(replaceOnce(source,
+      '\tright.b.platformLifecycleMu.Unlock()\n\tconnectFixtures(t, left, right)\n',
+      '\tright.b.platformLifecycleMu.Unlock()\n'),
+      '\trequire.Nil(t, right.rm.peers, "Install the handoff platform before starting remote peer readers")',
+      '\tconnectFixtures(t, left, right)\n\trequire.Nil(t, right.rm.peers, "Install the handoff platform before starting remote peer readers")'),
+  },
 ];
 for (const { filename, test, packagePath, mutate } of regressions) {
   const currentPath = path.join(root, filename);
@@ -89,4 +97,4 @@ for (const { filename, test, packagePath, mutate } of regressions) {
   const after = run(test, null, test + '-after', packagePath);
   if (after.status !== 0 || !after.output.includes('--- PASS: ' + test)) throw new Error('Fixed regression did not pass');
 }
-process.stdout.write('All five queue pause, completion, notification, background isolation and native callback regressions fail before and pass after the change.\n');
+process.stdout.write('All six queue policy, background isolation, native callback and handoff initialization regressions fail before and pass after the change.\n');

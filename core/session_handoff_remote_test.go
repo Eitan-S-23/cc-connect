@@ -18,13 +18,15 @@ import (
 func remoteHandoffFixture(t *testing.T) (*liveFixture, *liveFixture, *handoffCardPlatform, *Session, *Session) {
 	t.Helper()
 	left, right := newLiveFixture(t), newLiveFixture(t)
-	connectFixtures(t, left, right)
+	// Pairing can start asynchronous readers of the registered platforms.
+	require.Nil(t, right.rm.peers, "Install the handoff platform before starting remote peer readers")
 	card := &handoffCardPlatform{liveTestPlatform: right.pb}
 	right.b.platforms = []Platform{card}
 	right.b.platformLifecycleMu.Lock()
 	delete(right.b.platformReady, right.pb)
 	right.b.platformReady[card] = true
 	right.b.platformLifecycleMu.Unlock()
+	connectFixtures(t, left, right)
 	source := left.b.sessions.GetOrCreateActive(handoffTargetKey)
 	source.AddHistory("user", "REMOTE_REQUIREMENT")
 	source.AddHistory("assistant", "REMOTE_WORK_DONE")
@@ -33,6 +35,14 @@ func remoteHandoffFixture(t *testing.T) (*liveFixture, *liveFixture, *handoffCar
 	prior.SetAgentSessionID("previous-target", "stub")
 	prior.AddHistory("user", "TARGET_HISTORY")
 	return left, right, card, source, prior
+}
+
+func TestRemoteHandoffFixturePlatformInitialization(t *testing.T) {
+	_, right, card, _, _ := remoteHandoffFixture(t)
+	require.Same(t, card, right.b.platformForName("test"))
+	require.Same(t, card, right.b.lookupReadyPlatform("test"))
+	require.NotNil(t, right.rm.peers)
+	require.Zero(t, right.agent.starts.Load(), "fixture pairing must not execute model work")
 }
 
 func remoteHandoffInvite(t *testing.T, left *liveFixture, card *handoffCardPlatform) string {
