@@ -88,6 +88,17 @@ func resultMarkdown(body string) FileAttachment {
 
 func historyResultCommand(text string) string { return "/history result " + resultID(text) + " 1" }
 
+// IsResultPageCommand uses the same command resolution as handleCommand.
+// A platform must check the original conversation before paging its history.
+func IsResultPageCommand(text string) bool {
+	parts := splitCommandArgs(text)
+	if len(parts) < 2 || parts[1] != "result" {
+		return false
+	}
+	name, _, _ := strings.Cut(strings.TrimPrefix(strings.ToLower(parts[0]), "/"), "@")
+	return matchPrefix(name, builtinCommands) == "history"
+}
+
 func (e *Engine) resultSummary(body, command string, attach bool) string {
 	key := MsgKey("result_pages")
 	if attach {

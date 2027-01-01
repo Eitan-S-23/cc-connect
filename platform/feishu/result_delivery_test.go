@@ -13,8 +13,50 @@ import (
 
 	"github.com/chenhg5/cc-connect/core"
 	lark "github.com/larksuite/oapi-sdk-go/v3"
+	"github.com/larksuite/oapi-sdk-go/v3/event/dispatcher/callback"
 	"github.com/stretchr/testify/require"
 )
+
+func TestResultPagesRequireOriginalRoute(t *testing.T) {
+	for _, action := range []string{"cmd:/history result id 2", "cmd:/HIST result id 1"} {
+		checkOriginalCardRoute(t, action)
+	}
+}
+
+func checkOriginalCardRoute(t *testing.T, action string) {
+	t.Helper()
+	for _, tc := range []struct{ actor, key, chat, message string }{
+		{"ou_allowed", "feishu:chat:ou_allowed", "chat", "card"},
+		{"ou_guest", "feishu:chat:ou_guest", "chat", "card"},
+		{"", "feishu:chat:", "chat", "card"},
+		{"ou_allowed", "feishu:chat:ou_guest", "chat", "card"},
+		{"ou_allowed", "feishu:chat:ou_allowed", "other-chat", "card"},
+		{"ou_allowed", "", "chat", "card"},
+		{"ou_allowed", "feishu:chat:ou_allowed", "", "card"},
+		{"ou_allowed", "feishu:chat:ou_allowed", "chat", ""},
+	} {
+		p := encryptedCallbackPlatform(t)
+		if tc.actor == "" {
+			p.allowFrom = "*"
+		}
+		p.SetAuthenticatedCardNavigationHandler(func(got, key, user string) *core.Card {
+			if got != action || key != "feishu:chat:ou_allowed" || user != "ou_allowed" {
+				t.Error("invalid card callback reached authenticated handler")
+			}
+			return core.NewCard().Title("Updated", "blue").Build()
+		})
+		resp, err := p.onCardAction(&callback.CardActionTriggerEvent{Event: &callback.CardActionTriggerRequest{
+			Operator: &callback.Operator{OpenID: tc.actor},
+			Action: &callback.CallBackAction{Value: map[string]any{
+				"action": action, "session_key": tc.key, "after_click": map[string]any{"title": "Done"},
+			}},
+			Context: &callback.Context{OpenChatID: tc.chat, OpenMessageID: tc.message},
+		}})
+		require.NoError(t, err)
+		valid := tc.actor == "ou_allowed" && tc.key == "feishu:chat:ou_allowed" && tc.chat == "chat" && tc.message == "card"
+		require.Equal(t, valid, resp != nil && resp.Card != nil, "action %s, case %+v", action, tc)
+	}
+}
 
 func TestResultGuardUsesEncodedCardAndPreservesMarkdownTableTail(t *testing.T) {
 	p := &Platform{}

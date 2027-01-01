@@ -946,7 +946,13 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 	encryptedCleanup := strings.HasPrefix(actionVal, "cmd:") && core.IsEncryptedCleanupCommand(strings.TrimPrefix(actionVal, "cmd:"))
 	contextMaintenance := strings.HasPrefix(actionVal, "cmd:") && core.IsContextMaintenanceCommand(strings.TrimPrefix(actionVal, "cmd:"))
 	quotaCard := actionVal == "cmd:/usage refresh" || actionVal == "cmd:/usage quota" || strings.HasPrefix(actionVal, "cmd:/usage quota ")
-	requiresActor := quotaCard || contextMaintenance || encryptedCleanup || queueCard || actionVal == "act:/stop" || providerTransfer || strings.HasPrefix(actionVal, "act:/sum ") || strings.HasPrefix(actionVal, "act:/notify") || strings.HasPrefix(actionVal, "nav:/notify") || strings.HasPrefix(actionVal, "cmd:/notify ") ||
+	boundCard := strings.HasPrefix(actionVal, "cmd:") && core.IsResultPageCommand(strings.TrimPrefix(actionVal, "cmd:"))
+	if boundCard {
+		if key, _ := event.Event.Action.Value["session_key"].(string); key == "" {
+			return nil, nil
+		}
+	}
+	requiresActor := boundCard || quotaCard || contextMaintenance || encryptedCleanup || queueCard || actionVal == "act:/stop" || providerTransfer || strings.HasPrefix(actionVal, "act:/sum ") || strings.HasPrefix(actionVal, "act:/notify") || strings.HasPrefix(actionVal, "nav:/notify") || strings.HasPrefix(actionVal, "cmd:/notify ") ||
 		strings.HasPrefix(actionVal, "act:/reasoning") || strings.HasPrefix(actionVal, "nav:/reasoning") ||
 		strings.HasPrefix(actionVal, "act:/lang") || strings.HasPrefix(actionVal, "nav:/lang") || strings.HasPrefix(actionVal, "cmd:/lang ") ||
 		strings.HasPrefix(actionVal, "act:/speed") || strings.HasPrefix(actionVal, "nav:/speed") ||
@@ -969,7 +975,7 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 		chatID = userID
 	}
 	sessionKey := p.sessionKeyFromCardAction(chatID, userID, event.Event.Action.Value)
-	if quotaCard || contextMaintenance || encryptedCleanup || queueCard || actionVal == "act:/stop" {
+	if boundCard || quotaCard || contextMaintenance || encryptedCleanup || queueCard || actionVal == "act:/stop" {
 		if event.Event.Context == nil || event.Event.Context.OpenChatID == "" || messageID == "" || !p.validQueueRoute(sessionKey, chatID, userID) {
 			return nil, nil
 		}
