@@ -83,8 +83,8 @@ func TestSessionQueueNarrowScreenButtons(t *testing.T) {
 				return count
 			}
 			// A middle task exposes all four movement actions.
-			require.Equal(t, 18, check("middle", e.queueCard(items, items[1].ID, "", "")))
-			require.Equal(t, 6, check("admission", e.queueAdmission(items[1], 2)))
+			require.Equal(t, 19, check("middle", e.queueCard(items, items[1].ID, "", "")))
+			require.Equal(t, 7, check("admission", e.queueAdmission(items[1], 2)))
 			check("first", e.queueCard(items, items[0].ID, "", qSaved))
 			check("last", e.queueCard(items, items[2].ID, "", ""))
 			check("single", e.queueCard(items[:1], items[0].ID, "", ""))
@@ -102,10 +102,10 @@ func TestSessionQueueNarrowScreenButtons(t *testing.T) {
 				changed := append([]queueItem(nil), items...)
 				set(&changed[1])
 				check(view, e.queueCard(changed, changed[1].ID, "", ""))
-				want := 6
+				want := 7
 				if view == "media" {
 					// 带附件条目额外内嵌随附文字表单（保存/取消），并放开“转为 /ps”。
-					want = 8
+					want = 9
 				}
 				require.Equal(t, want, check(view+" admission", e.queueAdmission(changed[1], 2)))
 			}
@@ -115,6 +115,7 @@ func TestSessionQueueNarrowScreenButtons(t *testing.T) {
 			check(string(qClearWarn), e.queueConfirm(qClearWarn, "clearok "+queueStamp(items), ""))
 			check("search", e.queueForm(qSearch, queueToken(), "filter", "", []CardFormField{{Name: "keyword", Label: e.i18n.T(qSearch), MaxLength: 120}}))
 			check("count", e.queueCountCard(items[1]))
+			check("notifications", e.queueNotificationCard(items[1]))
 			check("time", e.queueTimeCard(items[1]))
 			check("move", e.queueMoveCard(items, 1))
 			check("move single", e.queueMoveCard(items[:1], 0))
@@ -123,7 +124,7 @@ func TestSessionQueueNarrowScreenButtons(t *testing.T) {
 			long.Prompt = strings.Repeat("长", 2000)
 			require.Equal(t, 3, check("edit sections", e.editQueueCard(long, 1)))
 			items[1].Claim = "run"
-			require.Equal(t, 10, check("running", e.queueCard(items, items[1].ID, "", "")))
+			require.Equal(t, 11, check("running", e.queueCard(items, items[1].ID, "", "")))
 		})
 	}
 }

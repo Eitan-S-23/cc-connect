@@ -48,6 +48,8 @@ type queueItem struct {
 	Interval                      time.Duration
 	Due, EditingUntil             time.Time
 	Paused, Continue, Uncertain   bool
+	PauseOn                       string                   `json:"pause_on,omitempty"`
+	Notifications                 queueNotificationPolicy  `json:"notifications,omitempty"`
 	EncryptedHold                 bool                     `json:"encrypted_hold,omitempty"`
 	ContextHold                   bool                     `json:"context_hold,omitempty"`
 	RetryFailures                 []RetryHistoryCheckpoint `json:"retry_failures,omitempty"`
@@ -137,7 +139,7 @@ func (e *Engine) loadSessionQueue() error {
 	}
 	for id, draft := range state.Drafts {
 		v := draft.Item
-		if id == "" || id != v.ID || v.Revision == "" || v.Actor == "" || v.Session == "" || v.Conversation == "" || draft.Expires.IsZero() {
+		if id == "" || id != v.ID || v.Revision == "" || v.Actor == "" || v.Session == "" || v.Conversation == "" || draft.Expires.IsZero() || !v.validPolicy() {
 			return errors.New("invalid saved queue draft")
 		}
 	}
@@ -145,7 +147,7 @@ func (e *Engine) loadSessionQueue() error {
 	rewrite := false
 	for i := range items {
 		v := &items[i]
-		if v.ID == "" || seen[v.ID] || v.Actor == "" || v.Session == "" || v.Conversation == "" || v.Total < 1 || v.Total > 999 || v.Done < 0 || v.Done >= v.Total {
+		if v.ID == "" || seen[v.ID] || v.Actor == "" || v.Session == "" || v.Conversation == "" || v.Total < 1 || v.Total > 999 || v.Done < 0 || v.Done >= v.Total || !v.validPolicy() {
 			return errors.New("invalid saved queue record")
 		}
 		seen[v.ID] = true
@@ -288,9 +290,12 @@ func (e *Engine) pauseQueueForStop(session, actor string) {
 		next[i].EditingUntil = time.Time{}
 	}
 	if next != nil {
+		before := q.items
 		if err := q.storeLocked(next); err != nil {
 			q.items = next
 			slog.Error("save queue pause", "error", err)
+		} else {
+			e.notifyQueueTransitions(before, next)
 		}
 	}
 }
@@ -298,6 +303,7 @@ func (e *Engine) pauseQueueForStop(session, actor string) {
 // A process exit, shutdown, synthetic terminal or ambiguous send is not success.
 type sessionQueueReceipt struct {
 	id            string
+	scope         queueScope
 	result        atomic.Int32
 	retryFailures []RetryHistoryCheckpoint
 	original      bool
@@ -433,7 +439,7 @@ func (v queueItem) message(rc any) *Message {
 		SessionKey: v.Session, Platform: v.Platform, MessageID: v.Message,
 		UserID: v.Actor, UserName: v.UserName, ChannelID: v.Channel, ChannelKey: v.ChannelKey,
 		Content: v.Prompt, Images: v.Images, Files: v.Files, FromVoice: v.Voice,
-		ReplyCtx: rc, UserMessageTimeMs: v.CreatedMS, queueReceipt: &sessionQueueReceipt{id: v.ID, retryFailures: slices.Clone(v.RetryFailures), original: v.Done == 0},
+		ReplyCtx: rc, UserMessageTimeMs: v.CreatedMS, queueReceipt: &sessionQueueReceipt{id: v.ID, scope: v.queueScope, retryFailures: slices.Clone(v.RetryFailures), original: v.Done == 0},
 	}
 }
 
@@ -496,16 +502,29 @@ func (e *Engine) tryQueueTurn(v queueItem) {
 	go func() {
 		e.processInteractiveMessageWith(p, msg, session, agent, sm, v.Key, workspace, v.Session, gen)
 		result := msg.queueReceipt.result.Load()
-		if err := e.queue.finish(v.ID, result, msg.queueReceipt); err != nil {
+		finished, err := e.queue.finishTurn(v.ID, result, msg.queueReceipt)
+		if err != nil {
 			slog.Error("save queue result", "error", err)
 			e.send(p, rc, e.i18n.T(qWriteError))
-		} else if result == 0 && e.ctx.Err() == nil {
-			e.send(p, rc, e.i18n.T(qUnknown))
+		} else {
+			e.notifyQueueFinished(p, rc, finished, result)
 		}
 	}()
 }
 
 func (q *sessionQueue) finish(id string, result int32, receipts ...*sessionQueueReceipt) error {
+	_, err := q.finishTurn(id, result, receipts...)
+	return err
+}
+
+type queueTurnFinished struct {
+	Item      queueItem
+	Found     bool
+	Paused    bool
+	Completed bool
+}
+
+func (q *sessionQueue) finishTurn(id string, result int32, receipts ...*sessionQueueReceipt) (queueTurnFinished, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	for i, v := range q.items {
@@ -513,6 +532,8 @@ func (q *sessionQueue) finish(id string, result int32, receipts ...*sessionQueue
 			continue
 		}
 		next := slices.Clone(q.items)
+		finished := queueTurnFinished{Found: true}
+		wasPaused := v.Paused
 		switch {
 		case result == queueNotSent:
 			v.Paused = true
@@ -520,16 +541,20 @@ func (q *sessionQueue) finish(id string, result int32, receipts ...*sessionQueue
 			v.Uncertain, v.Paused = true, true
 		case v.Claim == "steer":
 			if result == queueSucceeded {
-				return q.storeLocked(slices.Delete(next, i, i+1))
+				finished.Item, finished.Completed = v, true
+				return finished, q.storeLocked(slices.Delete(next, i, i+1))
 			}
 		default:
 			v.Done++
-			if v.Done >= v.Total {
-				return q.storeLocked(slices.Delete(next, i, i+1))
-			}
 			if result == queueFailed {
 				v.Failed++
-				v.Paused = v.Paused || !v.Continue
+			}
+			if v.Done >= v.Total {
+				finished.Item, finished.Completed = v, true
+				return finished, q.storeLocked(slices.Delete(next, i, i+1))
+			}
+			if result == queueFailed && v.pauseCondition() == queuePauseError || result == queueSucceeded && v.pauseCondition() == queuePauseSuccess {
+				v.Paused = true
 			}
 			v.Due = time.Time{}
 			if v.Interval > 0 {
@@ -542,7 +567,8 @@ func (q *sessionQueue) finish(id string, result int32, receipts ...*sessionQueue
 		}
 		v.Revision = queueToken()
 		next[i] = v
-		return q.storeLocked(next)
+		finished.Item, finished.Paused = v, v.Paused && !wasPaused
+		return finished, q.storeLocked(next)
 	}
-	return nil
+	return queueTurnFinished{}, nil
 }

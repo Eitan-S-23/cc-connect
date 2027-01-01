@@ -52,6 +52,7 @@ type attentionTurn struct {
 	blocked   map[string]bool
 	heartbeat *heartbeatAttention
 	schedule  *scheduledAttention
+	queue     *sessionQueueReceipt
 	workCard  func(context.Context) (string, error)
 }
 
@@ -74,7 +75,7 @@ func (e *Engine) newAttentionTurn(state *interactiveState, replyCtx any, started
 	n := &attentionTurn{
 		engine: e, state: state, platform: state.platform, replyCtx: replyCtx,
 		userID: state.currentUserID, userName: state.currentUserName,
-		startedAt: startedAt, failure: MsgAttentionTurnFailed, schedule: state.schedule,
+		startedAt: startedAt, failure: MsgAttentionTurnFailed, schedule: state.schedule, queue: state.queueReceipt,
 	}
 	if state.fromHeartbeat {
 		n.heartbeat = &heartbeatAttention{}
@@ -96,6 +97,10 @@ func (n *attentionTurn) finish(success, silent bool) {
 		}
 		success = false
 		n.failure = MsgAttentionStopped
+	}
+	if n.queue != nil {
+		n.finishQueueAttention(success, silent)
+		return
 	}
 	cfg := n.engine.effectiveAttentionNotify()
 	if success {
@@ -233,6 +238,8 @@ func (n *attentionTurn) logger(kind MsgKey) *slog.Logger {
 		return log.With("source", n.schedule.source, "job_id", n.schedule.jobID)
 	case n.heartbeat != nil:
 		return log.With("source", "heartbeat")
+	case n.queue != nil:
+		return log.With("source", "queue", "queue_item", n.queue.id)
 	default:
 		return log.With("source", "interactive")
 	}
@@ -241,8 +248,24 @@ func (n *attentionTurn) logger(kind MsgKey) *slog.Logger {
 // Send exactly one independent alert. A failed mention may already have been
 // delivered, so only fall back to plain text before attempting delivery.
 func (n *attentionTurn) send(kind MsgKey, text string, allowMention bool) {
+	n.sendWithPolicy(kind, text, allowMention, nil)
+}
+
+type attentionDeliveryPolicy struct {
+	enabled bool
+	mention bool
+}
+
+func (n *attentionTurn) sendWithPolicy(kind MsgKey, text string, allowMention bool, override func() attentionDeliveryPolicy) {
 	e, p := n.engine, n.platform
-	if p == nil || strings.TrimSpace(text) == "" || n.schedule != nil && n.schedule.muted || !e.effectiveAttentionNotify().Enabled {
+	policy := func() attentionDeliveryPolicy {
+		if override != nil {
+			return override()
+		}
+		cfg := e.effectiveAttentionNotify()
+		return attentionDeliveryPolicy{enabled: cfg.Enabled, mention: cfg.MentionUser}
+	}
+	if p == nil || strings.TrimSpace(text) == "" || n.schedule != nil && n.schedule.muted || !policy().enabled {
 		return
 	}
 	ctx, cancel := context.WithTimeout(e.ctx, attentionNotifyTimeout)
@@ -268,13 +291,13 @@ func (n *attentionTurn) send(kind MsgKey, text string, allowMention bool) {
 		}
 	}
 	// Settings may have changed while waiting for a send slot or a card link.
-	cfg := e.effectiveAttentionNotify()
-	if !cfg.Enabled {
+	cfg := policy()
+	if !cfg.enabled {
 		return
 	}
 	notifier, supportsMention := p.(AttentionNotifier)
 	userID, userName, recipient := "", "", "disabled"
-	if cfg.MentionUser && allowMention {
+	if cfg.mention && allowMention {
 		if supportsMention {
 			userID, userName, recipient = n.recipient()
 		} else {

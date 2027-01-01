@@ -42,3 +42,57 @@ scopes, selected-only notification delivery, unselected-admin approval, revoked
 or replaced inboxes, multiselect pagination and rendered Feishu callback-to-Engine
 tests. The queue-access overlay restores each original behavior to prove the two
 reported regressions fail before and pass after the change.
+
+## Queue Pause And Notification Policies
+
+The Runs form uses pause_on=error/success/never. Legacy Continue=false maps to
+error and Continue=true maps to never; old failure=pause/continue submissions
+remain valid. A real terminal EventResult with a nonempty normal response is
+success. Error fields and fixed leading API error:/error:/Chinese error prefixes
+are failures, including a terminal error after streamed progress. Empty, silent,
+nonterminal, synthetic and cancelled results are not success. Read only the
+current queue receipt and foreground event, never recent unrelated history.
+An unknown result stays paused without consuming a run. When a matching condition
+occurs, retain the remaining runs; exhaustion removes the item rather than pausing
+a completed task. Manual pauses and protection holds still win. /ps success is an
+input-delivery receipt, not a model completion for these policies.
+
+Each item stores independent message and mention modes: inherited, off or custom,
+with admitted/started/succeeded/failed/paused/completed event masks. Empty custom
+selection disables that axis. Inherit preserves existing Notify behavior, including
+its trigger, duration and silent-response gates; it adds no new lifecycle notices.
+Explicit custom message events can override a disabled Notify. Mentions require
+an enabled message; they never create another message themselves. Native form
+feedback, admission cards, Agent output and necessary permission interactions are
+not muted by these extra-notice settings.
+Unsolicited background turns have no active queue execution receipt; clear that
+receipt from their attention snapshot so the previous queue result cannot decide
+their notification. Their existing global/heartbeat policy remains unchanged.
+
+Creation and edit forms use the same mode/options and strict native multiselect
+decoder. Save both axes atomically with the item revision. Running tasks may edit
+counts, pause conditions and notifications without interruption. Creation pins the
+agent/workspace; every mutation validates owner, chat, conversation and revision,
+and dispatch revalidates the pinned agent/workspace. Reject stale forms and
+unknown stored policies without dropping records. Default missing fields inherit.
+Immutable value masks avoid slice aliasing across queue snapshots.
+
+Queue terminal notices replace, not duplicate, ordinary terminal attention notices.
+Resolve the current item's policy again after rate-limit and work-card waits. Keep
+the exact task owner and original route. Proactive creation notices detach the form
+reply handle. Publish paused/completed lifecycle events only after queue persistence;
+completed includes failures and does not mean every run succeeded. Unknown outcomes
+retain the legacy plain notice when inherited. A failed/uncertain notification never
+changes the execution receipt, retries delivery blindly or replays successful work.
+Manual pauses of waiting tasks notify immediately. Running tasks notify only after
+the current turn settles, including already persisted manual or protection pauses.
+A completed task never emits an extra pause notice.
+
+Required tests cover all pause conditions, empty/error-prefix/synthetic/cancelled
+outcomes, legacy arrays and forms, malformed storage, message/mention combinations,
+in-flight setting changes, late policy rechecks, original-owner isolation, uncertain
+delivery, native Feishu callbacks and a multi-action real Engine journey. Linux CI
+overlays restore the old failure-only rule, permissive success interpretation,
+global-only attention, stale background receipts and string-only form decoder to
+prove failures before and passes after. Real Windows runs the same focused
+contracts and full-suite gates.

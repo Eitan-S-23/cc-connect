@@ -136,6 +136,26 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 	values := make(map[string]string)
 	if strings.HasPrefix(action, "cmd:/queue ") {
 		for k, v := range event.Event.Action.FormValue {
+			if k == "notify_events" || k == "mention_events" {
+				if v == nil {
+					values[k] = ""
+					continue
+				}
+				selected, ok := v.([]any)
+				if !ok {
+					return invalid()
+				}
+				var events []string
+				for _, item := range selected {
+					value, ok := item.(string)
+					if !ok {
+						return invalid()
+					}
+					events = append(events, value)
+				}
+				values[k] = strings.Join(events, ",")
+				continue
+			}
 			s, ok := v.(string)
 			if !ok {
 				return invalid()

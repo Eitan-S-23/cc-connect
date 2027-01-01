@@ -156,6 +156,9 @@ func (e *Engine) queueCreationAction(p Platform, msg *Message, args []string) (*
 	if !applyQueueSettings(&v, "schedule", msg.Form.Values, time.Now()) {
 		return nil, qInvalidTime
 	}
+	if !applyQueueNotifications(&v, msg.Form.Values, false) {
+		return nil, MsgNativeFormInvalid
+	}
 	if msg.Form.Values["state"] != "ready" && msg.Form.Values["state"] != "paused" {
 		return nil, MsgNativeFormInvalid
 	}
@@ -181,6 +184,13 @@ func (e *Engine) queueCreationAction(p Platform, msg *Message, args []string) (*
 		if session := sm.FindByID(conversation); session != nil {
 			session.TouchUserActivity()
 		}
+		rc := msg.ReplyCtx
+		if detacher, ok := p.(CardFormReplyDetacher); ok {
+			rc = detacher.DetachCardFormReply(rc)
+		}
+		if v.Notifications.Message.enabled(queueNoticeAdmitted, false) {
+			go e.sendQueueLifecycle(p, rc, v, queueNoticeAdmitted, e.i18n.Tf(qNoticeTaskAdmitted, v.Total), false)
+		}
 		reason = qCreated
 	}
 	return e.queueCard(e.queue.view(scope), v.ID, "", reason), ""
@@ -188,17 +198,18 @@ func (e *Engine) queueCreationAction(p Platform, msg *Message, args []string) (*
 
 func (e *Engine) queueCreationCard(v queueItem) *Card {
 	t := e.i18n.T
-	return NewCard().Title(t(qAdd), "blue").Note(t(qCreateHint)).Form(CardForm{
-		ID: v.Revision, StackButtons: true,
-		Fields: []CardFormField{
-			{Name: "prompt", Label: t(qPrompt), Required: true, Multiline: true, MaxLength: 1000},
-			{Name: "count", Label: e.i18n.Tf(qCountHint, 0), DefaultValue: "1", Required: true, MaxLength: 3},
-			{Name: "interval", Label: t(qIntervalHint), DefaultValue: "0", MaxLength: 24},
-			{Name: "failure", Label: t(qFailure), Required: true, DefaultValue: "pause", Options: []CardSelectOption{{Text: t(qPause), Value: "pause"}, {Text: t(qContinue), Value: "continue"}}},
-			{Name: "delay", Label: t(qDelay), DefaultValue: "idle", Options: []CardSelectOption{{Text: t(qIdle), Value: "idle"}, {Text: "10 min", Value: "10m"}, {Text: "30 min", Value: "30m"}, {Text: "1 h", Value: "1h"}, {Text: "2 h", Value: "2h"}}},
-			{Name: "at", Label: t(qPickTime), DateTime: true},
-			{Name: "state", Label: t(qCreateState), DefaultValue: "ready", Required: true, Options: []CardSelectOption{{Text: t(qWaiting), Value: "ready"}, {Text: t(qPaused), Value: "paused"}}},
-		},
+	fields := []CardFormField{
+		{Name: "prompt", Label: t(qPrompt), Required: true, Multiline: true, MaxLength: 1000},
+		{Name: "count", Label: e.i18n.Tf(qCountHint, 0), DefaultValue: "1", Required: true, MaxLength: 3},
+		{Name: "interval", Label: t(qIntervalHint), DefaultValue: "0", MaxLength: 24},
+		e.queuePauseField(v),
+		{Name: "delay", Label: t(qDelay), DefaultValue: "idle", Options: []CardSelectOption{{Text: t(qIdle), Value: "idle"}, {Text: "10 min", Value: "10m"}, {Text: "30 min", Value: "30m"}, {Text: "1 h", Value: "1h"}, {Text: "2 h", Value: "2h"}}},
+		{Name: "at", Label: t(qPickTime), DateTime: true},
+		{Name: "state", Label: t(qCreateState), DefaultValue: "ready", Required: true, Options: []CardSelectOption{{Text: t(qWaiting), Value: "ready"}, {Text: t(qPaused), Value: "paused"}}},
+	}
+	fields = append(fields, e.queueNotificationFields(v)...)
+	return NewCard().Title(t(qAdd), "blue").Note(t(qCreateHint)).Note(t(qPauseHint)).Note(t(qNotifyHint)).Form(CardForm{
+		ID: v.Revision, StackButtons: true, Fields: fields,
 		Submit: PrimaryBtn(t(qCreate), queueActionValue("create "+v.ref())),
 		Cancel: DefaultBtn(t(qBack), queueActionValue("cancel-create "+v.ref())),
 	}).Build()

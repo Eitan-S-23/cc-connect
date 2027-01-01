@@ -43,6 +43,7 @@ func (e *Engine) queueAdmissionForm(v queueItem, pos int, showForm bool) *Card {
 	}
 	cb.ButtonsCompact(DangerBtn(t(qDelete), queueActionValue("delete "+v.ref())), DefaultBtn(t(qEdit), queueActionValue("edit "+v.ref())))
 	cb.ButtonsCompact(DefaultBtn(t(qTime), queueActionValue("time "+v.ref())), DefaultBtn(t(qCount), queueActionValue("count "+v.ref())))
+	cb.ButtonsEqual(DefaultBtn(t(qNotify), queueActionValue("notify "+v.ref())))
 	cb.ButtonsEqual(DefaultBtn(t(qPS), queueActionValue("ps "+v.ref())))
 	if media && showForm {
 		// 带附件的条目允许在入队卡片内补充文字，保存后原位刷新卡片。
@@ -122,6 +123,7 @@ func (e *Engine) queueCard(items []queueItem, selected, filter string, notice Ms
 		cb.Note(e.i18n.Tf(qMedia, len(v.Images)+len(v.Files)))
 	}
 	cb.Note(e.i18n.Tf(qProgress, v.Done, v.Total, v.Failed))
+	cb.Note(t(qPauseCondition) + ": " + t(queuePauseLabel(v.pauseCondition())))
 	if !v.Due.IsZero() {
 		cb.Note(v.Due.In(queueZone).Format("2006-01-02 15:04 MST"))
 	}
@@ -152,6 +154,7 @@ func (e *Engine) queueCard(items []queueItem, selected, filter string, notice Ms
 			row := []CardButton{action(qMove, "move"), action(qPS, "ps")}
 			cb.ButtonsCompact(row...)
 		}
+		cb.ButtonsEqual(action(qNotify, "notify"))
 		remove := DangerBtn(t(qDelete), queueActionValue("delete "+v.ref()))
 		if v.Claim == "run" {
 			remove.Text = t(qCancelRest)
@@ -223,19 +226,36 @@ func (e *Engine) editQueueCard(v queueItem, part int) *Card {
 
 func (e *Engine) queueCountCard(v queueItem) *Card {
 	t := e.i18n.T
-	policy := "pause"
-	if v.Continue {
-		policy = "continue"
-	}
 	interval := "0"
 	if v.Interval > 0 {
 		interval = v.Interval.String()
 	}
-	return e.queueForm(qCount, v.Revision, "times "+v.ref(), "show "+v.ID, []CardFormField{
+	card := e.queueForm(qCount, v.Revision, "times "+v.ref(), "show "+v.ID, []CardFormField{
 		{Name: "count", Label: e.i18n.Tf(qCountHint, v.Done), DefaultValue: strconv.Itoa(v.Total), Required: true, MaxLength: 3},
 		{Name: "interval", Label: t(qIntervalHint), DefaultValue: interval, MaxLength: 24},
-		{Name: "failure", Label: t(qFailure), Required: true, DefaultValue: policy, Options: []CardSelectOption{{Text: t(qPause), Value: "pause"}, {Text: t(qContinue), Value: "continue"}}},
+		e.queuePauseField(v),
 	})
+	card.Elements = append([]CardElement{CardNote{Text: t(qPauseHint)}}, card.Elements...)
+	return card
+}
+
+func queuePauseLabel(condition string) MsgKey {
+	switch condition {
+	case queuePauseSuccess:
+		return qPauseOnSuccess
+	case queuePauseNever:
+		return qPauseNever
+	default:
+		return qPauseOnError
+	}
+}
+
+func (e *Engine) queuePauseField(v queueItem) CardFormField {
+	return CardFormField{Name: "pause_on", Label: e.i18n.T(qPauseCondition), Required: true, DefaultValue: v.pauseCondition(), Options: []CardSelectOption{
+		{Text: e.i18n.T(qPauseOnError), Value: queuePauseError},
+		{Text: e.i18n.T(qPauseOnSuccess), Value: queuePauseSuccess},
+		{Text: e.i18n.T(qPauseNever), Value: queuePauseNever},
+	}}
 }
 
 func (e *Engine) queueTimeCard(v queueItem) *Card {

@@ -4420,6 +4420,9 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 		}
 		attention := e.newAttentionTurn(state, msg.ReplyCtx, turnStart)
 		attention.failure = MsgAttentionStartFailed
+		if state.startError != nil {
+			state.recordQueueResult(false, state.startError)
+		}
 		attention.finish(false, false)
 		return
 	}
@@ -4521,6 +4524,9 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 		}
 		sendDone <- err
 	}()
+	if msg.queueReceipt != nil {
+		e.notifyQueueRunStarted(msg.queueReceipt, p, msg.ReplyCtx)
+	}
 
 	e.processInteractiveEvents(state, session, sessions, interactiveKey, msg.MessageID, turnStart, stopTyping, sendDone, msg.ReplyCtx, lockGen, turn)
 	if elapsed := time.Since(sendStart); elapsed >= slowAgentSend {
@@ -5594,6 +5600,8 @@ func (e *Engine) runUnsolicitedReader(ctx context.Context, cancel context.Cancel
 				attentionReplyCtx := state.replyCtx
 				state.mu.Unlock()
 				attention = e.newAttentionTurn(state, attentionReplyCtx, turnStartedAt)
+				// Background events have no active queue execution receipt.
+				attention.queue = nil
 				if workspaceDir != "" && e.workspacePool != nil {
 					if ws := e.workspacePool.Get(workspaceDir); ws != nil {
 						ws.BeginTurn()
@@ -6890,7 +6898,9 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			} else if fullResponse == "" && len(textParts) > 0 {
 				fullResponse = strings.Join(textParts, "")
 			}
+			queueResponse := strings.TrimSpace(ctxSelfReportRe.ReplaceAllString(stripAgentFooterLines(fullResponse), ""))
 			if fullResponse == "" {
+				// The display placeholder must not become queue success evidence.
 				fullResponse = e.i18n.T(MsgEmptyResponse)
 			}
 
@@ -7029,9 +7039,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			}
 
 			e.noteUserTurnCompleted(state)
-			if !event.Synthetic {
-				state.recordQueueResult(true)
-			}
+			state.recordQueueCompletion(event, queueResponse)
 
 			normalizedBaseResponse := strings.TrimSpace(baseResponse)
 			state.mu.Lock()
@@ -7461,7 +7469,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				if !event.Synthetic {
 					proof = errors.New(e.retryHistoryError(state, event.Error))
 				}
-				state.recordQueueResult(false, proof)
+				state.recordQueueFailure(event, proof)
 			}
 			turn.rememberFailure(textParts)
 			cp.Finalize(ProgressCardStateFailed)

@@ -180,10 +180,10 @@ func (e *Engine) queueAction(s queueScope, items []queueItem, args []string, for
 	if len(args) < 3 || v.Revision != args[2] || v.Claim == "steer" {
 		return nil, qStale
 	}
-	if v.Claim != "" && op != "pause" && op != "resume" && op != "delete" && op != "remove" && op != "count" && op != "times" {
+	if v.Claim != "" && op != "pause" && op != "resume" && op != "delete" && op != "remove" && op != "count" && op != "times" && op != "notify" && op != "notify-save" {
 		return nil, qStale
 	}
-	if v.Uncertain && op != "delete" && op != "remove" && op != "resolve" && op != "retry" {
+	if v.Uncertain && op != "delete" && op != "remove" && op != "resolve" && op != "retry" && op != "notify" && op != "notify-save" {
 		return nil, qUnknown
 	}
 	tail := strings.Join(args[1:], " ")
@@ -282,6 +282,15 @@ func (e *Engine) queueAction(s queueScope, items []queueItem, args []string, for
 		v.EditingUntil = time.Time{}
 	case "count":
 		return e.queueCountCard(v), ""
+	case "notify":
+		return e.queueNotificationCard(v), ""
+	case "notify-save":
+		if form.ID != v.Revision {
+			return nil, qStale
+		}
+		if !applyQueueNotifications(&v, form.Values, true) {
+			return nil, MsgNativeFormInvalid
+		}
 	case "time":
 		return e.queueTimeCard(v), ""
 	case "times", "schedule":
@@ -343,6 +352,7 @@ func (e *Engine) saveQueueView(s queueScope, before, after []queueItem, selected
 	if reason := e.queue.change(s, before, after); reason != "" {
 		return nil, reason
 	}
+	e.notifyQueueTransitions(before, after)
 	return e.queueCard(after, selected, "", notice), ""
 }
 
@@ -379,10 +389,21 @@ func applyQueueSettings(v *queueItem, op string, f map[string]string, now time.T
 				return false
 			}
 		}
-		if f["failure"] != "pause" && f["failure"] != "continue" {
+		condition, hasCondition := f["pause_on"]
+		if !hasCondition {
+			switch f["failure"] {
+			case "pause":
+				condition = queuePauseError
+			case "continue":
+				condition = queuePauseNever
+			default:
+				return false
+			}
+		}
+		if condition != queuePauseError && condition != queuePauseSuccess && condition != queuePauseNever {
 			return false
 		}
-		v.Total, v.Interval, v.Continue = count, interval, f["failure"] == "continue"
+		v.Total, v.Interval, v.PauseOn, v.Continue = count, interval, condition, condition != queuePauseError
 		return true
 	}
 	at := strings.TrimSpace(f["at"])
