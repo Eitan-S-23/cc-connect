@@ -37,6 +37,8 @@ func (t NotifyTriggers) all(enabled bool) NotifyTriggers {
 }
 
 type projectStateData struct {
+	CredentialProtection    bool                                   `json:"credential_protection,omitempty"`
+	ProtectionRevision      uint64                                 `json:"protection_revision,omitempty"`
 	RefreshedModels         map[string]refreshedModelCatalog       `json:"refreshed_models,omitempty"`
 	RememberedModels        map[string][]string                    `json:"remembered_models,omitempty"`
 	AutoRetryEnabled        bool                                   `json:"auto_retry_enabled,omitempty"`
@@ -55,9 +57,10 @@ type projectStateData struct {
 
 // ProjectStateStore persists lightweight runtime state for one project.
 type ProjectStateStore struct {
-	mu        sync.RWMutex
-	storePath string
-	state     projectStateData
+	mu         sync.RWMutex
+	storePath  string
+	state      projectStateData
+	loadFailed bool
 }
 
 func NewProjectStateStore(path string) *ProjectStateStore {
@@ -369,6 +372,9 @@ func (ps *ProjectStateStore) Save() {
 }
 
 func (ps *ProjectStateStore) saveLocked() error {
+	if ps.loadFailed {
+		return errors.New("project_state: refusing to overwrite unreadable state")
+	}
 	if ps.storePath == "" {
 		return nil
 	}
@@ -390,15 +396,17 @@ func (ps *ProjectStateStore) load() {
 	data, err := os.ReadFile(ps.storePath)
 	if err != nil {
 		if !os.IsNotExist(err) {
+			ps.loadFailed = true
 			slog.Error("project_state: failed to read", "path", ps.storePath, "error", err)
 		}
 		return
 	}
 
-	var state projectStateData
-	if err := json.Unmarshal(data, &state); err != nil {
+	var state *projectStateData
+	if err := json.Unmarshal(data, &state); err != nil || state == nil {
+		ps.loadFailed = true
 		slog.Error("project_state: failed to unmarshal", "path", ps.storePath, "error", err)
 		return
 	}
-	ps.state = state
+	ps.state = *state
 }

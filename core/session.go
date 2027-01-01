@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -25,6 +26,10 @@ const ExplicitActivationTTL = 7 * 24 * time.Hour
 
 // Session tracks one conversation between a user and the agent.
 type Session struct {
+	ProtectionScope      string            `json:"protection_scope,omitempty"`
+	ProtectionThreads    map[string]string `json:"protection_threads,omitempty"`
+	DailyProviderBinding string            `json:"daily_provider_binding,omitempty"`
+
 	ID                  string   `json:"id"`
 	Name                string   `json:"name"`
 	AgentSessionID      string   `json:"agent_session_id"`
@@ -839,6 +844,9 @@ func (s *Session) snapshotLocked() *Session {
 		Name:                     s.Name,
 		AgentSessionID:           s.AgentSessionID,
 		AgentType:                s.AgentType,
+		ProtectionScope:          s.ProtectionScope,
+		ProtectionThreads:        maps.Clone(s.ProtectionThreads),
+		DailyProviderBinding:     s.DailyProviderBinding,
 		PastAgentSessionIDs:      append([]string(nil), s.PastAgentSessionIDs...),
 		CreationSource:           s.CreationSource,
 		NativeReboundFrom:        s.NativeReboundFrom,
@@ -873,6 +881,7 @@ func (sm *SessionManager) resetActiveLocked(key string) *Session {
 	defer s.mu.Unlock()
 	if len(s.History) == 0 && s.RecoveryContext == "" && !s.busy {
 		s.recordPastAgentSessionID()
+		s.ProtectionScope, s.ProtectionThreads, s.DailyProviderBinding = "", nil, ""
 		s.AgentSessionID, s.AgentType = "", ""
 		s.CreationSource, s.NativeReboundFrom = "new", ""
 		s.RecoveredFrom, s.RecoveryTruncated = "", false

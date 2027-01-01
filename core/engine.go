@@ -534,6 +534,9 @@ type Engine struct {
 	baseWorkDirMu                sync.RWMutex
 	baseWorkDir                  string
 	projectState                 *ProjectStateStore
+	protectionConfigPath         string
+	protectionCardsMu            sync.Mutex
+	protectionCards              map[string]protectionAction
 
 	// Auto-compress settings
 	autoCompressEnabled   bool
@@ -737,8 +740,10 @@ type interactiveState struct {
 	// flight: instead of killing the running agent process (and losing its
 	// reply), drainPendingMessages restarts the session once the session
 	// goes idle so the next turn picks up the new settings.
-	restartAfterTurn bool
-	compacting       bool
+	restartAfterTurn  bool
+	protectionRestart bool
+	protected         bool
+	compacting        bool
 }
 
 // latestUserMessageWatermarkLocked returns the highest UserMessageTimeMs among
@@ -1419,6 +1424,7 @@ func (e *Engine) SetAdminFrom(adminFrom string) {
 
 // privilegedCommands are commands that require admin_from authorization.
 var privilegedCommands = map[string]bool{
+	"protect":         true,
 	"clean-encrypted": true,
 	"clean-context":   true,
 	"handoff":         true,
@@ -1620,6 +1626,7 @@ func (e *Engine) configuredWorkDir() string {
 
 func (e *Engine) SetProjectStateStore(store *ProjectStateStore) {
 	e.projectState = store
+	e.bindCredentialProtection(e.agent)
 	e.restoreAgentPreferences(e.agent, "")
 }
 
@@ -4634,6 +4641,8 @@ func (e *Engine) getOrCreateWorkspaceAgent(workspace string) (Agent, *SessionMan
 		return nil, nil, fmt.Errorf("create workspace agent for %s: %w", workspace, err)
 	}
 
+	e.bindCredentialProtection(agent)
+
 	// Wire providers if original agent has them
 	if ps, ok := e.agent.(ProviderSwitcher); ok {
 		if ps2, ok2 := agent.(ProviderSwitcher); ok2 {
@@ -4748,7 +4757,9 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 		// - the process has not reported an ID yet (startup; empty want is OK).
 		// If wantID is empty (/new, cleared session) but the process already has
 		// a concrete ID, reusing would keep --resume context — recycle (#238).
-		needRecycle := currentID != "" && (wantID == "" || wantID != currentID)
+		state.mu.Lock()
+		needRecycle := state.protectionRestart || state.protected != e.protectionRequired() || currentID != "" && (wantID == "" || wantID != currentID)
+		state.mu.Unlock()
 		if !needRecycle {
 			state.mu.Lock()
 			state.busySession = session
@@ -4789,13 +4800,17 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 		return failed
 	}
 
+	protection, protectErr := e.prepareProtection(agent, session, sessions)
+	if protectErr != nil {
+		return failResume(protectionFailure(protectErr))
+	}
 	ccKey := sessionKey
 	if ccSessionKey != "" {
 		ccKey = ccSessionKey
 	}
 
 	// Inject per-session env vars so the agent subprocess can call `cc-connect cron add` etc.
-	if inj, ok := agent.(SessionEnvInjector); ok {
+	if inj, ok := agent.(SessionEnvInjector); ok && protection == nil {
 		envVars := []string{
 			"CC_PROJECT=" + e.name,
 			"CC_SESSION_KEY=" + ccKey,
@@ -4852,7 +4867,7 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 	// fail-closed 语义；其余线程 provider 适配器允许回退到新会话。
 	strictPinned := pinned && !threadResumeFallbackAllowed(agent)
 	preserveConversation = preserveConversation || strictPinned
-	if e.managedSkills != nil && !strings.HasPrefix(sessionKey, "relay-execution:") {
+	if protection == nil && e.managedSkills != nil && !strings.HasPrefix(sessionKey, "relay-execution:") {
 		e.managedSkills.ensure(agent, session.GetActiveProvider(), false)
 	}
 
@@ -4865,7 +4880,7 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 	// cc-connect project that happens to share a Session row), the agent
 	// can detect the mismatch and we should clear the ID rather than
 	// resume a conversation that has nothing to do with this project.
-	if startSessionID != "" {
+	if startSessionID != "" && protection == nil {
 		if validator, ok := agent.(SessionIDValidator); ok && !validator.ValidateSessionID(e.ctx, startSessionID) {
 			if preserveConversation {
 				return failResume("resume_workspace_invalid")
@@ -4895,9 +4910,12 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 
 	isResume := startSessionID != ""
 	startAt := time.Now()
-	agentSession, err := startSessionForRecovery(e.ctx, agent, session, startSessionID)
+	agentSession, err := e.startCredentialSession(agent, session, startSessionID, protection)
 	startElapsed := time.Since(startAt)
 	if err != nil {
+		if protection != nil {
+			return failResume(protectionFailure(err))
+		}
 		if preserveConversation && startSessionID != "" {
 			return failResume("resume_backend_failed")
 		}
@@ -4911,7 +4929,7 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 			session.SetAgentSessionID("", agent.Name())
 			sessions.Save()
 			startAt = time.Now()
-			agentSession, err = startSessionForRecovery(e.ctx, agent, session, "")
+			agentSession, err = e.startCredentialSession(agent, session, "", protection)
 			startElapsed = time.Since(startAt)
 			if err == nil {
 				slog.Info("fresh session started after resume failure",
@@ -4949,7 +4967,7 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 			e.closeAgentSessionWithTimeout(sessionKey, agentSession, p, replyCtx)
 			return failResume("resume_backend_failed")
 		}
-		if reusable != nil && newID != startSessionID {
+		if reusable != nil && newID != startSessionID && (startSessionID != "" || !reusable.protectionRestart) {
 			e.closeAgentSessionWithTimeout(sessionKey, agentSession, p, replyCtx)
 			return failResume("resume_backend_failed")
 		}
@@ -4973,6 +4991,7 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 
 	newState := &interactiveState{
 		agentSession:     agentSession,
+		protected:        protection != nil,
 		busySession:      session,
 		platform:         p,
 		replyCtx:         replyCtx,
@@ -4982,6 +5001,8 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 	if reusable != nil {
 		reusable.mu.Lock()
 		reusable.agentSession = agentSession
+		reusable.protected = protection != nil
+		reusable.protectionRestart = false
 		reusable.startError = nil
 		reusable.agent = agent
 		reusable.eventsNeedResync = true
@@ -5328,20 +5349,20 @@ func (e *Engine) closeAgentSessionAsync(sessionKey string, agentSession AgentSes
 // reports a kill failure, or because it does not return within the budget
 // at all. In both cases the process may still be running with the session's
 // original credentials, so silence here is worse than a noisy warning.
-func (e *Engine) closeAgentSessionWithTimeout(sessionKey string, agentSession AgentSession, platform Platform, replyCtx any) {
+func (e *Engine) closeAgentSessionWithTimeout(sessionKey string, agentSession AgentSession, platform Platform, replyCtx any) bool {
 	if agentSession == nil {
-		return
+		return true
 	}
 	finish := e.beginSessionClose(sessionKey)
 	defer finish()
-	e.closeAgentSession(sessionKey, agentSession, platform, replyCtx)
+	return e.closeAgentSession(sessionKey, agentSession, platform, replyCtx)
 }
 
 // closeAgentSession performs the teardown itself. Callers must have registered
 // the in-flight close (beginSessionClose) first.
-func (e *Engine) closeAgentSession(sessionKey string, agentSession AgentSession, platform Platform, replyCtx any) {
+func (e *Engine) closeAgentSession(sessionKey string, agentSession AgentSession, platform Platform, replyCtx any) bool {
 	if agentSession == nil {
-		return
+		return true
 	}
 
 	slog.Debug("cleanupInteractiveState: closing agent session", "session", sessionKey)
@@ -5364,7 +5385,7 @@ func (e *Engine) closeAgentSession(sessionKey string, agentSession AgentSession,
 			// next turn must not resume into it.
 			e.markUnsafeResume(sessionKey, agentID)
 			e.notifySessionCloseFailure(sessionKey, platform, replyCtx, closeErr)
-			return
+			return false
 		}
 		if elapsed := time.Since(closeStart); elapsed >= slowAgentClose {
 			slog.Warn("slow agent session close", "elapsed", elapsed, "session", sessionKey)
@@ -5375,7 +5396,9 @@ func (e *Engine) closeAgentSession(sessionKey string, agentSession AgentSession,
 		e.markUnsafeResume(sessionKey, agentID)
 		e.notifySessionCloseFailure(sessionKey, platform, replyCtx,
 			fmt.Errorf("did not respond within %s", closeTimeout))
+		return false
 	}
+	return true
 }
 
 // notifySessionCloseFailure alerts the chat that owned a session when its
@@ -7295,6 +7318,12 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				state.mu.Unlock()
 			}
 
+			state.mu.Lock()
+			changingProtection := state.protectionRestart
+			state.mu.Unlock()
+			if changingProtection {
+				return
+			}
 			// Auto-compress after finishing a turn, before sending any queued messages.
 			if triggerAutoCompress {
 				compressor, ok := e.agent.(ContextCompressor)
@@ -7326,6 +7355,10 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			// Check for queued messages — if present, continue the event loop
 			// for the next turn instead of returning.
 			state.mu.Lock()
+			if state.protectionRestart {
+				state.mu.Unlock()
+				return
+			}
 			if state.contextQueueHeld || state.recoveryQueueHeld || session.contextHistoryBlocked() {
 				one := state.contextResumeOne
 				state.contextResumeOne = false
@@ -7749,6 +7782,15 @@ func (e *Engine) drainPendingMessages(state *interactiveState, session *Session,
 			state.mu.Unlock()
 			return true
 		}
+		if state.protectionRestart {
+			state.mu.Unlock()
+			if !e.restartProtection(state, session, sessions, sessionKey, lockGen) {
+				session.Unlock(lockGen)
+				return true
+			}
+			idleReady = false
+			continue
+		}
 		if len(state.pendingMessages) == 0 && state.restartAfterTurn {
 			// A settings change was deferred while the turn ran. Its reply has
 			// been delivered, so restart the agent session now, while the
@@ -7909,6 +7951,7 @@ var builtinCommands = []struct {
 	{[]string{"skills", "skill"}, "skills"},
 	{[]string{"config"}, "config"},
 	{[]string{"display"}, "display"},
+	{[]string{"protect"}, "protect"},
 	{[]string{"doctor"}, "doctor"},
 	{[]string{"upgrade", "update"}, "upgrade"},
 	{[]string{"restart"}, "restart"},
@@ -8206,6 +8249,8 @@ func (e *Engine) handleCommand(p Platform, msg *Message, raw string) bool {
 		e.cmdSkills(p, msg)
 	case "config":
 		e.cmdConfig(p, msg, args)
+	case "protect":
+		e.cmdProtect(p, msg, args)
 	case "display":
 		e.cmdDisplay(p, msg, args)
 	case "doctor":
@@ -9058,6 +9103,9 @@ func replyFooterReasoningEffort(session AgentSession, agent Agent) string {
 }
 
 func (e *Engine) replyFooterUsageText(session AgentSession, agent Agent) string {
+	if e.protectionRequired() {
+		return ""
+	}
 	ctx, cancel := context.WithTimeout(e.ctx, replyFooterUsageTimeout)
 	defer cancel()
 
@@ -10228,6 +10276,7 @@ func (e *Engine) cmdStatus(p Platform, msg *Message) {
 		}
 		modeStr += e.i18n.Tf(MsgStatusThinkingMessages, thinkingStr)
 		modeStr += e.i18n.Tf(MsgStatusToolMessages, toolStr)
+		modeStr += "\n" + e.i18n.T(e.protectionStatus(msg.SessionKey))
 
 		s := sessions.GetOrCreateActive(msg.SessionKey)
 		sessionDisplayName := sessions.GetSessionName(s.GetAgentSessionID())
@@ -10653,6 +10702,7 @@ func (e *Engine) renderStatusCard(sessionKey string, userID string) *Card {
 	}
 	modeStr += e.i18n.Tf(MsgStatusThinkingMessages, thinkingStr)
 	modeStr += e.i18n.Tf(MsgStatusToolMessages, toolStr)
+	modeStr += "\n" + e.i18n.T(e.protectionStatus(sessionKey))
 
 	s := sessions.GetOrCreateActive(sessionKey)
 	sessionDisplayName := sessions.GetSessionName(s.GetAgentSessionID())
@@ -11009,6 +11059,7 @@ func helpCardGroups() []helpCardGroup {
 				{command: "/sum", action: "cmd:/sum"},
 				{command: "/config", action: "nav:/config"},
 				{command: "/display", action: "nav:/display"},
+				{command: "/protect", action: "nav:/protect"},
 				{command: "/bind", action: "cmd:/bind"},
 				{command: "/project", action: "cmd:/project"},
 				{command: "/workspace", action: "cmd:/workspace"},
@@ -12548,7 +12599,7 @@ func (e *Engine) switchProvider(p Platform, msg *Message, sessions *SessionManag
 		return
 	}
 	key := MsgProviderSwitched
-	if _, ok := switcher.(ThreadProviderSwitcher); ok && sessions.GetOrCreateActive(msg.SessionKey).GetAgentSessionID() != "" {
+	if _, ok := switcher.(ThreadProviderSwitcher); ok && !e.protectionRequired() && sessions.GetOrCreateActive(msg.SessionKey).dailyThread() != "" {
 		key = "provider_thread_kept"
 	}
 	e.reply(p, msg.ReplyCtx, fmt.Sprintf(e.i18n.T(key), name))
@@ -12557,18 +12608,23 @@ func (e *Engine) switchProvider(p Platform, msg *Message, sessions *SessionManag
 func (e *Engine) applyProviderSelection(sessions *SessionManager, interactiveKey, sessionKey string, switcher ProviderSwitcher, name string) error {
 	s := sessions.GetOrCreateActive(sessionKey)
 	pinned, keep := switcher.(ThreadProviderSwitcher)
-	if (!keep || name == "") && s.Busy() {
+	protected := e.protectionRequired()
+	if (!keep || name == "" || protected) && s.Busy() {
 		return errors.New(e.i18n.T(MsgPreviousProcessing))
 	}
-	if keep && name != "" {
+	if keep && name != "" && !protected {
 		for _, provider := range switcher.ListProviders() {
 			if provider.Name == name {
-				if err := pinned.ValidateThreadProvider(s.GetAgentSessionID(), provider); err != nil {
+				if err := pinned.ValidateThreadProvider(s.dailyThread(), provider); err != nil {
 					return errors.New(e.i18n.T("provider_thread_incompatible"))
 				}
 				break
 			}
 		}
+	}
+	var previous string
+	if protected && keep && name != "" {
+		previous = providerBinding(selectedProtectionProvider(switcher, s))
 	}
 	selected, err := e.selectProvider(switcher, name, sessions == e.sessions)
 	if err != nil {
@@ -12576,6 +12632,9 @@ func (e *Engine) applyProviderSelection(sessions *SessionManager, interactiveKey
 	}
 	if !selected {
 		return errors.New(e.i18n.Tf(MsgProviderNotFound, name))
+	}
+	if previous != "" {
+		s.rememberDailyProvider(previous)
 	}
 	e.cancelAutoRetry(sessionKey)
 	if !e.deferRestartIfTurnInFlight(interactiveKey) {
@@ -13786,7 +13845,7 @@ func (e *Engine) handleCardNav(action string, sessionKey string) *Card {
 		args = strings.TrimSpace(body[i+1:])
 	}
 
-	if cmd == "/autoretry" || cmd == "/notify" || cmd == "/display" {
+	if cmd == "/autoretry" || cmd == "/notify" || cmd == "/display" || cmd == "/protect" {
 		return nil // These cards require the verified callback operator.
 	}
 	if cmd == "/dir" && isDirListCardArgs(strings.Fields(args)) {
@@ -17649,7 +17708,11 @@ func (e *Engine) HandleRelay(ctx context.Context, fromProject, sourceSessionKey,
 	}
 	session := sessions.GetOrCreateActive(relaySessionKey)
 
-	if inj, ok := agent.(SessionEnvInjector); ok {
+	protection, err := e.prepareProtection(agent, session, sessions)
+	if err != nil {
+		return "", errors.New(e.i18n.T(protectionFailure(err)))
+	}
+	if inj, ok := agent.(SessionEnvInjector); ok && protection == nil {
 		envVars := []string{
 			"CC_PROJECT=" + e.name,
 			"CC_SESSION_KEY=" + sourceSessionKey,
@@ -17666,8 +17729,11 @@ func (e *Engine) HandleRelay(ctx context.Context, fromProject, sourceSessionKey,
 	// Use the engine context (not the relay timeout context) so that the
 	// agent process is not killed when the relay deadline fires. The relay
 	// timeout only controls how long we *wait* for the response.
-	agentSession, err := startSessionForRecovery(e.ctx, agent, session, session.GetAgentSessionID())
+	agentSession, err := e.startCredentialSession(agent, session, session.GetAgentSessionID(), protection)
 	if err != nil {
+		if protection != nil {
+			return "", errors.New(e.i18n.T(protectionFailure(err)))
+		}
 		// Resume failed — fall back to a fresh session so the relay is not
 		// permanently broken by a corrupted/stale session ID.
 		_, pinned := agent.(ThreadProviderSwitcher)
@@ -17678,7 +17744,7 @@ func (e *Engine) HandleRelay(ctx context.Context, fromProject, sourceSessionKey,
 				"relay_key", relaySessionKey, "error", err)
 			session.SetAgentSessionID("", agent.Name())
 			sessions.Save()
-			agentSession, err = startSessionForRecovery(e.ctx, agent, session, "")
+			agentSession, err = e.startCredentialSession(agent, session, "", protection)
 		}
 		if err != nil {
 			return "", fmt.Errorf("start relay session: %w", err)

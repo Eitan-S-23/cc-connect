@@ -142,7 +142,7 @@ func (e *Engine) beginRetryHistory(state *interactiveState, msg *Message) {
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	state.retryHistory = nil
-	if !allowed || !e.retryCleanupEnabled() || msg.FromHeartbeat || msg.schedule != nil || msg.relayTurn != nil || msg.relaySetup != nil || msg.relayFollowup != nil {
+	if state.protected || !allowed || !e.retryCleanupEnabled() || msg.FromHeartbeat || msg.schedule != nil || msg.relayTurn != nil || msg.relaySetup != nil || msg.relayFollowup != nil {
 		return
 	}
 	if _, ok := state.agent.(SessionRetryHistoryCleaner); !ok {

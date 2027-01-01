@@ -554,6 +554,11 @@ cc-connect doctor user-isolation
 /mode default     # 每次工具调用前询问
 ```
 
+### 项目凭据保护
+
+项目管理员可用 `/protect` 打开交互卡片，或用 `/protect on` 开启保护。`/protect off` 需要二次确认。默认关闭，仅影响当前项目。正在运行的任务按原权限完成，下一轮使用新设置。用 `/status` 查看状态。
+
+开启需要 Linux、可用的用户命名空间、支持文件描述符绑定的 bubblewrap，以及配置了专用 API 密钥的本机 Codex 或 Claude Code。工作区和网络仍受 `/mode` 约束。请先阅读[使用条件和保护边界](docs/credential-protection.md)。
 
 ### 🔄 Provider 管理
 
@@ -624,7 +629,7 @@ cc-connect doctor user-isolation
 attachment_send = "on"  # 默认 "on"；设为 "off" 会禁用图片/文件回传
 ```
 
-这个开关与 agent 的 `/mode` 独立，只控制 `cc-connect send --image/--file` 这条附件回传路径。语音回传走 TTS 配置。
+这个开关与 Agent 的 `/mode` 独立，控制 `cc-connect send --image/--file` 和超长回复自动生成的 Markdown 附件。附件关闭、超出单文件限制或平台不支持时，按回复里的命令分页查看全文。语音回传走 TTS 配置。
 
 回传方式：
 

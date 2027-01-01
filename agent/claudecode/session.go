@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/chenhg5/cc-connect/core"
+	"github.com/chenhg5/cc-connect/internal/credentialguard"
 )
 
 // claudeSession manages a long-running Claude Code process using
@@ -307,7 +308,14 @@ func newClaudeSession(ctx context.Context, workDir, cliBin string, cliExtraArgs 
 	// localized cc-connect system prompt. When empty (legacy callers),
 	// AgentSystemPromptForLang returns the English default — same bytes as
 	// the pre-PR buildAppendSystemPrompt(core.AgentSystemPrompt(), ...) call.
-	if appended := buildAppendSystemPrompt(core.AgentSystemPromptForLang(lang), platformPrompt, appendSystemPrompt); appended != "" {
+	guard := credentialguard.FromContext(ctx)
+	if guard != nil {
+		// The daemon's prompt files and command socket are outside the
+		// protected filesystem. Include only configured presentation hints.
+		if appended := strings.TrimSpace(platformPrompt + "\n" + appendSystemPrompt); appended != "" {
+			innerArgs = append(innerArgs, "--append-system-prompt", appended)
+		}
+	} else if appended := buildAppendSystemPrompt(core.AgentSystemPromptForLang(lang), platformPrompt, appendSystemPrompt); appended != "" {
 		if platformPrompt == "" && appendSystemPrompt == "" {
 			path, err := ensureSharedSystemPromptFile(ccDataDir, appended)
 			if err != nil {
@@ -388,7 +396,10 @@ func newClaudeSession(ctx context.Context, workDir, cliBin string, cliExtraArgs 
 	prepareCmdForKill(cmd)
 	// Filter out CLAUDECODE env var to prevent "nested session" detection,
 	// since cc-connect is a bridge, not a nested Claude Code session.
-	env := filterEnv(os.Environ(), "CLAUDECODE")
+	var env []string
+	if guard == nil {
+		env = filterEnv(os.Environ(), "CLAUDECODE")
+	}
 	if len(extraEnv) > 0 {
 		env = core.MergeEnv(env, extraEnv)
 	}
@@ -443,6 +454,9 @@ func newClaudeSession(ctx context.Context, workDir, cliBin string, cliExtraArgs 
 
 	var stderrBuf bytes.Buffer
 	cmd.Stderr = &stderrBuf
+	if guard != nil {
+		cmd.Stderr = io.Discard
+	}
 
 	// 🔴 /stop「杀不死」的根因修复（2026-07-29）。
 	//
@@ -469,7 +483,7 @@ func newClaudeSession(ctx context.Context, workDir, cliBin string, cliExtraArgs 
 	// 但**进程状态是准的**。这正是要的取舍：宁可少一段日志，不要一个杀不死的会话。
 	cmd.WaitDelay = 3 * time.Second
 
-	if err := cmd.Start(); err != nil {
+	if err := credentialguard.Start(sessionCtx, cmd); err != nil {
 		if promptFilePath != "" && !promptFileIsShared {
 			_ = os.Remove(promptFilePath)
 		}
@@ -486,7 +500,12 @@ func newClaudeSession(ctx context.Context, workDir, cliBin string, cliExtraArgs 
 		cleanupPromptPath = promptFilePath
 	}
 
-	configDir, _ := claudeSessionConfigDir(cmd.Env, workDir, spawnOpts)
+	var configDir string
+	var hooks *ccPermissionHookRunner
+	if guard == nil {
+		configDir, _ = claudeSessionConfigDir(cmd.Env, workDir, spawnOpts)
+		hooks = newCCPermissionHookRunner(workDir)
+	}
 	cs := &claudeSession{
 		cmd:                 cmd,
 		stdin:               stdin,
@@ -496,7 +515,7 @@ func newClaudeSession(ctx context.Context, workDir, cliBin string, cliExtraArgs 
 		cancel:              cancel,
 		done:                make(chan struct{}),
 		gracefulStopTimeout: defaultGracefulStopTimeout,
-		ccHooks:             newCCPermissionHookRunner(workDir),
+		ccHooks:             hooks,
 		startupWarning:      rootDowngradeWarning,
 		promptFilePath:      cleanupPromptPath,
 		freshRecovery:       sessionID == "" || sessionID == core.ContinueSession,
@@ -530,7 +549,11 @@ func (cs *claudeSession) startReadLoopWait(stdout io.ReadCloser) (<-chan error, 
 	waitDone := make(chan struct{})
 
 	go func() {
-		waitErrCh <- cs.cmd.Wait()
+		err := cs.cmd.Wait()
+		if p := credentialguard.FromContext(cs.ctx); p != nil {
+			p.Close()
+		}
+		waitErrCh <- err
 		close(waitDone)
 	}()
 
@@ -1086,18 +1109,32 @@ func (cs *claudeSession) Send(prompt string, messageID string, images []core.Ima
 		})
 	}
 
+	content, err := cs.userContent(prompt, messageID, images, files)
+	if err != nil {
+		return err
+	}
 	cs.recoveryInputStarted.Store(true)
 	return cs.writeJSON(map[string]any{
 		"type":    "user",
-		"message": map[string]any{"role": "user", "content": cs.userContent(prompt, messageID, images, files)},
+		"message": map[string]any{"role": "user", "content": content},
 	})
 }
 
 // userContent 构造携带图片/文件附件的多模态内容数组：图片以 base64 块发送并落盘，
 // 文件保存后以绝对路径引用，供 Claude Code 内置工具读取。
-func (cs *claudeSession) userContent(prompt, messageID string, images []core.ImageAttachment, files []core.FileAttachment) []map[string]any {
+func (cs *claudeSession) userContent(prompt, messageID string, images []core.ImageAttachment, files []core.FileAttachment) ([]map[string]any, error) {
 	var parts []map[string]any
-	savedPaths := core.SaveImagesToDisk(cs.workDir, messageID, images)
+	var savedPaths, filePaths []string
+	if guard := credentialguard.FromContext(cs.ctx); guard != nil {
+		var err error
+		filePaths, savedPaths, err = core.StoreProtectedInputs(guard, files, images)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		savedPaths = core.SaveImagesToDisk(cs.workDir, messageID, images)
+		filePaths = core.SaveFilesToDisk(cs.workDir, messageID, files)
+	}
 	for _, img := range images {
 		mimeType := img.MimeType
 		if mimeType == "" {
@@ -1113,9 +1150,6 @@ func (cs *claudeSession) userContent(prompt, messageID string, images []core.Ima
 		})
 	}
 
-	// Save files to disk so Claude Code can read them
-	filePaths := core.SaveFilesToDisk(cs.workDir, messageID, files)
-
 	// Build text part: user prompt + file path references
 	textPart := prompt
 	if textPart == "" && len(filePaths) > 0 {
@@ -1129,7 +1163,7 @@ func (cs *claudeSession) userContent(prompt, messageID string, images []core.Ima
 	if len(filePaths) > 0 {
 		textPart += "\n\n(Files saved locally, please read them: " + strings.Join(filePaths, ", ") + ")"
 	}
-	return append(parts, map[string]any{"type": "text", "text": textPart})
+	return append(parts, map[string]any{"type": "text", "text": textPart}), nil
 }
 
 // SteerUserInput supplements the active native turn without starting another
@@ -1154,9 +1188,13 @@ func (cs *claudeSession) SteerUserInputWithAttachments(prompt, messageID string,
 	if !cs.alive.Load() || !cs.RetryTurnActive() {
 		return false, nil
 	}
-	err := cs.writeJSON(map[string]any{
+	content, err := cs.userContent(prompt, messageID, images, files)
+	if err != nil {
+		return false, err
+	}
+	err = cs.writeJSON(map[string]any{
 		"type":    "user",
-		"message": map[string]any{"role": "user", "content": cs.userContent(prompt, messageID, images, files)},
+		"message": map[string]any{"role": "user", "content": content},
 	})
 	return err == nil, err
 }
@@ -1340,6 +1378,9 @@ func (cs *claudeSession) Alive() bool {
 const defaultGracefulStopTimeout = 5 * time.Second
 
 func (cs *claudeSession) Close() error {
+	if p := credentialguard.FromContext(cs.ctx); p != nil {
+		p.Close()
+	}
 	// Best-effort cleanup of the --append-system-prompt-file temp file on
 	// every exit path. The file is small (~9KB) and OS temp cleanup also
 	// eventually claims it, but explicit removal keeps workdirs tidy.

@@ -60,6 +60,9 @@ func codexBinaryFingerprint(cmd string) string {
 }
 
 func (a *Agent) dynamicReasoningEfforts() []string {
+	if a.protectionEnabled() {
+		return append([]string(nil), defaultCodexReasoningEfforts...)
+	}
 	fp := codexBinaryFingerprint("codex")
 	now := time.Now()
 

@@ -60,7 +60,7 @@ func (e *Engine) withSkillHint(state *interactiveState, msg *Message, prompt str
 			return prompt
 		}
 		state.mu.Lock()
-		if !state.skillHintSent {
+		if !state.protected && !state.skillHintSent {
 			state.skillHintSent = true
 			hint = bridgeHint
 		}

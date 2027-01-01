@@ -463,6 +463,7 @@ func main() {
 		engine.SetBaseWorkDir(workDir)
 		engine.SetProjectStateStore(projectState)
 		engine.SetDataDir(cfg.DataDir)
+		engine.SetProtectionConfigPath(configPath)
 		engine.SetSumStore(usageStore)
 
 		// Wire multi-workspace mode

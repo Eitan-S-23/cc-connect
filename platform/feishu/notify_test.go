@@ -98,6 +98,12 @@ func TestAutoRetryCardCallbackActorAndAllowList(t *testing.T) {
 	}
 }
 
+func TestProtectCardCallbackRequiresVerifiedActorAndRoute(t *testing.T) {
+	for _, action := range []string{"act:/protect on button", "act:/protect confirm single-use", "nav:/protect", "cmd:/protect off", "cmd:/PROTECT on", "cmd:/prot off"} {
+		checkOriginalCardRoute(t, action)
+	}
+}
+
 func TestDisplayCardCallbackActorAndAllowList(t *testing.T) {
 	for _, actor := range []string{"ou_allowed", "ou_guest", ""} {
 		p, err := New(map[string]any{"app_id": "cli_test", "app_secret": "test", "enable_feishu_card": true, "allow_from": "ou_allowed"})

@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/chenhg5/cc-connect/core"
+	"github.com/chenhg5/cc-connect/internal/credentialguard"
 	"github.com/creack/pty"
 )
 
@@ -47,6 +48,9 @@ type claudeUsageProbeState struct {
 }
 
 func (a *Agent) GetUsage(ctx context.Context) (*core.UsageReport, error) {
+	if a.protectionEnabled() {
+		return nil, credentialguard.ErrRuntime
+	}
 	if _, err := exec.LookPath("claude"); err != nil {
 		return nil, fmt.Errorf("claudecode: 'claude' CLI not found in PATH")
 	}

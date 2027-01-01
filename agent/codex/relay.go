@@ -102,7 +102,7 @@ func (a *Agent) NewRelayExecutionAgent(preset string) (core.Agent, error) {
 		providers[i].CodexHTTPHeaders = maps.Clone(providers[i].CodexHTTPHeaders)
 		providers[i].Models = append([]core.ModelOption(nil), providers[i].Models...)
 	}
-	clone := &Agent{
+	clone := &Agent{protectionRequired: a.protectionRequired,
 		workDir: a.workDir, model: a.model, reasoningEffort: a.reasoningEffort,
 		speedMode: a.speedMode,
 		mode:      mode, backend: a.backend, codexHome: a.codexHome,
@@ -113,6 +113,11 @@ func (a *Agent) NewRelayExecutionAgent(preset string) (core.Agent, error) {
 	}
 	if preset != core.RelayFullAccess {
 		clone.backend = "app_server"
+	}
+	if a.protectionRequired != nil && a.protectionRequired() {
+		// The protected launcher provisions an empty, scoped CLI home. Never
+		// stage a copy of the daily account in a protected workspace.
+		return clone, nil
 	}
 	if err := clone.prepareRelayHome(a.codexHome); err != nil {
 		return nil, err

@@ -17,6 +17,7 @@ import (
 
 	"github.com/chenhg5/cc-connect/agent/internal/skillroots"
 	"github.com/chenhg5/cc-connect/core"
+	"github.com/chenhg5/cc-connect/internal/credentialguard"
 )
 
 func init() {
@@ -34,6 +35,7 @@ func init() {
 //   - "full-auto": --sandbox workspace-write + approval_policy=never
 //   - "yolo":      --dangerously-bypass-approvals-and-sandbox
 type Agent struct {
+	protectionRequired func() bool
 	relayRoot          *os.Root
 	relayDirectory     string
 	workDir            string
@@ -299,6 +301,12 @@ func (a *Agent) configuredModels() []core.ModelOption {
 }
 
 func (a *Agent) AvailableModels(ctx context.Context) []core.ModelOption {
+	if a.protectionEnabled() {
+		if models := a.configuredModels(); len(models) > 0 {
+			return models
+		}
+		return defaultCodexModels()
+	}
 	if models := readCodexModelCatalog(); len(models) > 0 {
 		return models
 	}
@@ -389,6 +397,9 @@ func isCodexChatModel(id string) bool {
 func (a *Agent) modelAPISettings() (string, map[string]string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.protectionRequired != nil && a.protectionRequired() {
+		return "", nil
+	}
 	apiKey, baseURL := "", ""
 	headers := make(map[string]string)
 	if a.activeIdx >= 0 && a.activeIdx < len(a.providers) {
@@ -426,6 +437,9 @@ func (a *Agent) ModelCatalogKey() string {
 
 func (a *Agent) RefreshModels(ctx context.Context) ([]core.ModelOption, error) {
 	baseURL, headers := a.modelAPISettings()
+	if baseURL == "" {
+		return nil, credentialguard.ErrRuntime
+	}
 	return core.FetchModelCatalog(ctx, baseURL, headers)
 }
 
@@ -578,6 +592,10 @@ func (a *Agent) StartProviderSession(ctx context.Context, sessionID, selected st
 
 func (a *Agent) startProviderSession(ctx context.Context, sessionID, selected string, maintenance bool) (core.AgentSession, error) {
 	a.mu.RLock()
+	if a.protectionRequired != nil && a.protectionRequired() {
+		a.mu.RUnlock()
+		return nil, credentialguard.ErrRuntime
+	}
 	index := a.activeIdx
 	if selected != "" {
 		index = -1

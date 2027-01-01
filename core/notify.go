@@ -321,6 +321,15 @@ func (e *Engine) handleAuthenticatedCardNavWithForms(action, sessionKey, userID 
 		}
 		return e.handleSpeedCard(args, sessionKey, true)
 	}
+	if len(parts) > 0 && parts[0] == "/protect" {
+		if prefix == "nav" {
+			return e.protectionCard(nil, sessionKey, userID, true, true)
+		}
+		if prefix == "act" {
+			return e.protectionCard(parts[1:], sessionKey, userID, true, true)
+		}
+		return nil
+	}
 	if len(parts) > 0 && parts[0] == "/display" {
 		switch prefix {
 		case "act":

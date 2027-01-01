@@ -67,11 +67,7 @@ func (s *appServerSession) SteerUserInputWithAttachments(prompt, messageID strin
 	if turnID == "" {
 		return false, nil
 	}
-	if len(files) > 0 {
-		filePaths := core.SaveFilesToDisk(s.workDir, messageID, files)
-		prompt = core.AppendFileRefs(prompt, filePaths)
-	}
-	prompt, imagePaths, err := s.stageImages(prompt, images)
+	prompt, imagePaths, err := s.stageInputs(prompt, messageID, images, files)
 	if err != nil {
 		return false, err
 	}

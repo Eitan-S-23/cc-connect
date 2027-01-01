@@ -43,15 +43,15 @@ type ccHookDecision struct {
 // hookContext carries the session context needed to build hook stdin.
 // Fields mirror Claude Code's PermissionRequest hook input spec.
 type hookContext struct {
-	sessionID          string
-	toolName           string
-	toolInput          map[string]any
-	cwd                string
-	permissionMode     string
-	transcriptPath     string
-	permissionSuggestions []any // nil = omit from stdin
-	agentID            string // empty = omit
-	agentType          string // empty = omit
+	sessionID             string
+	toolName              string
+	toolInput             map[string]any
+	cwd                   string
+	permissionMode        string
+	transcriptPath        string
+	permissionSuggestions []any  // nil = omit from stdin
+	agentID               string // empty = omit
+	agentType             string // empty = omit
 }
 
 // ccPermissionHookRunner reads and executes Claude Code PermissionRequest
@@ -75,6 +75,9 @@ func (r *ccPermissionHookRunner) tryHook(
 	ctx context.Context,
 	hctx hookContext,
 ) (ccHookDecision, bool) {
+	if r == nil {
+		return ccHookDecision{}, false
+	}
 	r.once.Do(func() { r.settings = r.loadSettings() })
 	if r.settings == nil {
 		return ccHookDecision{}, false

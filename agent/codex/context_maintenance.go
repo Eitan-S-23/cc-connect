@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/chenhg5/cc-connect/core"
+	"github.com/chenhg5/cc-connect/internal/credentialguard"
 	"github.com/google/uuid"
 )
 
@@ -22,6 +23,9 @@ func (a *Agent) IsContextWindowExceeded(err error) bool {
 // Use the native app-server maintenance RPC even for an exec-backed chat. This
 // changes no configured backend, provider, permission mode or conversation.
 func (a *Agent) StartContextMaintenance(ctx context.Context, id, provider string) (core.AgentSession, error) {
+	if a.protectionEnabled() {
+		return nil, credentialguard.ErrRuntime
+	}
 	parsed, err := uuid.Parse(id)
 	if err != nil || parsed.String() != id || len(id) != 36 {
 		return nil, fmt.Errorf("%w: maintenance requires a complete saved thread ID", core.ErrSessionResumeUnsafe)

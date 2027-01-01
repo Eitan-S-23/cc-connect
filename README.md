@@ -568,6 +568,11 @@ start if any gate fails or if the probe detects a cross-user leak.
 /mode default     # Ask for each tool
 ```
 
+### Project credential protection
+
+Project administrators can use the interactive `/protect` card or `/protect on`. Turning protection off with `/protect off` requires confirmation. The setting defaults to off and applies only to the current project. Running turns finish under their original policy. Check `/status` before sending new work.
+
+Protection requires Linux, user namespaces, bubblewrap with file descriptor binding and a local Codex or Claude Code CLI with a dedicated provider API key. Workspace and network access remain subject to `/mode`. Keep secrets out of the workspace and prompts. See the [setup guide and security boundaries (Chinese)](docs/credential-protection.md).
 
 ### 🔄 Provider Management
 
@@ -638,7 +643,7 @@ You can control this feature globally in `config.toml`:
 attachment_send = "on"  # default: "on"; set to "off" to block image/file send-back
 ```
 
-This switch is independent from the agent's `/mode`. It only controls `cc-connect send --image/--file`. Voice send-back uses the TTS config instead.
+This switch is independent of the agent's `/mode`. It controls `cc-connect send --image/--file` and automatic Markdown attachments for long replies. When attachments are disabled, unsupported or over the size limit, use the command in the reply to read the full text in pages. Voice replies use the TTS configuration.
 
 Examples:
 

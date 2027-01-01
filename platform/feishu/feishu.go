@@ -946,7 +946,13 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 	encryptedCleanup := strings.HasPrefix(actionVal, "cmd:") && core.IsEncryptedCleanupCommand(strings.TrimPrefix(actionVal, "cmd:"))
 	contextMaintenance := strings.HasPrefix(actionVal, "cmd:") && core.IsContextMaintenanceCommand(strings.TrimPrefix(actionVal, "cmd:"))
 	quotaCard := actionVal == "cmd:/usage refresh" || actionVal == "cmd:/usage quota" || strings.HasPrefix(actionVal, "cmd:/usage quota ")
-	boundCard := strings.HasPrefix(actionVal, "cmd:") && core.IsResultPageCommand(strings.TrimPrefix(actionVal, "cmd:"))
+	prefix, command, _ := strings.Cut(actionVal, ":")
+	protectCard := (prefix == "cmd" || prefix == "nav" || prefix == "act") && core.IsProtectionCommand(command)
+	logAction := actionVal
+	if protectCard {
+		logAction = prefix + ":/protect"
+	}
+	boundCard := protectCard || prefix == "cmd" && core.IsResultPageCommand(command)
 	if boundCard {
 		if key, _ := event.Event.Action.Value["session_key"].(string); key == "" {
 			return nil, nil
@@ -1044,7 +1050,7 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 					}
 					if refresher, ok := p.self.(core.CardRefresher); ok {
 						if err := refresher.RefreshCard(context.Background(), sessionKey, card); err != nil {
-							slog.Warn(p.tag()+": async card refresh failed", "action", actionVal, "err", err)
+							slog.Warn(p.tag()+": async card refresh failed", "action", logAction, "err", err)
 						}
 					}
 				}()
@@ -1057,10 +1063,10 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 			}
 		}
 		if strings.HasPrefix(actionVal, "act:") {
-			slog.Debug(p.tag()+": card action produced no card update", "action", actionVal)
+			slog.Debug(p.tag()+": card action produced no card update", "action", logAction)
 			return nil, nil
 		}
-		slog.Warn(p.tag()+": card nav returned nil, ignoring", "action", actionVal)
+		slog.Warn(p.tag()+": card nav returned nil, ignoring", "action", logAction)
 		return nil, nil
 	}
 
@@ -1144,7 +1150,7 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 		cmdText := strings.TrimPrefix(actionVal, "cmd:")
 		rctx := replyContext{privateChat: p.trustedPrivateChat(chatID), messageID: messageID, chatID: chatID, sessionKey: sessionKey}
 
-		slog.Info(p.tag()+": card action dispatched as command", "cmd", cmdText, "user", userID)
+		slog.Info(p.tag()+": card action dispatched as command", "cmd", strings.TrimPrefix(logAction, "cmd:"), "user", userID)
 
 		go p.dispatchCoreMessage(&core.Message{
 			SessionKey: sessionKey,

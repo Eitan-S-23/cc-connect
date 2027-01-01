@@ -57,6 +57,9 @@ func claudeBinaryFingerprint(cmd string) string {
 }
 
 func (a *Agent) dynamicReasoningEfforts() []string {
+	if a.protectionEnabled() {
+		return append([]string(nil), defaultClaudeReasoningEfforts...)
+	}
 	fp := claudeBinaryFingerprint("claude")
 	now := time.Now()
 

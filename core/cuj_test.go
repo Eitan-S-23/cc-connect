@@ -3545,3 +3545,7 @@ func TestCUJ_D1_LongAnswerWithoutAttachments(t *testing.T) {
 	env.userSends("owner", cmd+"8")
 	env.waitFor("last page", 3*time.Second, func() bool { return env.sentContains("END-OF-RESULT") })
 }
+
+func TestCUJ_P1_ProtectBeforeQueuedTurn(t *testing.T) {
+	runProtectionJourney(t)
+}

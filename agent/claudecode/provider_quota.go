@@ -8,6 +8,9 @@ import (
 func (a *Agent) ProviderQuotaCredentials(p core.ProviderConfig) (core.QuotaCredentials, bool) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
+	if a.protectionRequired != nil && a.protectionRequired() {
+		return core.QuotaCredentials{}, false
+	}
 	// Resolve the upstream, not the local thinking-rewrite proxy.
 	env := append([]string(nil), a.configEnv...)
 	if p.BaseURL != "" {

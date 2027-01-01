@@ -18,6 +18,7 @@ import (
 
 	"github.com/chenhg5/cc-connect/agent/internal/skillroots"
 	"github.com/chenhg5/cc-connect/core"
+	"github.com/chenhg5/cc-connect/internal/credentialguard"
 )
 
 func init() {
@@ -34,25 +35,26 @@ func init() {
 //   - "auto":              Claude's automatic permission classifier
 //   - "bypassPermissions": auto-approve everything (alias: yolo)
 type Agent struct {
-	relayClone       bool
-	workDir          string
-	cmd              string   // CLI binary name (default: "claude")
-	cliExtraArgs     []string // extra args parsed from cmd (e.g. ["code", "-t", "foo"])
-	configEnv        []string // env vars from [projects.agent.options.env] — persists across SetSessionEnv calls
-	cmdArgsFlag      string   // if set, claude args are passed as a single string via this flag (e.g. "-a")
-	model            string
-	reasoningEffort  string // "low" | "medium" | "high" | "max"
-	mode             string // "default" | "acceptEdits" | "plan" | "auto" | "bypassPermissions" | "dontAsk"
-	allowedTools     []string
-	disallowedTools  []string
-	maxContextTokens int // optional: passed as --max-context-tokens when > 0
-	providers        []core.ProviderConfig
-	activeIdx        int // -1 = no provider set
-	sessionEnv       []string
-	routerURL        string   // Claude Code Router URL (e.g., "http://127.0.0.1:3456")
-	routerAPIKey     string   // Claude Code Router API key (optional)
-	systemPrompt     string   // Custom system prompt to pass to Claude CLI
-	pluginDirs       []string // Plugin directories to load via --plugin-dir (repeatable)
+	protectionRequired func() bool
+	relayClone         bool
+	workDir            string
+	cmd                string   // CLI binary name (default: "claude")
+	cliExtraArgs       []string // extra args parsed from cmd (e.g. ["code", "-t", "foo"])
+	configEnv          []string // env vars from [projects.agent.options.env] — persists across SetSessionEnv calls
+	cmdArgsFlag        string   // if set, claude args are passed as a single string via this flag (e.g. "-a")
+	model              string
+	reasoningEffort    string // "low" | "medium" | "high" | "max"
+	mode               string // "default" | "acceptEdits" | "plan" | "auto" | "bypassPermissions" | "dontAsk"
+	allowedTools       []string
+	disallowedTools    []string
+	maxContextTokens   int // optional: passed as --max-context-tokens when > 0
+	providers          []core.ProviderConfig
+	activeIdx          int // -1 = no provider set
+	sessionEnv         []string
+	routerURL          string   // Claude Code Router URL (e.g., "http://127.0.0.1:3456")
+	routerAPIKey       string   // Claude Code Router API key (optional)
+	systemPrompt       string   // Custom system prompt to pass to Claude CLI
+	pluginDirs         []string // Plugin directories to load via --plugin-dir (repeatable)
 
 	appendSystemPrompt string // Custom text appended to the system prompt (keeps Claude's default)
 
@@ -409,6 +411,9 @@ func (a *Agent) AvailableModels(ctx context.Context) []core.ModelOption {
 func (a *Agent) modelAPISettings() (string, map[string]string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.protectionRequired != nil && a.protectionRequired() {
+		return "", nil
+	}
 	apiKey, baseURL := "", ""
 	headers := make(map[string]string)
 	if a.activeIdx >= 0 && a.activeIdx < len(a.providers) {
@@ -445,6 +450,9 @@ func (a *Agent) ModelCatalogKey() string {
 
 func (a *Agent) RefreshModels(ctx context.Context) ([]core.ModelOption, error) {
 	baseURL, headers := a.modelAPISettings()
+	if baseURL == "" {
+		return nil, credentialguard.ErrRuntime
+	}
 	return core.FetchModelCatalog(ctx, baseURL, headers)
 }
 
@@ -524,6 +532,10 @@ func (a *Agent) StartProviderSession(ctx context.Context, sessionID, provider st
 
 func (a *Agent) startSession(ctx context.Context, sessionID string, providerName *string) (core.AgentSession, error) {
 	a.mu.Lock()
+	if a.protectionRequired != nil && a.protectionRequired() {
+		a.mu.Unlock()
+		return nil, credentialguard.ErrRuntime
+	}
 	tools := make([]string, len(a.allowedTools))
 	copy(tools, a.allowedTools)
 	disTools := make([]string, len(a.disallowedTools))

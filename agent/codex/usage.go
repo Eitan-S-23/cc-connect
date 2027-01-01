@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/chenhg5/cc-connect/core"
+	"github.com/chenhg5/cc-connect/internal/credentialguard"
 )
 
 const codexUsageURL = "https://chatgpt.com/backend-api/wham/usage"
@@ -51,6 +52,9 @@ type codexUsageCredits struct {
 }
 
 func (a *Agent) GetUsage(ctx context.Context) (*core.UsageReport, error) {
+	if a.protectionEnabled() {
+		return nil, credentialguard.ErrRuntime
+	}
 	tokens, err := a.readOAuthTokens(os.ReadFile)
 	if err != nil {
 		return nil, err

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,11 +20,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/chenhg5/cc-connect/core"
+	"github.com/chenhg5/cc-connect/internal/credentialguard"
 )
 
 // codexSession manages a multi-turn Codex conversation.
 // First Send() uses `codex exec`, subsequent ones use `codex exec resume <threadID>`.
 type codexSession struct {
+	protection *credentialguard.Config
 	retryProgress
 	retryHistoryCapture core.RetryHistoryCaptureCache
 	workDir             string
@@ -149,12 +152,14 @@ func (cs *codexSession) Send(prompt string, messageID string, images []core.Imag
 		}
 	}()
 
-	if len(files) > 0 {
-		filePaths := core.SaveFilesToDisk(cs.workDir, messageID, files)
-		prompt = core.AppendFileRefs(prompt, filePaths)
+	var imagePaths []string
+	var err error
+	if cs.protection != nil {
+		prompt, imagePaths, err = stageProtectedInputs(cs.protection, prompt, images, files)
+	} else {
+		prompt = core.AppendFileRefs(prompt, core.SaveFilesToDisk(cs.workDir, messageID, files))
+		prompt, imagePaths, err = cs.stageImages(prompt, images)
 	}
-
-	prompt, imagePaths, err := cs.stageImages(prompt, images)
 	if err != nil {
 		return err
 	}
@@ -175,7 +180,28 @@ func (cs *codexSession) Send(prompt string, messageID string, images []core.Imag
 
 	slog.Debug("codexSession: launching", "resume", isResume, "args", core.RedactArgs(args))
 
-	cmd := exec.CommandContext(cs.ctx, bin, args...)
+	launchCtx := cs.ctx
+	var proxy *credentialguard.Process
+	if cs.protection != nil {
+		proxy, err = credentialguard.Prepare(cs.ctx, *cs.protection)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if !started {
+				proxy.Close()
+			}
+		}()
+		launchCtx = credentialguard.WithProcess(cs.ctx, proxy)
+		// The exec parser scopes -c to its subcommand. Register the route on
+		// the same side of exec (or exec resume) as model_provider.
+		offset := len(cs.cliExtraArgs) + 1
+		if isResume {
+			offset++
+		}
+		args = slices.Insert(args, offset, guardedRoute(proxy)...)
+	}
+	cmd := exec.CommandContext(launchCtx, bin, args...)
 	cmd.Dir = cs.workDir
 	prepareCmdForKill(cmd)
 	configureCmdCancel(cmd)
@@ -191,13 +217,21 @@ func (cs *codexSession) Send(prompt string, messageID string, images []core.Imag
 	cmd.WaitDelay = codexPipeDrainTimeout
 	var stderrBuf bytes.Buffer
 	cmd.Stderr = &stderrBuf
+	if cs.protection != nil {
+		cmd.Stderr = io.Discard
+	}
 
-	if err := cmd.Start(); err != nil {
+	if err := credentialguard.Start(launchCtx, cmd); err != nil {
 		return fmt.Errorf("codexSession: start: %w", err)
 	}
 	cs.addCmd(cmd)
 
-	go cs.runTurn(cmd, stdout, output, &stderrBuf)
+	go func() {
+		if proxy != nil {
+			defer proxy.Close()
+		}
+		cs.runTurn(cmd, stdout, output, &stderrBuf)
+	}()
 	started = true
 
 	return nil
@@ -425,7 +459,7 @@ func (cs *codexSession) runTurn(cmd *exec.Cmd, stdout *io.PipeReader, output *io
 	} else if err != nil && cs.ctx.Err() == nil {
 		slog.Warn("codexSession: process failed after terminal event", "pid", cmd.Process.Pid, "error", err)
 	}
-	if tid := cs.CurrentSessionID(); tid != "" {
+	if tid := cs.CurrentSessionID(); cs.protection == nil && tid != "" {
 		patchSessionSource(tid, getenvFromList(cs.extraEnv, "CODEX_HOME"))
 	}
 }
@@ -979,6 +1013,9 @@ func (cs *codexSession) CachedTurnSettings() (string, string) {
 }
 
 func (cs *codexSession) runtimeConfig() (string, string) {
+	if cs.protection != nil {
+		return cs.model, cs.effort
+	}
 	cs.runtimeCfgMu.Lock()
 	defer cs.runtimeCfgMu.Unlock()
 
@@ -1006,6 +1043,9 @@ func (cs *codexSession) runtimeConfig() (string, string) {
 }
 
 func (cs *codexSession) refreshContextUsageFromRollout() {
+	if cs.protection != nil {
+		return
+	}
 	sessionID := strings.TrimSpace(cs.CurrentSessionID())
 	if sessionID == "" {
 		return

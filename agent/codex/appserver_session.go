@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/chenhg5/cc-connect/core"
+	"github.com/chenhg5/cc-connect/internal/credentialguard"
 )
 
 type rpcResponseEnvelope struct {
@@ -298,8 +299,10 @@ func newAppServerSession(ctx context.Context, cliBin string, cliExtraArgs []stri
 		_ = s.Close()
 		return nil, err
 	}
-	if err := s.refreshUsage(context.Background()); err != nil {
-		slog.Debug("codex app-server: initial rate limit fetch failed", "error", err)
+	if credentialguard.FromContext(s.ctx) == nil {
+		if err := s.refreshUsage(context.Background()); err != nil {
+			slog.Debug("codex app-server: initial rate limit fetch failed", "error", err)
+		}
 	}
 
 	return s, nil
@@ -374,7 +377,7 @@ func (s *appServerSession) connect() error {
 	if err != nil {
 		return fmt.Errorf("codex app-server stderr pipe: %w", err)
 	}
-	if err := cmd.Start(); err != nil {
+	if err := credentialguard.Start(s.ctx, cmd); err != nil {
 		return fmt.Errorf("codex app-server start: %w", err)
 	}
 
@@ -617,12 +620,7 @@ func (s *appServerSession) Send(prompt string, messageID string, images []core.I
 		return fmt.Errorf("context compression in progress")
 	}
 
-	if len(files) > 0 {
-		filePaths := core.SaveFilesToDisk(s.workDir, messageID, files)
-		prompt = core.AppendFileRefs(prompt, filePaths)
-	}
-
-	prompt, imagePaths, err := s.stageImages(prompt, images)
+	prompt, imagePaths, err := s.stageInputs(prompt, messageID, images, files)
 	if err != nil {
 		return err
 	}
@@ -1193,6 +1191,9 @@ func (s *appServerSession) GetReasoningEffort() string {
 }
 
 func (s *appServerSession) GetUsage(ctx context.Context) (*core.UsageReport, error) {
+	if credentialguard.FromContext(s.ctx) != nil {
+		return nil, credentialguard.ErrRuntime
+	}
 	if err := s.refreshUsage(ctx); err != nil {
 		if cached := s.cachedUsage(); cached != nil {
 			return cached, nil
@@ -1224,6 +1225,9 @@ func (s *appServerSession) Alive() bool {
 }
 
 func (s *appServerSession) Close() error {
+	if p := credentialguard.FromContext(s.ctx); p != nil {
+		p.Close()
+	}
 	s.alive.Store(false)
 	s.cancel()
 
@@ -1324,7 +1328,9 @@ func (s *appServerSession) stderrLoop(r io.Reader) {
 		if line == "" {
 			continue
 		}
-		slog.Debug("codex app-server stderr", "line", line)
+		if credentialguard.FromContext(s.ctx) == nil {
+			slog.Debug("codex app-server stderr", "line", line)
+		}
 	}
 	if err := scanner.Err(); err != nil && s.ctx.Err() == nil {
 		slog.Debug("codex app-server stderr read failed", "error", err)
@@ -1348,6 +1354,9 @@ func (s *appServerSession) waitLoop() {
 		}
 	}
 	err := cmd.Wait()
+	if p := credentialguard.FromContext(s.ctx); p != nil {
+		p.Close()
+	}
 	if err == nil {
 		err = io.EOF
 	}
