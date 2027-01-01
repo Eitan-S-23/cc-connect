@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 const handoffSourceKey = "test:a-chat:admin"
@@ -140,11 +142,47 @@ func (p *handoffCardPlatform) SendCard(ctx context.Context, rctx any, card *Card
 	if p.fail {
 		return errors.New("delivery unavailable")
 	}
+	// Peer-pairing notices are setup traffic, not handoff invitations.
+	if !isTestHandoffInvitationCard(card) {
+		return nil
+	}
 	p.cards = append(p.cards, card)
 	if c, ok := rctx.(liveTestContext); ok {
 		p.cardKeys = append(p.cardKeys, c.key)
 	}
 	return nil
+}
+
+func isTestHandoffInvitationCard(card *Card) bool {
+	if card == nil {
+		return false
+	}
+	for _, element := range card.Elements {
+		if actions, ok := element.(CardActions); ok {
+			for _, button := range actions.Buttons {
+				if strings.HasPrefix(button.Value, "cmd:/handoff accept ") {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func TestHandoffCardCaptureIgnoresPeerSetup(t *testing.T) {
+	p := &handoffCardPlatform{liveTestPlatform: &liveTestPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}}}
+	peer := NewCard().Title("Peer pairing", "blue").ButtonsEqual(DefaultBtn("Review", "cmd:/relay manage peers")).Build()
+	invite := NewCard().Title("Handoff", "blue").ButtonsEqual(DefaultBtn("Accept", "cmd:/handoff accept invitation token")).Build()
+	peerContext := liveTestContext{"test:peer-chat:admin", true}
+	require.NoError(t, p.SendCard(context.Background(), peerContext, peer))
+	require.Empty(t, p.inviteCards())
+	require.Empty(t, p.inviteKeys())
+	require.NoError(t, p.SendCard(context.Background(), liveTestContext{handoffTargetKey, true}, invite))
+	require.NoError(t, p.SendCard(context.Background(), peerContext, peer), "late setup notices cannot affect invitation counts")
+	require.Equal(t, []*Card{invite}, p.inviteCards())
+	require.Equal(t, []string{handoffTargetKey}, p.inviteKeys())
+	p.fail = true
+	require.ErrorContains(t, p.SendCard(context.Background(), peerContext, peer), "delivery unavailable", "filtering must preserve transport failure behavior")
 }
 
 func (p *handoffCardPlatform) ReplyCard(ctx context.Context, rctx any, card *Card) error {

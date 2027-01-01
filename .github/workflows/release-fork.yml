@@ -145,7 +145,7 @@ jobs:
         run: bash .github/ci-command.sh handoff-focused go test -json -race -tags 'goolm,no_web' -count=1 -timeout 3m ./core ./internal/relaypeer -run 'TestRemoteHandoff|TestHandoff|TestSessionHandoff|TestSessionQueueSaveCaption|TestCUJ_Handoff'
 
       - name: Repeat remote handoff platform initialization under the race detector
-        run: bash .github/ci-command.sh handoff-fixture-focused go test -json -race -tags 'goolm,no_web' -count=20 -timeout 3m ./core -run '^TestRemoteHandoffFixturePlatformInitialization$'
+        run: bash .github/ci-command.sh handoff-fixture-focused go test -json -race -tags 'goolm,no_web' -count=20 -timeout 3m ./core -run 'TestRemoteHandoffFixturePlatformInitialization|TestHandoffCardCaptureIgnoresPeerSetup'
 
       - name: Prove native queue creation and selected approval notifications
         run: |

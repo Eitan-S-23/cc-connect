@@ -10,6 +10,10 @@ replace Engine.platforms after peer readers start. Guard that initialization
 boundary, assert the registered/ready adapter identity, and restore the old pairing
 order in the regression overlay to prove failure before and success after. Keep
 the full handoff race gate; do not add sleeps or change production routing locks.
+The handoff test transport captures only cards with the native handoff-accept
+action. Early or late peer-pairing notices must not affect invitation counts or
+recipient assertions. Keep send hooks and transport failures unchanged, and
+restore the unfiltered capture in an overlay to prove the regression.
 
 - CUJ: register B inbox, enable globally in A, bind B, dispatch, observe target
   progress/tool output, finish, verify A result and B conversation continuity.
