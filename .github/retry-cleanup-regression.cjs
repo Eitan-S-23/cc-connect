@@ -26,6 +26,8 @@ const cases = [
   { name: 'free-disk-space', source: 'core/retry_history_space.go', from: 'available < uint64(pending)*3+retryHistoryDiskReserveBytes', to: 'false', pkg: './core', test: '^TestRetryHistoryDiskSpaceReservesBackupReplacementAndRollback$' },
   { name: 'invalid-free-space-counts', source: 'core/retry_history_space.go', from: 'if blocks < 0 || blockSize <= 0 || uint64(blocks) > ^uint64(0)/uint64(blockSize) {', to: 'if false {', pkg: './core', test: '^TestRetryHistoryDiskSpaceRejectsInvalidOrOverflowedBlockCounts$' },
   { name: 'committed-receipt-settlement', source: 'core/retry_history_pending.go', from: 'if status != "committed" {', to: 'if true {', pkg: './core', test: '^TestRetryHistoryMaintenanceSettlementFailureHoldsQueues$' },
+  { name: 'local-history-settlement', source: 'core/retry_history.go', from: 'localChanges, settleErr = settleRetryCleanupReceipt(session, sm, pendingID)', to: 'settleErr = removeRetryCleanupReceipt(session, sm, pendingID)', pkg: './core', test: '^TestRetryHistoryLocalSyncCommittedMaintenance$' },
+  { name: 'local-original-input-protection', source: 'core/retry_history_local.go', from: 'if cp.KeepRequest {', to: 'if false {', pkg: './core', test: '^TestRetryHistoryLocalSyncCandidateRejectsUnsafeReferences/original$' },
 ];
 const requested = process.argv.slice(2);
 if (requested.some(name => !cases.some(item => item.name === name))) throw new Error('Unknown regression');

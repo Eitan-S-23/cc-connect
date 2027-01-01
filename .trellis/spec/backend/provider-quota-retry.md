@@ -87,3 +87,42 @@ Windows overlay regressions prove behavioral failures without altering source.
 Cleanup notices distinguish native-success verification, per-thread backup quota,
 actual disk space and maintenance-receipt failures. Existing retired/untracked
 chains are never recreated retroactively by searching logs or retry keywords.
+
+## Local History Synchronization
+
+Ordinary same-thread continuation sends only the current input and resumes native
+history. The bridge's local History is separate: /history prefers it, token
+estimates use it, and recovery/handoff exporters may use it as a fallback. Native
+cleanup alone must not be described as synchronizing these local records.
+
+While retry cleanup is enabled, record optional stable local input IDs before
+dispatch, including FIFO/drain and automatic retries. Bind their exact content
+digests and the matching terminal assistant record to the immutable checkpoint.
+Neither IDs nor provenance enter model prompts. Legacy History without IDs and
+legacy checkpoints without local references remain readable and protected.
+
+An adapter returns local edits only for records actually changed by committed
+native cleanup, never mirrors, refused projections or rolled-back replacements.
+Remove only the referenced automatic local input. Shorten/remove an assistant
+failure only when its exact local content digest matches the changed native text.
+Keep original requests, every successful-turn record, identical manual input,
+useful partial work, compacted/recovered envelopes and unknown entries. Ambiguous
+IDs, conflicting references, wrong chains and changed content fail closed.
+
+Persist the adapter-authorized edits in the committed maintenance receipt, then
+apply them and remove that receipt in one existing session-store transaction.
+Failed local persistence retains the committed receipt and restores prior History
+without dropping concurrent appended background output. Pause automatic work on
+actual receipt I/O failure; synchronization never changes counts or resumes work.
+The scoped/admin/idle `/queue cleanup settle <id>` action retries local metadata
+only and does not invoke an agent or native cleaner. Repeated clicks are harmless.
+Report native cleanup and local synchronization outcomes separately. Forgetting a
+receipt still discards metadata only, with no history or backup changes.
+
+Required coverage includes exact preservation, persistence/reload, missing and
+already-applied edits, concurrent append rollback, failed commit then metadata-only
+settlement, wrong scope/actor/selection, both native adapters and rendered Feishu
+callbacks. A real Engine journey must show failures followed by success, cleaned
+/history, preserved accounting/native identity and a subsequent prompt containing
+only the new input. Already-cleaned historical chains without local references
+are not retrospectively guessed or claimed repaired by this mechanism.

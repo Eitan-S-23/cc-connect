@@ -564,6 +564,7 @@ type Event struct {
 
 // HistoryEntry is one turn in a conversation.
 type HistoryEntry struct {
+	ID        string    `json:"id,omitempty"`        // exact local record identity, never part of a prompt
 	Compacted bool      `json:"compacted,omitempty"` // native compaction or a bounded recovery excerpt
 	Role      string    `json:"role"`                // "user", "assistant", or recovered "context"
 	Content   string    `json:"content"`

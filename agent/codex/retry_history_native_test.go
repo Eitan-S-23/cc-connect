@@ -156,6 +156,7 @@ func TestRetryHistoryNativeCodexResumesShortenedInputsWithoutWorkPrompt(t *testi
 			t.Fatal("real native checkpoint", err)
 		}
 		cp.ChainID, cp.AttemptID = "native-smoke-chain", fmt.Sprintf("native-attempt-%d", i)
+		cp.LocalInputID, cp.LocalInputDigest = fmt.Sprintf("native-local-input-%d", i), core.RecoveryContextDigest("\u4f60\u597d")
 		cp.KeepRequest = i == 0
 		if i < 3 {
 			failedTurn.Store(1)
@@ -194,6 +195,14 @@ func TestRetryHistoryNativeCodexResumesShortenedInputsWithoutWorkPrompt(t *testi
 	result, err := a.CleanRetryHistory(ctx, id, request)
 	if err != nil || result.Requests != 2 || result.Bytes != 10 {
 		t.Fatal("real emitted native history was not cleaned", result, err)
+	}
+	if len(result.LocalHistoryEdits) != 2 {
+		t.Fatal("real native cleanup did not authorize the two exact local automatic inputs", result.LocalHistoryEdits)
+	}
+	for i, edit := range result.LocalHistoryEdits {
+		if edit.EntryID != fmt.Sprintf("native-local-input-%d", i+1) || edit.AttemptID != fmt.Sprintf("native-attempt-%d", i+1) || edit.Role != "user" || edit.Content != "" || edit.BeforeDigest != core.RecoveryContextDigest("\u4f60\u597d") {
+			t.Fatal("real native cleanup authorized an original, successful or unrelated local record", edit)
+		}
 	}
 	after, err := os.ReadFile(name)
 	if err != nil {

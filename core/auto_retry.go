@@ -368,7 +368,7 @@ func (e *Engine) dispatchAutoRetry(r *autoRetryRun, state *interactiveState, ses
 	r.attempts++
 	r.mu.Unlock()
 	prompt := e.i18n.T(MsgAutoRetryPrompt)
-	session.AddHistory("user", prompt)
+	localHistory := e.addRetryHistoryInput(session, prompt)
 	sessions.Save()
 	if len(turns) > 0 {
 		if err := turns[0].dispatch(); err != nil {
@@ -379,7 +379,7 @@ func (e *Engine) dispatchAutoRetry(r *autoRetryRun, state *interactiveState, ses
 	go func() {
 		prepared, err := e.recoveryPrompt(state.agent, session, sessions, prompt, as)
 		if err == nil {
-			e.captureRetryHistory(state, as, prepared, false)
+			e.captureRetryHistory(state, as, prepared, false, localHistory)
 			err = as.Send(prepared, "", nil, nil)
 		}
 		next <- err

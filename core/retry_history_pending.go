@@ -20,6 +20,7 @@ type RetryCleanupReceipt struct {
 	Backup                                                       string
 	Attempts                                                     int
 	Updated                                                      time.Time
+	LocalHistoryEdits                                            []RetryHistoryLocalEdit `json:"local_history_edits,omitempty"`
 }
 
 func cloneRetryHistoryRequest(request RetryHistoryRequest) RetryHistoryRequest {
@@ -35,6 +36,7 @@ func cloneRetryCleanupReceipts(receipts []RetryCleanupReceipt) []RetryCleanupRec
 	receipts = slices.Clone(receipts)
 	for i := range receipts {
 		receipts[i].Request = cloneRetryHistoryRequest(receipts[i].Request)
+		receipts[i].LocalHistoryEdits = slices.Clone(receipts[i].LocalHistoryEdits)
 	}
 	return receipts
 }
@@ -52,7 +54,7 @@ func (e *Engine) retryCleanupBudget() int64 {
 	return e.projectState.RetryCleanupBackupLimit()
 }
 
-func (e *Engine) saveRetryCleanupReceipt(session *Session, sm *SessionManager, agent Agent, source, actor, id, status string, request RetryHistoryRequest, reason MsgKey, backup string) error {
+func (e *Engine) saveRetryCleanupReceipt(session *Session, sm *SessionManager, agent Agent, source, actor, id, status string, request RetryHistoryRequest, reason MsgKey, backup string, results ...RetryHistoryResult) error {
 	work := e.commandWorkDir(agent, &Message{SessionKey: source})
 	session.mu.Lock()
 	previous := cloneRetryCleanupReceipts(session.RetryCleanupReceipts)
@@ -74,6 +76,9 @@ func (e *Engine) saveRetryCleanupReceipt(session *Session, sm *SessionManager, a
 		return ErrSessionResumeUnsafe
 	}
 	receipt.Request, receipt.Status, receipt.Reason, receipt.Backup = cloneRetryHistoryRequest(request), status, reason, backup
+	if status == "committed" && len(results) == 1 {
+		receipt.LocalHistoryEdits = slices.Clone(results[0].LocalHistoryEdits)
+	}
 	receipt.Updated = time.Now()
 	if status == "running" {
 		receipt.Attempts++
@@ -165,9 +170,15 @@ func (e *Engine) retryCleanupMaintenanceCard(p Platform, msg *Message, args []st
 		card := NewCard().Title(e.i18n.T(MsgRetryCleanupTitle), "blue").Note(e.i18n.T(MsgRetryCleanupPendingHelp))
 		for _, receipt := range receipts {
 			card.Markdown(e.i18n.Tf(MsgRetryCleanupReceiptInfo, receipt.ID, receipt.Thread, receipt.Attempts, e.i18n.T(receipt.Reason)))
+			matching := receipt.Thread == session.GetAgentSessionID() && receipt.Agent == agent.Name() && receipt.WorkDir == work && receipt.Provider == provider
 			if receipt.Status == "committed" {
 				card.Note(e.i18n.T(MsgRetryCleanupReceiptCommitted))
-			} else if receipt.Thread == session.GetAgentSessionID() && receipt.Agent == agent.Name() && receipt.WorkDir == work && receipt.Provider == provider {
+				if matching {
+					card.Buttons(DefaultBtn(e.i18n.T(MsgRetryCleanupLocalSync), "cmd:/queue cleanup settle "+receipt.ID))
+				} else {
+					card.Note(e.i18n.T(MsgRetryCleanupReceiptStale))
+				}
+			} else if matching {
 				card.Buttons(DefaultBtn(e.i18n.T(MsgRetryCleanupRetry), "cmd:/queue cleanup retry "+receipt.ID))
 			} else {
 				card.Note(e.i18n.T(MsgRetryCleanupReceiptStale))
@@ -204,6 +215,18 @@ func (e *Engine) retryCleanupMaintenanceCard(p Platform, msg *Message, args []st
 			return e.simpleCard(e.i18n.T(MsgRetryCleanupTitle), "red", e.i18n.T(MsgRetryCleanupReceiptSaveFailed))
 		}
 		return e.simpleCard(e.i18n.T(MsgRetryCleanupTitle), "green", e.i18n.T(MsgRetryCleanupForgotten))
+	}
+	if args[0] == "settle" {
+		defer session.Unlock(gen)
+		if receipt.Status != "committed" || receipt.Thread != session.GetAgentSessionID() || receipt.Agent != agent.Name() || receipt.WorkDir != work || receipt.Provider != provider || sm.ActiveSessionID(msg.SessionKey) != session.ID {
+			return e.simpleCard(e.i18n.T(MsgRetryCleanupTitle), "grey", e.i18n.T(MsgRetryCleanupUnsafe))
+		}
+		changes, err := settleRetryCleanupReceipt(session, sm, receipt.ID)
+		if err != nil {
+			slog.Warn("synchronize retained local retry history", "project", e.name, "thread", receipt.Thread, "error", err)
+			return e.simpleCard(e.i18n.T(MsgRetryCleanupTitle), "red", e.i18n.T(MsgRetryCleanupLocalSyncFailed))
+		}
+		return e.simpleCard(e.i18n.T(MsgRetryCleanupTitle), "green", e.i18n.Tf(MsgRetryCleanupLocalSynced, changes))
 	}
 	if args[0] != "retry" || receipt.Status == "committed" || receipt.Thread != session.GetAgentSessionID() || receipt.Agent != agent.Name() || receipt.WorkDir != work || receipt.Provider != provider ||
 		!e.retryCleanupEnabled() || session.historyBlocked() || e.ctx.Err() != nil || sm.ActiveSessionID(msg.SessionKey) != session.ID {

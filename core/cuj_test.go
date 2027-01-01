@@ -62,6 +62,10 @@ func TestCUJ_Retry3_RefusedMaintenanceSurvivesReloadAndRetriesWithoutWork(t *tes
 	runRetryPendingMaintenanceJourney(t)
 }
 
+func TestCUJ_Retry4_LocalHistorySyncFailureSuccessAndNextPrompt(t *testing.T) {
+	runRetryLocalHistorySyncJourney(t)
+}
+
 func TestCUJ_Handoff1_QueuedRecipientMessage(t *testing.T) {
 	runHandoffQueuedRecipientJourney(t)
 }

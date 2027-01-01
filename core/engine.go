@@ -4336,11 +4336,12 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 
 	turnStart := time.Now()
 
+	var localHistory retryHistoryLocalInput
 	if msg.relayFollowup == nil {
 		e.i18n.DetectAndSet(msg.Content)
 		// Persist user input before startup. Automatic results are recorded
 		// only once their current task state has been checked at dispatch.
-		session.AddHistory("user", msg.Content)
+		localHistory = e.addRetryHistoryInput(session, msg.Content)
 		sessions.Save()
 	}
 
@@ -4519,7 +4520,7 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 		}
 		prompt, err := e.recoveryPrompt(agent, session, sessions, promptContent, as)
 		if err == nil {
-			e.captureRetryHistory(state, as, prompt, len(msg.Images)+len(msg.Files) > 0)
+			e.captureRetryHistory(state, as, prompt, len(msg.Images)+len(msg.Files) > 0, localHistory)
 			err = as.Send(prompt, msg.MessageID, msg.Images, msg.Files)
 		}
 		sendDone <- err
@@ -6938,7 +6939,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			//   3. trailing marker with empty strip result   → fully silent
 			// History records the ORIGINAL baseResponse so the agent retains context of its own
 			// decision; only the outbound platform text gets rewritten/suppressed.
-			session.AddHistory("assistant", baseResponse)
+			e.addRetryHistoryResult(state, session, baseResponse)
 			sessions.Save()
 
 			isSilent := isSilentReply(baseResponse)
@@ -7331,6 +7332,8 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 					}
 				}
 
+				localHistory := e.addRetryHistoryInput(session, queued.content)
+				sessions.Save()
 				queuedPrompt := e.buildSenderPrompt(queued.content, queued.userID, queued.userName, queued.msgPlatform, queued.msgSessionKey, queued.channelKey)
 
 				state.mu.Lock()
@@ -7345,7 +7348,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 					}
 					prompt, err := e.recoveryPrompt(replyAgent, session, sessions, queuedPrompt, as)
 					if err == nil {
-						e.captureRetryHistory(state, as, prompt, len(queued.images)+len(queued.files) > 0)
+						e.captureRetryHistory(state, as, prompt, len(queued.images)+len(queued.files) > 0, localHistory)
 						err = as.Send(prompt, queued.messageID, queued.images, queued.files)
 					}
 					nextSend <- err
@@ -7423,11 +7426,6 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 					}
 					e.send(queued.platform, queued.replyCtx, replyContent)
 				}
-
-				session.AddHistory("user", queued.content)
-				// Persist queued user message immediately (mirror of the
-				// initial AddHistory("user",...) save above).
-				sessions.Save()
 
 				if idleTimer != nil {
 					if !idleTimer.Stop() {
@@ -7770,7 +7768,8 @@ func (e *Engine) drainPendingMessages(state *interactiveState, session *Session,
 
 		drainEvents(as.Events())
 
-		session.AddHistory("user", queued.content)
+		localHistory := e.addRetryHistoryInput(session, queued.content)
+		sessions.Save()
 
 		sendDone := make(chan error, 1)
 		go func() {
@@ -7780,7 +7779,7 @@ func (e *Engine) drainPendingMessages(state *interactiveState, session *Session,
 			}
 			prepared, err := e.recoveryPrompt(state.agent, session, sessions, prompt, as)
 			if err == nil {
-				e.captureRetryHistory(state, as, prepared, len(queued.images)+len(queued.files) > 0)
+				e.captureRetryHistory(state, as, prepared, len(queued.images)+len(queued.files) > 0, localHistory)
 				err = as.Send(prepared, queued.messageID, queued.images, queued.files)
 			}
 			sendDone <- err

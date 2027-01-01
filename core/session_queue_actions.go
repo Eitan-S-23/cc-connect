@@ -68,7 +68,7 @@ func (e *Engine) cmdQueue(p Platform, msg *Message, args []string) {
 		if args[0] == "settings" && len(settings) > 0 {
 			settings = []string{"invalid"}
 		}
-		if len(settings) > 0 && (settings[0] == "pending" || settings[0] == "retry" || settings[0] == "forget" || settings[0] == "forget-confirm") {
+		if len(settings) > 0 && (settings[0] == "pending" || settings[0] == "retry" || settings[0] == "settle" || settings[0] == "forget" || settings[0] == "forget-confirm") {
 			e.replyWithCard(p, msg.ReplyCtx, e.retryCleanupMaintenanceCard(p, msg, settings, agent, sm, key))
 			return
 		}

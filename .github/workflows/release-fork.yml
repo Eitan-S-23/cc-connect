@@ -185,7 +185,7 @@ jobs:
       - name: Prove live retry evidence, short inputs, empty history and backup bounds
         run: bash .github/ci-command.sh retry-evidence-regressions node .github/retry-evidence-regression.cjs
 
-      - name: Prove same-turn input, isolated backups and durable cleanup-only retry
+      - name: Prove same-turn input, isolated backups and local history settlement
         run: bash .github/ci-command.sh retry-cleanup-regressions node .github/retry-cleanup-regression.cjs
 
       - name: Verify scoped maintenance commands and rendered Feishu callbacks

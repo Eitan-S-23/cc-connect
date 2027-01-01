@@ -21,6 +21,7 @@ type contextHistoryCandidate struct {
 	retryBudget     int64
 	retryEdits      map[[2]string]contextProjectionEdit
 	retryUnmirrored bool
+	retryLocalEdits []core.RetryHistoryLocalEdit
 }
 
 type contextFailureFacts struct {

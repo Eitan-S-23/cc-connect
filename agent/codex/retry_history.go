@@ -66,15 +66,21 @@ func (a *Agent) CleanRetryHistory(ctx context.Context, id string, request core.R
 			return core.RetryHistoryResult{}, core.ErrSessionResumeUnsafe
 		}
 	}
+	var localEdits []core.RetryHistoryLocalEdit
 	build := func(ctx context.Context, data []byte, id string) (contextHistoryCandidate, error) {
-		return buildCodexRetryCleanup(ctx, data, id, request)
+		candidate, err := buildCodexRetryCleanup(ctx, data, id, request)
+		localEdits = append([]core.RetryHistoryLocalEdit(nil), candidate.retryLocalEdits...)
+		return candidate, err
 	}
 	plan, err := analyzeCodexContextWithBuilder(ctx, home, id, build)
 	if err != nil {
 		return core.RetryHistoryResult{}, err
 	}
 	result, err := cleanCodexContextWithBuilder(ctx, home, id, plan.Revision, build, nil)
-	return core.RetryHistoryResult{Requests: result.RetryRequests, Failures: result.FailureRecords, Bytes: result.TextBytesBefore - result.TextBytesAfter, BackupPath: result.BackupPath}, err
+	if err != nil {
+		localEdits = nil
+	}
+	return core.RetryHistoryResult{Requests: result.RetryRequests, Failures: result.FailureRecords, Bytes: result.TextBytesBefore - result.TextBytesAfter, BackupPath: result.BackupPath, LocalHistoryEdits: localEdits}, err
 }
 
 type retryCodexRow struct {
@@ -346,6 +352,9 @@ func buildCodexRetryCleanup(ctx context.Context, original []byte, id string, req
 							result.plan.FailureRecords++
 						}
 						changedNative[role+":"+core.RecoveryContextDigest(text)]++
+						if localEdit, ok := cp.LocalHistoryEdit(role, text, value); ok {
+							result.retryLocalEdits = append(result.retryLocalEdits, localEdit)
+						}
 					} else {
 						if itemID == "" || cleanupJSONString(p["turn_id"]) != facts.turn {
 							return result, fmt.Errorf("native retry mirror has no exact identity")

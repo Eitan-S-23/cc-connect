@@ -126,7 +126,7 @@ jobs:
         env:
           HOME: ${{ github.workspace }}\.cache\profile
         run: .github/windows-ci-command.ps1 retry-evidence-regressions node .github/retry-evidence-regression.cjs
-      - name: Prove Windows same-turn input and isolated backup regressions
+      - name: Prove Windows same-turn input, isolated backups and local history settlement
         timeout-minutes: 10
         env:
           HOME: ${{ github.workspace }}\.cache\profile

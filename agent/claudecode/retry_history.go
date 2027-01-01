@@ -177,6 +177,11 @@ func replaceClaudeRetryHistory(ctx context.Context, root *os.Root, name string, 
 }
 
 func cleanClaudeRetryHistory(ctx context.Context, config, work, id string, request core.RetryHistoryRequest, afterReplace func() error) (result core.RetryHistoryResult, err error) {
+	defer func() {
+		if err != nil {
+			result.LocalHistoryEdits = nil
+		}
+	}()
 	root, err := openClaudeRetryRoot(config, work, id)
 	if err != nil {
 		return result, err
@@ -448,6 +453,9 @@ func buildClaudeRetryCleanup(ctx context.Context, original []byte, id string, re
 				result.Failures++
 			} else {
 				result.Requests++
+			}
+			if localEdit, ok := cp.LocalHistoryEdit(kind, text, value); ok {
+				result.LocalHistoryEdits = append(result.LocalHistoryEdits, localEdit)
 			}
 			result.Bytes += len(text) - len(value)
 		}

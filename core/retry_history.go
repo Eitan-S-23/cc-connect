@@ -14,16 +14,20 @@ import (
 // A checkpoint pins an exact native prefix, not a substring search in history.
 // The first request is retained even if that attempt failed.
 type RetryHistoryCheckpoint struct {
-	ThreadID     string `json:"thread_id"`
-	Offset       int64  `json:"offset"`
-	PrefixDigest string `json:"prefix_digest"`
-	PromptDigest string `json:"prompt_digest"`
-	StoreDigest  string `json:"store_digest"`
-	KeepRequest  bool   `json:"keep_request,omitempty"`
-	ChainID      string `json:"chain_id,omitempty"`
-	AttemptID    string `json:"attempt_id,omitempty"`
-	FailureKind  string `json:"failure_kind,omitempty"`
-	Succeeded    bool   `json:"succeeded,omitempty"`
+	ThreadID          string `json:"thread_id"`
+	Offset            int64  `json:"offset"`
+	PrefixDigest      string `json:"prefix_digest"`
+	PromptDigest      string `json:"prompt_digest"`
+	StoreDigest       string `json:"store_digest"`
+	KeepRequest       bool   `json:"keep_request,omitempty"`
+	ChainID           string `json:"chain_id,omitempty"`
+	AttemptID         string `json:"attempt_id,omitempty"`
+	FailureKind       string `json:"failure_kind,omitempty"`
+	Succeeded         bool   `json:"succeeded,omitempty"`
+	LocalInputID      string `json:"local_input_id,omitempty"`
+	LocalInputDigest  string `json:"local_input_digest,omitempty"`
+	LocalResultID     string `json:"local_result_id,omitempty"`
+	LocalResultDigest string `json:"local_result_digest,omitempty"`
 }
 
 type RetryHistoryRequest struct {
@@ -52,6 +56,7 @@ func (r RetryHistoryRequest) SuccessEnd(size int64) int64 {
 type RetryHistoryResult struct {
 	Requests, Failures, Bytes int
 	BackupPath                string
+	LocalHistoryEdits         []RetryHistoryLocalEdit `json:"local_history_edits,omitempty"`
 }
 
 type RetryHistoryCheckpointProvider interface {
@@ -151,7 +156,7 @@ func (e *Engine) beginRetryHistory(state *interactiveState, msg *Message) {
 	state.retryHistory = run
 }
 
-func (e *Engine) captureRetryHistory(state *interactiveState, as AgentSession, prompt string, media bool) {
+func (e *Engine) captureRetryHistory(state *interactiveState, as AgentSession, prompt string, media bool, local ...retryHistoryLocalInput) {
 	state.mu.Lock()
 	run := state.retryHistory
 	state.mu.Unlock()
@@ -172,6 +177,9 @@ func (e *Engine) captureRetryHistory(state *interactiveState, as AgentSession, p
 	if err == nil && cp.ThreadID != "" && cp.Offset >= 0 {
 		cp.KeepRequest, run.keepNext = run.keepNext, false
 		cp.ChainID, cp.AttemptID = run.chainID, queueToken()
+		if len(local) == 1 {
+			cp.LocalInputID, cp.LocalInputDigest = local[0].id, local[0].digest
+		}
 		run.current = &cp
 	}
 }
@@ -292,19 +300,23 @@ func (e *Engine) completeRetryHistory(state *interactiveState, session *Session,
 		slog.Warn("retry history cleanup refused", "project", e.name, "thread", id, "error", e.contextMaintenanceError(agent, err))
 		e.retryCleanupFailure(state, p, rc, session, sm, agent, source, actor, pendingID, request, err, result.BackupPath)
 	} else {
-		settleErr := e.saveRetryCleanupReceipt(session, sm, agent, source, actor, pendingID, "committed", request, MsgRetryCleanupReceiptCommitted, result.BackupPath)
+		settleErr := e.saveRetryCleanupReceipt(session, sm, agent, source, actor, pendingID, "committed", request, MsgRetryCleanupReceiptCommitted, result.BackupPath, result)
+		localChanges := 0
 		if settleErr == nil {
-			settleErr = removeRetryCleanupReceipt(session, sm, pendingID)
+			localChanges, settleErr = settleRetryCleanupReceipt(session, sm, pendingID)
 		}
 		if settleErr != nil {
 			e.holdRetryCleanup(state, session)
 			slog.Error("settle retry cleanup receipt", "project", e.name, "thread", id, "error", settleErr)
-			e.send(p, rc, e.i18n.T(MsgRetryCleanupReceiptSaveFailed))
+			e.send(p, rc, e.i18n.T(MsgRetryCleanupLocalSyncFailed))
 		}
 		if result.Requests+result.Failures > 0 {
 			e.send(p, rc, e.i18n.Tf(MsgRetryCleanupDone, result.Requests, result.Failures, result.Bytes, id, result.BackupPath))
 		} else {
 			e.send(p, rc, e.i18n.T(MsgRetryCleanupNoChanges))
+		}
+		if settleErr == nil && localChanges > 0 {
+			e.send(p, rc, e.i18n.Tf(MsgRetryCleanupLocalSynced, localChanges))
 		}
 	}
 	// Restore only the exact selected thread, keeping the originating chat and
