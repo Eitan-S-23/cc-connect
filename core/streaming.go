@@ -573,3 +573,33 @@ func (sp *streamPreview) needsDoneReaction() bool {
 	defer sp.mu.Unlock()
 	return sp.previewMsgID != nil && sp.lastSentViaUpdate
 }
+
+// A relay preview edit is itself a delivery. Return transport errors to the
+// journal instead of silently creating a second message after a timeout.
+func (sp *streamPreview) relayUpdate(body, footer string) func(context.Context) error {
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	sp.cancelTimerLocked()
+	sp.degraded = true
+	handle := sp.previewMsgID
+	sp.previewMsgID = nil
+	updater, ok := sp.platform.(MessageUpdater)
+	if !ok || handle == nil {
+		return nil
+	}
+	if cleaner, ok := sp.platform.(PreviewCleaner); ok {
+		pref, keep := sp.platform.(PreviewFinishPreference)
+		if !keep || !pref.KeepPreviewOnFinish() {
+			_ = cleaner.DeletePreviewMessage(sp.ctx, handle)
+			return nil
+		}
+	}
+	return func(ctx context.Context) error {
+		if footer != "" {
+			if u, ok := sp.platform.(StatusFooterUpdater); ok {
+				return u.UpdateMessageWithStatusFooter(ctx, handle, body, footer)
+			}
+		}
+		return updater.UpdateMessage(ctx, handle, appendReplyFooter(body, footer))
+	}
+}

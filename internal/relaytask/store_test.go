@@ -123,7 +123,7 @@ func TestStoppedWorkerDoesNotReplayPendingNotification(t *testing.T) {
 		{"prior release", "pending", "suppressed", true, true},
 		{"confirmed", "delivered", "delivered", true, false},
 		{"send failed", "failed", "failed", true, false},
-		{"lost receipt", "pending", "failed", false, false},
+		{"lost receipt", "pending", "paused", false, false},
 	}
 	var ids []string
 	for i, row := range rows {

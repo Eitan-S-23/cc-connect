@@ -70,6 +70,8 @@ func (p *interactivePlatform) SendOrUpdateCard(ctx context.Context, rctx any, me
 	if messageID != "" {
 		if err := p.patchFormCard(ctx, messageID, card, rc.sessionKey); err == nil {
 			return messageID, nil
+		} else if core.IsDeliveryUnknown(err) {
+			return messageID, err
 		}
 		if ctx.Err() != nil {
 			return messageID, ctx.Err()
@@ -84,13 +86,13 @@ func (p *interactivePlatform) SendOrUpdateCard(ctx context.Context, rctx any, me
 	err := p.withFreshTenantAccessTokenRetry(ctx, "send notification", func(client *lark.Client, options ...larkcore.RequestOptionFunc) error {
 		resp, err := client.Im.Message.Create(ctx, req, options...)
 		if err != nil {
-			return fmt.Errorf("%s: notification create: %w", p.tag(), err)
+			return fmt.Errorf("%w: notification create: %w", core.ErrDeliveryUnknown, err)
 		}
 		if !resp.Success() {
 			return fmt.Errorf("%s: notification create code=%d msg=%s", p.tag(), resp.Code, resp.Msg)
 		}
 		if resp.Data == nil || resp.Data.MessageId == nil || *resp.Data.MessageId == "" {
-			return fmt.Errorf("%s: notification response has no message ID", p.tag())
+			return fmt.Errorf("%s: notification response has no message ID: %w", p.tag(), core.ErrDeliveryUnknown)
 		}
 		result = *resp.Data.MessageId
 		return nil

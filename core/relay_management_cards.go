@@ -555,6 +555,12 @@ func (e *Engine) cmdRelayManagement(p Platform, msg *Message, args []string) {
 		if err == nil {
 			card, err = e.relayDraftsCard(owner, 0)
 		}
+	case "delivery":
+		card, err = e.manageDelivery(p, msg, args)
+		if err == nil && card != nil && !supportsCards(p) {
+			e.reply(p, msg.ReplyCtx, deliveryText(card))
+			return
+		}
 	case "tasks", "task", "task-stop", "task-continue":
 		card, err = e.relayTaskCard(p, msg, args)
 	default:
@@ -607,11 +613,19 @@ func (e *Engine) relayTaskCard(p Platform, msg *Message, args []string) (*Card, 
 			page, _ = strconv.Atoi(args[2])
 		}
 		body := []rune(relayResultText(task))
-		pages := max(1, (len(body)+3999)/4000)
+		pages := max(1, (len(body)+resultPageSize-1)/resultPageSize)
 		page = min(max(0, page), pages-1)
-		start := min(len(body), page*4000)
-		cb := NewCard().Title(e.i18n.T("relay_tasks"), "blue").Note(e.taskIdentity(task)).Markdown(relayStateText(e.i18n, task.State)).Markdown(string(body[start:min(len(body), start+4000)]))
+		start := min(len(body), page*resultPageSize)
+		cb := NewCard().Title(e.i18n.T("relay_tasks"), "blue").Note(e.taskIdentity(task)).Markdown(relayStateText(e.i18n, task.State)).Note(string(body[start:min(len(body), start+resultPageSize)]))
 		e.taskActions(cb, task, true)
+		if task.Terminal() {
+			if task.SourceChat != "delivered" {
+				e.deliveryButtons(cb, task, deliverySource, false)
+			}
+			if len(task.Artifacts) > 0 && task.AttachmentChat != "delivered" {
+				e.deliveryButtons(cb, task, deliveryArtifacts, false)
+			}
+		}
 		if tasks, err := rm.tasks.List(); err == nil {
 			n := 0
 			for i := len(tasks) - 1; i >= 0 && n < 5; i-- {

@@ -438,31 +438,32 @@ type AttentionNotifyCfg struct {
 
 // Engine routes messages between platforms and the agent for a single project.
 type Engine struct {
-	restartValidator      func() error
-	transientModelCatalog *ProjectStateStore
-	modelRefreshMu        sync.Mutex
-	updateService         releaseUpdateService
-	upgradeFormMu         sync.Mutex
-	upgradeForms          map[string]upgradeAuthForm
-	updateTokenValidator  func(context.Context, string) error
-	autoRetryMu           sync.Mutex
-	agentPreferencesMu    sync.Mutex
-	autoRetryRuns         map[string]*autoRetryRun
-	name                  string
-	agent                 Agent
-	platforms             []Platform
-	sessions              *SessionManager
-	ctx                   context.Context
-	cancel                context.CancelFunc
-	i18n                  *I18n
-	speech                SpeechCfg
-	tts                   *TTSCfg
-	settingsMu            sync.Mutex
-	displayMu             sync.RWMutex
-	display               DisplayCfg
-	injectSender          bool
-	attachmentSendEnabled bool
-	startedAt             time.Time
+	restartValidator       func() error
+	transientModelCatalog  *ProjectStateStore
+	modelRefreshMu         sync.Mutex
+	updateService          releaseUpdateService
+	upgradeFormMu          sync.Mutex
+	upgradeForms           map[string]upgradeAuthForm
+	updateTokenValidator   func(context.Context, string) error
+	autoRetryMu            sync.Mutex
+	agentPreferencesMu     sync.Mutex
+	autoRetryRuns          map[string]*autoRetryRun
+	name                   string
+	agent                  Agent
+	platforms              []Platform
+	sessions               *SessionManager
+	ctx                    context.Context
+	cancel                 context.CancelFunc
+	i18n                   *I18n
+	speech                 SpeechCfg
+	tts                    *TTSCfg
+	settingsMu             sync.Mutex
+	displayMu              sync.RWMutex
+	display                DisplayCfg
+	injectSender           bool
+	attachmentSendDisabled atomic.Bool
+	maxAttachmentBytes     atomic.Int64
+	startedAt              time.Time
 
 	providerSaveFunc        func(providerName string) error
 	providerAddSaveFunc     func(p ProviderConfig) error
@@ -915,7 +916,6 @@ func NewEngine(name string, ag Agent, platforms []Platform, sessionStorePath str
 		ctx:                   ctx,
 		cancel:                cancel,
 		i18n:                  NewI18n(lang),
-		attachmentSendEnabled: true,
 		display:               DisplayCfg{Mode: "full", ThinkingMessages: true, ThinkingMaxLen: defaultThinkingMaxLen, ToolMaxLen: defaultToolMaxLen, ToolMessages: true, CardMode: "legacy"},
 		commands:              NewCommandRegistry(),
 		skills:                NewSkillRegistry(),
@@ -1201,7 +1201,7 @@ func (e *Engine) SetInjectSender(v bool) {
 
 // SetAttachmentSendEnabled controls whether side-channel image/file delivery is allowed.
 func (e *Engine) SetAttachmentSendEnabled(v bool) {
-	e.attachmentSendEnabled = v
+	e.attachmentSendDisabled.Store(!v)
 }
 
 // SetObserveConfig enables terminal session observation.
@@ -5661,12 +5661,9 @@ func (e *Engine) runUnsolicitedReader(ctx context.Context, cancel context.Cancel
 					isSilent = strings.TrimSpace(stripped) == ""
 				}
 				if !isSilent && displayResponse != "" {
-					for _, chunk := range SplitMessageCodeFenceAware(displayResponse, maxPlatformMessageLen) {
-						if err := e.sendWithError(p, replyCtx, chunk); err != nil {
-							attention.failure = MsgAttentionDeliveryFailed
-							attention.finish(false, false)
-							break
-						}
+					if err := e.deliverSavedText(p, replyCtx, displayResponse); err != nil {
+						attention.failure = MsgAttentionDeliveryFailed
+						attention.finish(false, false)
 					}
 				}
 
@@ -5785,8 +5782,8 @@ func (e *Engine) runUnsolicitedReader(ctx context.Context, cancel context.Cancel
 				// tasks keep running. Deliver buffered text before the error and
 				// keep consuming the live stream instead of abandoning its events.
 				if partial := strings.Join(textParts, ""); strings.TrimSpace(partial) != "" {
-					for _, chunk := range SplitMessageCodeFenceAware(partial, maxPlatformMessageLen) {
-						e.send(p, replyCtx, chunk)
+					if err := e.deliverSavedText(p, replyCtx, partial); err != nil {
+						slog.Warn("background result delivery failed", "platform", p.Name())
 					}
 					session.AddHistory("assistant", partial)
 					sessions.Save()
@@ -5831,12 +5828,6 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 	if len(turns) > 0 {
 		turn = turns[0]
 	}
-	relayDeliveryStarted, relayDelivered := false, false
-	defer func(original *relayTurn) {
-		if original != nil && relayDeliveryStarted {
-			original.targetDelivery(relayDelivered)
-		}
-	}(turn)
 	if msgID != "" {
 		state.mu.Lock()
 		state.currentMessageID = msgID
@@ -5848,6 +5839,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 	defer func() { attention.finish(false, false) }()
 
 	var textParts []string
+	var heldLongSegment bool
 	var segmentStart int // index into textParts: text before this has been sent/displayed
 	silentHold := false  // true while accumulated segment text could still resolve to a bare NO_REPLY marker
 	toolCount := 0
@@ -5991,6 +5983,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 		if silentHold || isSilentReply(body) {
 			body = ""
 		}
+		body = e.boundedPreview(p, body)
 		if resolver, ok := p.(RichCardMarkdownResolver); ok && body != "" {
 			body = resolver.ResolveRichCardMarkdown(e.ctx, body, true)
 		}
@@ -6203,7 +6196,13 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			return richMarkdownResolver.ResolveRichCardMarkdown(e.ctx, markdown, final)
 		}
 		buildResolvedRichCard := func(status CardStatus, title string, steps []ToolStep, markdown string, streaming bool, statusFooter string) string {
-			return richCardSupporter.BuildRichCard(status, title, steps, resolveRichCardMarkdown(markdown, !streaming), streaming, statusFooter)
+			markdown = e.boundedPreview(p, markdown)
+			resolved := resolveRichCardMarkdown(markdown, !streaming)
+			card := richCardSupporter.BuildRichCard(status, title, steps, resolved, streaming, statusFooter)
+			if needsResultFile(p, resolved, statusFooter, card) {
+				return richCardSupporter.BuildRichCard(status, title, nil, e.i18n.T("result_preview"), streaming, "")
+			}
+			return card
 		}
 
 		switch event.Type {
@@ -6257,7 +6256,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 					} else {
 						segment := strings.Join(textParts[segmentStart:], "")
 						if segment != "" {
-							for _, chunk := range SplitMessageCodeFenceAware(segment, maxPlatformMessageLen) {
+							for _, chunk := range SplitMessageCodeFenceAware(e.boundedPreview(p, segment), maxPlatformMessageLen) {
 								sendWorkspace(p, replyCtx, chunk)
 							}
 						}
@@ -6270,7 +6269,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				// --- StreamingCard path ---
 				if streamCard != nil && !streamCard.Failed() {
 					cardThinkingText = truncateIf(event.Content, display.ThinkingMaxLen)
-					_ = streamCard.Update(e.ctx, buildCardContent(cardThinkingText, cardToolCalls, cardAnswerText.String()))
+					_ = streamCard.Update(e.ctx, e.boundedPreview(p, buildCardContent(cardThinkingText, cardToolCalls, cardAnswerText.String())))
 					continue // skip original independent message sending
 				}
 				// --- Original path (fallback) ---
@@ -6280,7 +6279,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 					if !previewActive {
 						segment := strings.Join(textParts[segmentStart:], "")
 						if segment != "" {
-							for _, chunk := range SplitMessageCodeFenceAware(segment, maxPlatformMessageLen) {
+							for _, chunk := range SplitMessageCodeFenceAware(e.boundedPreview(p, segment), maxPlatformMessageLen) {
 								sendWorkspace(p, replyCtx, chunk)
 							}
 						}
@@ -6345,7 +6344,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 					} else {
 						segment := strings.Join(textParts[segmentStart:], "")
 						if segment != "" {
-							for _, chunk := range SplitMessageCodeFenceAware(segment, maxPlatformMessageLen) {
+							for _, chunk := range SplitMessageCodeFenceAware(e.boundedPreview(p, segment), maxPlatformMessageLen) {
 								sendWorkspace(p, replyCtx, chunk)
 							}
 						}
@@ -6379,7 +6378,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 						Name:  event.ToolName,
 						Input: formattedInput,
 					})
-					_ = streamCard.Update(e.ctx, buildCardContent(cardThinkingText, cardToolCalls, cardAnswerText.String()))
+					_ = streamCard.Update(e.ctx, e.boundedPreview(p, buildCardContent(cardThinkingText, cardToolCalls, cardAnswerText.String())))
 					continue // skip original independent message sending
 				}
 				// --- Original path (fallback) ---
@@ -6389,7 +6388,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 					if !previewActive {
 						segment := strings.Join(textParts[segmentStart:], "")
 						if segment != "" {
-							for _, chunk := range SplitMessageCodeFenceAware(segment, maxPlatformMessageLen) {
+							for _, chunk := range SplitMessageCodeFenceAware(e.boundedPreview(p, segment), maxPlatformMessageLen) {
 								sendWorkspace(p, replyCtx, chunk)
 							}
 						}
@@ -6491,6 +6490,9 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				// monotonically decreasing as segments grow, so the transition
 				// is held → released at most once per segment.
 				peekSegment := strings.Join(textParts[segmentStart:], "") + content
+				if !hasRichCard && !heldLongSegment && needsResultFile(p, peekSegment, "", "") {
+					heldLongSegment = true
+				}
 				prevHold := silentHold
 				silentHold = couldBeSilentPrefix(peekSegment)
 				releasedNow := prevHold && !silentHold
@@ -6504,7 +6506,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 						} else {
 							cardAnswerText.WriteString(content)
 						}
-						_ = streamCard.Update(e.ctx, buildCardContent(cardThinkingText, cardToolCalls, cardAnswerText.String()))
+						_ = streamCard.Update(e.ctx, e.boundedPreview(p, buildCardContent(cardThinkingText, cardToolCalls, cardAnswerText.String())))
 					}
 					handledByStreamCard = true
 				}
@@ -6562,7 +6564,10 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 								// full-card Patch on ErrNotSupported (handle without cardID) or any error.
 								streamed := false
 								if hasStreamer {
-									streamBody := resolveRichCardMarkdown(partialText, false)
+									streamBody := resolveRichCardMarkdown(e.boundedPreview(p, partialText), false)
+									if needsResultFile(p, streamBody, "", richCardSupporter.BuildRichCard(CardStatusWorking, "", toolSteps, streamBody, true, "")) {
+										streamBody = e.i18n.T("result_preview")
+									}
 									streamErr := streamer.StreamRichCardText(e.ctx, cardMessageID, streamBody)
 									if streamErr == nil {
 										lastRichCardUpdate = time.Now()
@@ -6589,7 +6594,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 							}
 						}
 					} else {
-						if !silentHold && sp.canPreview() {
+						if !silentHold && !heldLongSegment && sp.canPreview() {
 							if releasedNow {
 								sp.appendText(peekSegment) // flush all held chunks at once
 							} else {
@@ -6650,7 +6655,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				if !previewActive {
 					segment := strings.Join(textParts[segmentStart:], "")
 					if segment != "" {
-						for _, chunk := range SplitMessageCodeFenceAware(segment, maxPlatformMessageLen) {
+						for _, chunk := range SplitMessageCodeFenceAware(e.boundedPreview(p, segment), maxPlatformMessageLen) {
 							sendWorkspace(p, replyCtx, chunk)
 						}
 					}
@@ -6894,7 +6899,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			// When tool progress is hidden, segmentStart stays 0 and textParts
 			// contains ALL text across tool boundaries. Prefer the full accumulated
 			// text over event.Content which only contains the last assistant segment.
-			if len(textParts) > 0 && segmentStart == 0 && !display.ToolMessages {
+			if len(textParts) > 0 && (heldLongSegment || segmentStart == 0 && !display.ToolMessages) {
 				fullResponse = strings.Join(textParts, "")
 			} else if fullResponse == "" && len(textParts) > 0 {
 				fullResponse = strings.Join(textParts, "")
@@ -6958,7 +6963,6 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				if err := turn.finish(baseResponse, nil, isSilent); err != nil {
 					return err
 				}
-				relayDeliveryStarted = true
 			}
 			state.mu.Lock()
 			setup := state.activeSetup
@@ -7051,8 +7055,67 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			replyStart := time.Now()
 			attention.failure = MsgAttentionDeliveryFailed
 
-			// --- StreamingCard path ---
-			if streamCard != nil && !streamCard.Failed() {
+			// Plan against the actual encoded payload before sending any final
+			// part. Only the visible summary changes. History, queue and relay
+			// records retain the full model result.
+			usingStream := streamCard != nil && !streamCard.Failed()
+			var finalBody, finalCard, richFooter string
+			longResult, attach := false, false
+			if !isSilent {
+				richFinished = true
+				if hasRichCard && !usingStream {
+					richFooter = richStatus.render(completedAt, false, "", event.OutputTokens)
+					if len(fullResponse) <= 28000 {
+						finalBody = resolveRichCardMarkdown(fullResponse, true)
+						finalCard = richCardSupporter.BuildRichCard(CardStatusDone, "", toolSteps, finalBody, false, richFooter)
+					}
+					longResult = finalCard == "" || needsResultFile(p, finalBody, richFooter, finalCard)
+				} else {
+					longResult = needsResultFile(p, fullResponse, statusFooter, "")
+				}
+				if longResult && (!suppressDuplicate || hasRichCard || usingStream || turn != nil) {
+					attach = e.canSendResultFile(p, int64(len(baseResponse)))
+					cmd := historyResultCommand(baseResponse)
+					if turn != nil {
+						cmd = deliveryViewCommand(turn.id, deliveryTarget) + "1"
+					}
+					fullResponse = e.resultSummary(baseResponse, cmd, attach)
+					if hasRichCard && !usingStream {
+						finalBody = fullResponse
+						finalCard = richCardSupporter.BuildRichCard(CardStatusDone, "", toolSteps, finalBody, false, richFooter)
+						if needsResultFile(p, finalBody, richFooter, finalCard) {
+							finalCard = richCardSupporter.BuildRichCard(CardStatusDone, "", nil, finalBody, false, "")
+						}
+					}
+				}
+			}
+			if turn != nil && !isSilent {
+				var update func(context.Context) error
+				body := fullResponse
+				switch {
+				case usingStream:
+					update = func(ctx context.Context) error {
+						return streamCard.Finalize(ctx, buildCardContent(cardThinkingText, cardToolCalls, body))
+					}
+				case hasRichCard:
+					if updater, ok := p.(MessageUpdater); ok && cardMessageID != nil {
+						update = func(ctx context.Context) error { return updater.UpdateMessage(ctx, cardMessageID, finalCard) }
+					}
+				default:
+					if !longResult && toolCount > 0 && segmentStart > 0 {
+						body = strings.Join(textParts[segmentStart:], "")
+					}
+					body = workspaceRenderer(body)
+					if utf8.RuneCountInString(body) <= maxPlatformMessageLen {
+						update = sp.relayUpdate(body, statusFooter)
+					} else {
+						sp.discard()
+					}
+				}
+				if !turn.deliverResult(body, finalCard, statusFooter, attach, update) {
+					return
+				}
+			} else if usingStream {
 				sp.finish("", "") // cleanup preview (should be no-op if card was active)
 				// Silent reply: never render the NO_REPLY marker into the card.
 				// cardAnswerText holds only the text streamed BEFORE the marker
@@ -7067,6 +7130,10 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				}
 				finalContent := buildCardContent(cardThinkingText, cardToolCalls, cardBody)
 				if err := streamCard.Finalize(e.ctx, finalContent); err != nil {
+					if IsDeliveryUnknown(err) {
+						slog.Warn("streaming card outcome unknown", "platform", p.Name())
+						return
+					}
 					slog.Error("streaming card finalize failed, sending fallback", "error", err)
 					// Fallback: send the response as a normal message — but never
 					// for a silent reply, which has no deliverable content.
@@ -7122,13 +7189,6 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				}
 				slog.Info("silent reply suppressed", "session", session.ID)
 			} else if hasRichCard {
-				parts := []string{fullResponse}
-				if splitter, ok := p.(MarkdownTableSplitter); ok {
-					parts = splitter.SplitMarkdownByTables(fullResponse, 5)
-				}
-				richStatusFooter := richStatus.render(completedAt, false, "", event.OutputTokens)
-				finalBody := resolveRichCardMarkdown(parts[0], true)
-				finalCard := richCardSupporter.BuildRichCard(CardStatusDone, "", toolSteps, finalBody, false, richStatusFooter)
 				if cardMessageID != nil {
 					// Forced final flush via cardkit-v1 streaming text update before
 					// flipping status to Done via full-card Patch. The throttle in the
@@ -7143,6 +7203,10 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 					}
 					if updater, ok := p.(MessageUpdater); ok {
 						if err := updater.UpdateMessage(e.ctx, cardMessageID, finalCard); err != nil {
+							if IsDeliveryUnknown(err) {
+								slog.Warn("rich card outcome unknown", "platform", p.Name())
+								return
+							}
 							slog.Debug("rich card: final update failed, falling back to send", "platform", p.Name(), "error", err)
 							if err := sendWorkCard(p, finalCard); err != nil {
 								slog.Error("failed to send rich card reply", "error", err)
@@ -7156,15 +7220,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 						return
 					}
 				}
-				for _, overflow := range parts[1:] {
-					overflowBody := resolveRichCardMarkdown(overflow, true)
-					overflowCard := richCardSupporter.BuildRichCard(CardStatusDone, "", nil, overflowBody, false, richStatusFooter)
-					if err := p.Send(e.ctx, replyCtx, overflowCard); err != nil {
-						slog.Error("failed to send overflow rich card", "error", err)
-						return
-					}
-				}
-			} else if toolCount > 0 && segmentStart > 0 {
+			} else if !longResult && toolCount > 0 && segmentStart > 0 {
 				// When tool calls happened and prior text was already surfaced in segments,
 				// only send the unsent remainder. When tool progress is hidden, tool events don't surface
 				// side-channel messages and segmentStart stays 0, so keep normal finalize flow.
@@ -7195,6 +7251,9 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				}
 			}
 
+			if turn == nil && attach {
+				e.sendLongResult(p, replyCtx, baseResponse)
+			}
 			if elapsed := time.Since(replyStart); elapsed >= slowPlatformSend {
 				slog.Warn("slow final reply send", "platform", p.Name(), "elapsed", elapsed, "response_len", len(fullResponse))
 			}
@@ -7203,9 +7262,8 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 			richFinished = true
 			attention.finish(true, isSilent)
 			accounting.finish()
-			relayDelivered = true
-			if turn != nil {
-				turn.targetDelivery(true)
+			if turn != nil && isSilent {
+				turn.deliverResult("", "", "", false, nil)
 			}
 			state.mu.Lock()
 			if state.activeRelayTurn == turn {
@@ -7365,6 +7423,7 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				bufferedEvents = nil
 				eventsClosed = false
 				segmentStart = 0
+				heldLongSegment = false
 				toolCount = 0
 				turnStart = time.Now()
 				accounting.begin(e, replyAgent, state.agentSession, session, turnStart)
@@ -7577,7 +7636,13 @@ channelClosed:
 			Content:    fullResponse,
 		})
 
-		if toolCount > 0 && segmentStart > 0 {
+		if needsResultFile(p, fullResponse, "", "") {
+			sp.discard()
+			richFinished = true
+			if err := e.deliverSavedText(p, replyCtx, fullResponse); err != nil {
+				slog.Warn("partial result not delivered", "platform", p.Name())
+			}
+		} else if toolCount > 0 && segmentStart > 0 {
 			sp.discard()
 			if segmentStart < len(textParts) {
 				unsent := strings.Join(textParts[segmentStart:], "")
@@ -9265,6 +9330,10 @@ func sendChunksWithStatusFooter(ctx context.Context, p Platform, replyCtx any, b
 				if err := sfs.SendWithStatusFooter(ctx, replyCtx, chunk, statusFooter); err == nil {
 					continue
 				} else {
+					if IsDeliveryUnknown(err) {
+						slog.Warn("status footer outcome unknown", "platform", p.Name())
+						return false
+					}
 					slog.Warn("SendWithStatusFooter failed, falling back to inline footer", "error", err)
 				}
 			}
@@ -10710,6 +10779,10 @@ func (e *Engine) cmdHistory(p Platform, msg *Message, args []string) {
 		return
 	}
 	s := sessions.GetOrCreateActive(msg.SessionKey)
+	if args[0] == "result" {
+		e.historyResult(p, msg, s, args[1:])
+		return
+	}
 	n := 10
 	if v, err := strconv.Atoi(args[0]); err == nil && v > 0 {
 		n = v
@@ -12751,7 +12824,7 @@ func (e *Engine) SendToSessionWithOptions(sessionKey, message string, images []I
 	if message == "" && len(images) == 0 && len(files) == 0 {
 		return fmt.Errorf("message or attachment is required")
 	}
-	if (len(images) > 0 || len(files) > 0) && !e.attachmentSendEnabled {
+	if (len(images) > 0 || len(files) > 0) && e.attachmentSendDisabled.Load() {
 		return ErrAttachmentSendDisabled
 	}
 
@@ -12829,7 +12902,7 @@ func (e *Engine) SendToSessionInWorkDir(sessionKey, message string, images []Ima
 	if message == "" && len(images) == 0 && len(files) == 0 {
 		return fmt.Errorf("message or attachment is required")
 	}
-	if (len(images) > 0 || len(files) > 0) && !e.attachmentSendEnabled {
+	if (len(images) > 0 || len(files) > 0) && e.attachmentSendDisabled.Load() {
 		return ErrAttachmentSendDisabled
 	}
 
@@ -13096,7 +13169,7 @@ func (e *Engine) SendAudiosToSession(sessionKey string, audios []FileAttachment)
 	if err != nil {
 		return err
 	}
-	if !e.attachmentSendEnabled {
+	if e.attachmentSendDisabled.Load() {
 		return ErrAttachmentSendDisabled
 	}
 
@@ -13140,7 +13213,7 @@ func (e *Engine) SendVideosToSession(sessionKey string, videos []FileAttachment)
 	if err != nil {
 		return err
 	}
-	if !e.attachmentSendEnabled {
+	if e.attachmentSendDisabled.Load() {
 		return ErrAttachmentSendDisabled
 	}
 

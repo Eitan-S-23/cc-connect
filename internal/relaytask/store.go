@@ -105,7 +105,39 @@ type ToolConsent struct {
 	Mode         string `json:"mode,omitempty"`
 }
 
+// Delivery records confirmed parts in order. The immutable plan is small:
+// large result bodies and explicit files remain in their original stores.
+type Delivery struct {
+	Parts    []string `json:"parts,omitempty"`
+	Card     bool     `json:"card,omitempty"`
+	Rich     bool     `json:"rich,omitempty"`
+	File     bool     `json:"file,omitempty"`
+	Receipts []string `json:"receipts,omitempty"`
+	InFlight bool     `json:"in_flight,omitempty"`
+	Unknown  bool     `json:"unknown,omitempty"`
+	Notified bool     `json:"notified,omitempty"`
+	Revision uint64   `json:"revision,omitempty"`
+}
+
+func (d Delivery) clone() Delivery {
+	d.Parts = slices.Clone(d.Parts)
+	d.Receipts = slices.Clone(d.Receipts)
+	return d
+}
+
+func (d Delivery) Count() int {
+	n := len(d.Parts)
+	if d.File {
+		n++
+	}
+	return n
+}
+
 type Task struct {
+	DeliveryVersion  int      `json:"delivery_version,omitempty"`
+	SourceDelivery   Delivery `json:"source_delivery"`
+	TargetDelivery   Delivery `json:"target_delivery"`
+	ArtifactDelivery Delivery `json:"artifact_delivery"`
 	Request
 	ToolConsent        *ToolConsent    `json:"tool_consent,omitempty"`
 	ExecutionWorkDir   string          `json:"execution_work_dir,omitempty"`
@@ -382,6 +414,9 @@ func (s *Store) Get(id string) (*Task, error) {
 
 func copyTask(task *Task) *Task {
 	copy := *task
+	copy.SourceDelivery = task.SourceDelivery.clone()
+	copy.TargetDelivery = task.TargetDelivery.clone()
+	copy.ArtifactDelivery = task.ArtifactDelivery.clone()
 	if task.ToolConsent != nil {
 		grant := *task.ToolConsent
 		copy.ToolConsent = &grant
@@ -453,7 +488,7 @@ func (s *Store) Allocate(req Request, route Route, remoteHWM int64) (*Task, erro
 			return err
 		}
 		now := time.Now().UTC()
-		task = &Task{Request: req, Digest: req.Digest(), State: "allocated", SourceRoute: route, SourceChat: "pending", TargetChat: "pending", Created: now, Expires: now.Add(7 * 24 * time.Hour)}
+		task = &Task{DeliveryVersion: 1, Request: req, Digest: req.Digest(), State: "allocated", SourceRoute: route, SourceChat: "pending", TargetChat: "pending", Created: now, Expires: now.Add(7 * 24 * time.Hour)}
 		return put(tx, task)
 	})
 	return task, err
@@ -505,7 +540,7 @@ func (s *Store) Admit(r Request, fence bool, decide func(*Task) error) (*Task, b
 				return errors.New("relay: retained task quota reached")
 			}
 			now := time.Now().UTC()
-			t = &Task{Request: r, Digest: r.Digest(), Created: now, Expires: now.Add(7 * 24 * time.Hour), SourceChat: "pending", TargetChat: "pending"}
+			t = &Task{DeliveryVersion: 1, Request: r, Digest: r.Digest(), Created: now, Expires: now.Add(7 * 24 * time.Hour), SourceChat: "pending", TargetChat: "pending"}
 		}
 		t.State = "accepted"
 		if fence {
@@ -642,19 +677,41 @@ func (s *Store) recover() error {
 			}
 			continue
 		}
+		if t.Terminal() || t.State == "waiting_children" {
+			if t.DeliveryVersion == 0 || t.SourceChat == "sending" || t.TargetChat == "sending" || t.AttachmentChat == "sending" || t.TargetNode == s.Node && t.TargetChat == "pending" {
+				if err := s.Update(t.ID, func(t *Task) error {
+					t.suppressStoppedReply()
+					// Never replay an interrupted external write or an older batch
+					// without part receipts. A crash *between* receipts is resumable.
+					recoverDirection := func(status *string, progress *Delivery, pending bool) {
+						switch {
+						case *status == "sending" && !progress.InFlight && progress.Count() > 0 && len(progress.Receipts) == progress.Count():
+							*status = "delivered"
+						case *status == "sending" && !progress.InFlight:
+							*status = "failed"
+						case *status == "sending" || t.DeliveryVersion == 0 && (*status == "failed" || *status == "pending") || pending && *status == "pending":
+							*status = "paused"
+							progress.Unknown = true
+							progress.InFlight = false
+							progress.Revision++
+						}
+					}
+					if t.SourceNode == s.Node {
+						recoverDirection(&t.SourceChat, &t.SourceDelivery, false)
+						recoverDirection(&t.AttachmentChat, &t.ArtifactDelivery, false)
+					}
+					if t.TargetNode == s.Node {
+						recoverDirection(&t.TargetChat, &t.TargetDelivery, true)
+					}
+					t.DeliveryVersion = 1
+					return nil
+				}); err != nil {
+					return err
+				}
+			}
+		}
 		if t.TargetNode != s.Node {
 			continue
-		}
-		if t.TargetChat == "pending" && t.Terminal() {
-			if err := s.Update(t.ID, func(t *Task) error {
-				t.suppressStoppedReply() // Older journals left stopped replies pending.
-				if t.TargetChat == "pending" {
-					t.TargetChat = "failed"
-				}
-				return nil
-			}); err != nil {
-				return err
-			}
 		}
 		if t.Terminal() || t.State == "waiting_children" {
 			continue

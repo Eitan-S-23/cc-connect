@@ -123,8 +123,8 @@ func TestRelaySlowBulkTransferKeepsResultsAndStopResponsive(t *testing.T) {
 	})
 	sender.mu.Lock()
 	defer sender.mu.Unlock()
-	if len(sender.files) != 1 || !bytes.Equal(sender.files[0].Data, data) {
-		t.Fatal("slow artifact bytes changed or duplicated")
+	if len(sender.files) != 2 || string(sender.files[0].Data) != text || sender.files[0].FileName != resultMarkdown(text).FileName || !bytes.Equal(sender.files[1].Data, data) {
+		t.Fatal("long result or slow artifact bytes changed or duplicated")
 	}
 }
 

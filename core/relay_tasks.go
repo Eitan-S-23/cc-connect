@@ -186,20 +186,6 @@ func (t *relayTurn) finish(text string, err error, silent bool) error {
 	return saveErr
 }
 
-func (t *relayTurn) targetDelivery(ok bool) {
-	if t == nil {
-		return
-	}
-	value := "failed"
-	if ok {
-		value = "delivered"
-	}
-	if err := t.rm.tasks.Update(t.id, func(task *relaytask.Task) error { task.TargetChat = value; return nil }); err != nil {
-		slog.Error("relay: cannot record target delivery", "task", t.id, "error", err)
-	}
-	t.rm.wakeTasks()
-}
-
 func (t *relayTurn) requestStop() bool {
 	if t == nil {
 		return false
@@ -457,7 +443,7 @@ func (rm *RelayManager) deliverTasks() {
 		}
 		if !task.Terminal() {
 			if rm.needsRelayProgressCard(task, time.Now()) {
-				if err := rm.deliverTaskChat(task, true, false); err != nil {
+				if err := rm.deliverProgressCard(task); err != nil {
 					if saveErr := rm.tasks.Update(task.ID, func(t *relaytask.Task) error { t.SourceCardRetry = time.Now().Add(time.Minute); return nil }); saveErr != nil {
 						slog.Warn("relay: cannot defer progress card", "error", saveErr)
 					}
@@ -478,127 +464,17 @@ func (rm *RelayManager) deliverTasks() {
 					continue
 				}
 			}
-			if task.SourceChat != "delivered" && !time.Now().Before(task.SourceRetryAt) {
-				err := rm.deliverTaskChat(task, true, false)
-				rm.recordTaskDelivery(task.ID, true, err)
+			if rm.pollDelivery(task, deliverySource) {
 				attempted++
 			}
 		}
-		if task.TargetNode == rm.tasks.Node && task.TargetChat == "failed" && task.TargetRoute.Session != "" && !time.Now().Before(task.TargetRetryAt) {
-			err := rm.deliverTaskChat(task, false, false)
-			rm.recordTaskDelivery(task.ID, false, err)
+		if task.TargetNode == rm.tasks.Node && task.TargetRoute.Session != "" && rm.pollDelivery(task, deliveryTarget) {
 			attempted++
 		}
 		if attempted >= 32 {
 			return
 		}
 	}
-}
-
-func (rm *RelayManager) recordTaskDelivery(id string, source bool, deliveryErr error) {
-	err := rm.tasks.Update(id, func(t *relaytask.Task) error {
-		status, attempts, next := &t.TargetChat, &t.TargetAttempts, &t.TargetRetryAt
-		if source {
-			status, attempts, next = &t.SourceChat, &t.SourceAttempts, &t.SourceRetryAt
-		}
-		*attempts++
-		if deliveryErr == nil {
-			*status = "delivered"
-			return nil
-		}
-		*status = "failed"
-		delay := time.Second * time.Duration(1<<min(*attempts-1, 8))
-		*next = time.Now().Add(delay)
-		t.DeliveryError = "platform delivery failed; will retry"
-		return nil
-	})
-	if err != nil {
-		slog.Error("relay: cannot record delivery status", "task", id, "error", err)
-	}
-}
-
-func (rm *RelayManager) deliverTaskChat(t relaytask.Task, source, files bool) error {
-	if source {
-		operation := "query"
-		if files {
-			operation = "artifact"
-		}
-		if err := rm.taskOperationAllowed(&t, operation); err != nil {
-			return err
-		}
-	}
-	project, route := t.TargetProject, t.TargetRoute
-	if source {
-		project, route = t.SourceProject, t.SourceRoute
-	}
-	if route.Project != "" {
-		project = route.Project
-	}
-	rm.mu.RLock()
-	e := rm.engines[project]
-	rm.mu.RUnlock()
-	if e == nil || e.ctx.Err() != nil {
-		return errors.New("relay: project offline")
-	}
-	if !e.isAdmin(route.User) || e.relayCommandDisabled("bind", route.User) {
-		return errors.New("relay: authority revoked")
-	}
-	p := e.platformForName(route.Platform)
-	rc, ok := p.(ReplyContextReconstructor)
-	if !ok {
-		return errors.New("relay: platform unavailable")
-	}
-	e.platformLifecycleMu.Lock()
-	ready := e.platformReady[p] && !e.stopping
-	e.platformLifecycleMu.Unlock()
-	if !ready {
-		return errors.New("relay: platform not ready")
-	}
-	rctx, err := rc.ReconstructReplyCtx(route.Session)
-	if err != nil {
-		return err
-	}
-	budget := 10 * time.Second
-	if files {
-		budget = 5 * time.Minute
-	}
-	ctx, cancel := rm.taskContext(e.ctx, budget)
-	defer cancel()
-	target := t.TargetProject
-	if t.TargetNode != rm.tasks.Node {
-		target += "@" + rm.peerDisplayName(t.TargetNode)
-	}
-	text := e.i18n.Tf(MsgRelayTaskNotice, t.ID, t.SourceProject+" → "+target, relayStateText(e.i18n, t.State)) + "\n" + t.Text
-	if t.Error != "" {
-		text += "\n" + t.Error
-	}
-	if files {
-		return rm.deliverArtifactAttachments(ctx, t, p, rctx)
-	}
-	if source {
-		cards, ok := p.(DurableCardSender)
-		if ok && !e.relayCommandDisabled("relay", route.User) {
-			phase := relayCardPhase(t)
-			card := e.renderCardForPlatform(p, e.relayDeliveryCard(&t))
-			id, err := cards.SendOrUpdateCard(ctx, rctx, t.SourceCardID, "relay-task/"+t.ID+"/"+phase, card)
-			if err != nil {
-				return err
-			}
-			if id == "" {
-				return errors.New("relay: missing delivery receipt")
-			}
-			return rm.tasks.Update(t.ID, func(saved *relaytask.Task) error { saved.SourceCardID = id; saved.SourceCardPhase = phase; return nil })
-		}
-		if !t.Terminal() {
-			return nil
-		}
-	}
-	for _, chunk := range SplitMessageCodeFenceAware(text, maxPlatformMessageLen) {
-		if err = p.Send(ctx, rctx, chunk); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (rm *RelayManager) deliverTaskFiles() {
@@ -615,25 +491,12 @@ func (rm *RelayManager) deliverTaskFiles() {
 			return
 		default:
 		}
-		if !t.Terminal() || t.SourceNode != rm.tasks.Node || t.SourceChat != "delivered" || len(t.Artifacts) == 0 || t.AttachmentChat == "delivered" || time.Now().Before(t.AttachmentRetryAt) || time.Now().After(t.Expires) {
+		if !t.Terminal() || t.SourceNode != rm.tasks.Node || t.SourceChat != "delivered" || len(t.Artifacts) == 0 || time.Now().After(t.Expires) {
 			continue
 		}
-		deliveryErr := rm.deliverTaskChat(t, true, true)
-		if err := rm.tasks.Update(t.ID, func(task *relaytask.Task) error {
-			task.AttachmentAttempts++
-			if deliveryErr == nil {
-				task.AttachmentChat = "delivered"
-				task.AttachmentError = ""
-			} else {
-				task.AttachmentChat = "failed"
-				task.AttachmentError = deliveryErr.Error()
-				task.AttachmentRetryAt = time.Now().Add(time.Second * time.Duration(1<<min(task.AttachmentAttempts, 8)))
-			}
-			return nil
-		}); err != nil {
-			slog.Warn("relay: record file delivery", "task", t.ID, "error", err)
+		if rm.pollDelivery(t, deliveryArtifacts) {
+			attempted++
 		}
-		attempted++
 		if attempted >= 4 {
 			return
 		}

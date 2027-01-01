@@ -3283,6 +3283,14 @@ func (p *Platform) SendFile(ctx context.Context, rctx any, file core.FileAttachm
 		return fmt.Errorf("%s: SendFile: invalid reply context type %T", p.tag(), rctx)
 	}
 
+	msgType, fileContent, err := p.uploadAttachment(ctx, file)
+	if err != nil {
+		return err
+	}
+	return p.sendMediaMessage(ctx, rc, msgType, fileContent)
+}
+
+func (p *Platform) uploadAttachment(ctx context.Context, file core.FileAttachment) (string, string, error) {
 	fileName := file.FileName
 	if fileName == "" {
 		fileName = "attachment"
@@ -3309,19 +3317,19 @@ func (p *Platform) SendFile(ctx context.Context, rctx any, file core.FileAttachm
 			return nil
 		})
 	}); err != nil {
-		return err
+		return "", "", err
 	}
 	if uploadResp.Data == nil || uploadResp.Data.FileKey == nil {
-		return fmt.Errorf("%s: upload file: no file_key returned", p.tag())
+		return "", "", fmt.Errorf("%s: upload file: no file_key returned", p.tag())
 	}
 
 	msgType := detectFeishuFileMessageType(fileType)
 	fileContent, err := buildFeishuFileMessageContent(msgType, *uploadResp.Data.FileKey)
 	if err != nil {
-		return fmt.Errorf("%s: build file message: %w", p.tag(), err)
+		return "", "", fmt.Errorf("%s: build file message: %w", p.tag(), err)
 	}
+	return msgType, fileContent, nil
 
-	return p.sendMediaMessage(ctx, rc, msgType, fileContent)
 }
 
 func (p *Platform) sendMediaMessage(ctx context.Context, rc replyContext, msgType, content string) error {
@@ -7391,22 +7399,15 @@ func splitMarkdownByTables(md string, maxTables int) []string {
 	if len(matches) <= maxTables {
 		return []string{md}
 	}
+	// Slice the original document at table starts. A match contains only
+	// the table, not the intervening prose or the document's final section.
 	parts := make([]string, 0, len(matches)-maxTables+1)
-	firstEnd := len(md)
-	if len(matches) > maxTables {
-		firstEnd = matches[maxTables][0]
-	}
-	first := strings.TrimSpace(md[:firstEnd])
-	if first != "" {
-		parts = append(parts, first)
-	}
+	start := 0
 	for _, match := range matches[maxTables:] {
-		block := strings.TrimSpace(md[match[0]:match[1]])
-		if block != "" {
-			parts = append(parts, block)
-		}
+		parts = append(parts, md[start:match[0]])
+		start = match[0]
 	}
-	return parts
+	return append(parts, md[start:])
 }
 
 // BuildRichCard implements core.RichCardSupporter. The engine pre-composes

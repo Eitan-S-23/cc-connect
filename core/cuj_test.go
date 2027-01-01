@@ -3525,3 +3525,23 @@ func TestCUJ_Relay2_LateCompletionNoticeDoesNotResumeModel(t *testing.T) {
 		return false
 	})
 }
+
+func TestCUJ_D1_LongAnswerWithoutAttachments(t *testing.T) {
+	env := newCUJEnv(t)
+	defer env.engine.cancel()
+	env.engine.SetAttachmentSendEnabled(false)
+	body := strings.Repeat("界", 12600) + "END-OF-RESULT"
+	env.agent.setNextSessionEvents([]Event{{Type: EventText, Content: body}, {Type: EventResult, Content: body, Done: true}}, 0)
+	env.userSends("owner", "show my full report")
+	cmd := "/history result " + resultID(body) + " "
+	env.waitFor("page link", 5*time.Second, func() bool { return env.sentContains(cmd + "1") })
+	if len(env.plat.getSent()) > 2 || len(env.lastSent()) > 2000 || env.sentContains("END-OF-RESULT") {
+		t.Fatal("unbounded reply")
+	}
+	env.userSends("other", cmd+"8")
+	if env.sentContains("END-OF-RESULT") {
+		t.Fatal("a different chat read the result")
+	}
+	env.userSends("owner", cmd+"8")
+	env.waitFor("last page", 3*time.Second, func() bool { return env.sentContains("END-OF-RESULT") })
+}

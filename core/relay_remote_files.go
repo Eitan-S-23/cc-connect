@@ -3,9 +3,7 @@ package core
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -342,42 +340,6 @@ func (rm *RelayManager) addShare(share relaySharedRoot) error {
 	share.Revision = relaytask.NewID()
 	next.Shares = append(next.Shares, share)
 	return rm.saveRemoteLocked(next)
-}
-
-func (rm *RelayManager) deliverArtifactAttachments(ctx context.Context, t relaytask.Task, p Platform, rctx any) error {
-	if len(t.Artifacts) == 0 {
-		return nil
-	}
-	paths, err := rm.cacheArtifacts(ctx, t)
-	if err != nil {
-		return err
-	}
-	sender, ok := p.(FileSender)
-	if !ok {
-		return errors.New("relay: platform does not support file attachments; retrieve by task ID")
-	}
-	for _, artifact := range t.Artifacts {
-		if t.DeliveredArtifacts[artifact.ID] {
-			continue
-		}
-		b, err := os.ReadFile(paths[artifact.ID])
-		if err != nil {
-			return err
-		}
-		if err = sender.SendFile(ctx, rctx, FileAttachment{FileName: artifact.Name, Data: b}); err != nil {
-			return fmt.Errorf("relay: attachment delivery failed: %w", err)
-		}
-		if err = rm.tasks.Update(t.ID, func(task *relaytask.Task) error {
-			if task.DeliveredArtifacts == nil {
-				task.DeliveredArtifacts = map[string]bool{}
-			}
-			task.DeliveredArtifacts[artifact.ID] = true
-			return nil
-		}); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (rm *RelayManager) fileGC() {
