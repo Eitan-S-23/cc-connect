@@ -41,8 +41,8 @@ type Process struct {
 }
 
 var runtimeMounts = []string{
-	"/usr/bin", "/usr/sbin", "/usr/lib", "/usr/lib64", "/usr/libexec", "/usr/share",
-	"/usr/local/bin", "/usr/local/lib", "/usr/local/share", "/usr/local/go",
+	"/usr/bin", "/usr/sbin", "/usr/lib", "/usr/lib64", "/usr/libexec", "/usr/share", "/usr/include",
+	"/usr/local/bin", "/usr/local/lib", "/usr/local/share", "/usr/local/go", "/usr/local/include",
 	"/etc/ssl/certs", "/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf",
 	"/etc/ld.so.cache", "/etc/localtime",
 }
@@ -211,6 +211,17 @@ func (c Config) Check(ctx context.Context) error {
 	if c.Access.InspectTools != nil {
 		c.Access.InspectTools(reportTools(tools.String()))
 	}
+	// Exercise the configured CLI including its interpreter and loader.
+	// No host environment, provider route, delivery pipe or network is available.
+	if c.Binary != "" {
+		cli := exec.CommandContext(probeCtx, c.Binary, "--version")
+		if err := c.launch(cli, runner, work, "", "", nil); err != nil {
+			return err
+		}
+		if err := cli.Wait(); err != nil {
+			return ErrEntrypoint
+		}
+	}
 	return nil
 }
 
@@ -331,8 +342,13 @@ func (c Config) launch(cmd *exec.Cmd, runner, work, private, bridge string, env 
 	// With all capabilities dropped, Linux does not allow mapping UID 0
 	// again in a nested user namespace. Use an unprivileged ID inside this
 	// namespace so a native workspace sandbox can keep its own restrictions.
-	if os.Geteuid() == 0 {
+	uid, gid := os.Geteuid(), os.Getegid()
+	if uid == 0 {
+		uid, gid = 1000, 1000
 		args = append(args, "--uid", "1000", "--gid", "1000")
+	}
+	if private == "" {
+		args = append(args, "--unshare-net")
 	}
 	// Start from an empty mount namespace. Share networking, the system runtime
 	// and public trust roots. No host home, daemon socket, agent SSH socket,
@@ -355,6 +371,10 @@ func (c Config) launch(cmd *exec.Cmd, runner, work, private, bridge string, env 
 			_ = f.Close()
 		}
 	}()
+	args, err = addIdentity(cmd, args, uid, gid)
+	if err != nil {
+		return err
+	}
 	bind := func(src, dst string, readonly bool) error {
 		f, err := os.Open(src)
 		if err != nil {
@@ -401,7 +421,16 @@ func (c Config) launch(cmd *exec.Cmd, runner, work, private, bridge string, env 
 			return err
 		}
 	}
-	searchPath := "/usr/local/bin:/usr/bin:/bin:/usr/local/go/bin"
+	excluded := c.toolExclusions(work)
+	for _, file := range developmentTools(excluded) {
+		if err := bind(file.src, file.dst, true); err != nil {
+			return err
+		}
+	}
+	searchPath := "/usr/local/bin:/usr/bin:/bin:/usr/local/go/bin:" + toolDir + "/bin:" + toolDir + "/npm/bin:" + toolDir + "/go/bin"
+	if c.Endpoint.Protocol == Responses {
+		binary = packagedCodex(binary, excluded)
+	}
 	if bridge != "" {
 		exe, err := os.Executable()
 		if err != nil {

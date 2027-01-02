@@ -270,6 +270,8 @@ func protectionFailure(err error) MsgKey {
 		return MsgProtectIncompatible
 	case errors.Is(err, credentialguard.ErrIsolation):
 		return MsgProtectIsolation
+	case errors.Is(err, credentialguard.ErrEntrypoint):
+		return "protect_entrypoint"
 	case errors.Is(err, credentialguard.ErrRuntime):
 		return "protect_unsupported"
 	case errors.Is(err, credentialguard.ErrWorkspace):

@@ -168,7 +168,15 @@ func (p *Process) Close() {
 	p.Proxy.Close()
 }
 
-const toolCheck = `for t in cc c++ gcc make git node npm python3 go; do if command -v "$t" >/dev/null 2>&1; then echo "$t"; fi; done; exit 0`
+const toolCheck = `for t in cc c++ gcc make git node npm python3 go; do
+    case "$t" in
+      cc|gcc) printf '#include <stdio.h>\n#include <stdint.h>\n' | "$t" -x c -fsyntax-only - ;;
+      c++) printf '#include <iostream>\n' | "$t" -x c++ -fsyntax-only - ;;
+      go) go version ;;
+      *) "$t" --version ;;
+    esac >/dev/null 2>&1 && echo "$t"
+done
+exit 0`
 
 func reportTools(output string) ToolReport {
 	visible := strings.Fields(output)

@@ -34,6 +34,10 @@ func TestProtectionClaudeSpawnAndRevoke(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "claude-fixture")
 	require.NoError(t, os.WriteFile(bin, []byte(`#!/bin/sh
 set -e
+if [ "$1" = "--version" ]; then
+  test -z "$ANTHROPIC_AUTH_TOKEN"
+  exit 0
+fi
 test -z "$EXTRA_PRIVATE"
 test -z "$ANTHROPIC_API_KEY"
 test -n "$ANTHROPIC_AUTH_TOKEN"

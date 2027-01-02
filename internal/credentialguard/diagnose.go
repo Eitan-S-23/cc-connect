@@ -18,6 +18,7 @@ var (
 	ErrBwrapMissing      = fmt.Errorf("bwrap not found: %w", ErrUnavailable)
 	ErrBwrapUnsafe       = fmt.Errorf("bwrap path or permissions rejected: %w", ErrUnavailable)
 	ErrBwrapIncompatible = fmt.Errorf("bwrap file descriptor support not verified: %w", ErrUnavailable)
+	ErrEntrypoint        = fmt.Errorf("isolated CLI version check failed: %w", ErrRuntime)
 	ErrIsolation         = fmt.Errorf("read-only isolation probe failed: %w", ErrUnavailable)
 )
 
@@ -55,8 +56,8 @@ func probeRunner(ctx context.Context, work string) (string, error) {
 		}
 		return "", err
 	}
-	// Check both features, including the writable binding that the read-only
-	// probe doesn't exercise. Distribution backports make version checks brittle.
+	// Verify all descriptor binding modes including the writable binding
+	// that the read-only probe does not exercise.
 	cmd := exec.CommandContext(ctx, runner, "--help")
 	cmd.Dir, cmd.Env = "/", systemEnv()
 	out, err := cmd.Output()
@@ -68,5 +69,5 @@ func probeRunner(ctx context.Context, work string) (string, error) {
 
 func supportsFDBindings(help string) bool {
 	fields := strings.Fields(help)
-	return slices.Contains(fields, "--bind-fd") && slices.Contains(fields, "--ro-bind-fd")
+	return slices.Contains(fields, "--bind-fd") && slices.Contains(fields, "--ro-bind-fd") && slices.Contains(fields, "--ro-bind-data")
 }

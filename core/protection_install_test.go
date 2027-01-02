@@ -188,7 +188,7 @@ func TestProtectInstallNeverTreatsOtherFailuresAsMissing(t *testing.T) {
 		{credentialguard.ErrBwrapUnsafe, MsgProtectUnsafe}, {credentialguard.ErrBwrapIncompatible, MsgProtectIncompatible},
 		{credentialguard.ErrIsolation, MsgProtectIsolation}, {errProtectionState, MsgProtectState},
 		{credentialguard.ErrUnavailable, "protect_unavailable"}, {credentialguard.ErrEndpoint, "protect_provider"},
-		{credentialguard.ErrRuntime, "protect_unsupported"}, {credentialguard.ErrWorkspace, "protect_workspace"},
+		{credentialguard.ErrEntrypoint, "protect_entrypoint"}, {credentialguard.ErrRuntime, "protect_unsupported"}, {credentialguard.ErrWorkspace, "protect_workspace"},
 	} {
 		env, a, i := missingProtectionEnv(t)
 		a.check = func() error { return tc.err }

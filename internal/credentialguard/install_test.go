@@ -43,9 +43,9 @@ func TestProtectionPackageManagersUseFixedCommands(t *testing.T) {
 	}
 }
 
-func TestProtectionProbeRequiresBothBindings(t *testing.T) {
-	require.True(t, supportsFDBindings("  --bind-fd FD DEST\n  --ro-bind-fd FD DEST"))
-	for _, help := range []string{"", "bubblewrap 0.12.0", "--bind-fd", "--ro-bind-fd", "--bind-fd --ro-bind-fd-alt"} {
+func TestProtectionProbeRequiresAllBindings(t *testing.T) {
+	require.True(t, supportsFDBindings("  --bind-fd FD DEST\n  --ro-bind-fd FD DEST\n  --ro-bind-data FD DEST"))
+	for _, help := range []string{"", "bubblewrap 0.12.0", "--bind-fd", "--ro-bind-fd", "--bind-fd --ro-bind-fd-alt", "--bind-fd --ro-bind-fd", "--bind-fd --ro-bind-data", "--ro-bind-fd --ro-bind-data"} {
 		require.False(t, supportsFDBindings(help))
 	}
 }
