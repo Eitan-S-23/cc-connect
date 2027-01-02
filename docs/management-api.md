@@ -920,6 +920,9 @@ Adds a cron job. Either `prompt` or `exec` must be provided, not both.
 | `silent`     | boolean | no       | Suppress start notification                   |
 | `session_mode` | string | no       | `reuse` (default) or `new_per_run` — new agent session each run |
 | `timeout_mins` | int    | no       | Scheduler wait per run: omit = 30 min, `0` = no time limit |
+| `request_id` | string | no | Nonblank identifier of up to 128 bytes for retries |
+
+Within a project and session, retry with the same `request_id` and creation parameters to receive the existing job with `reused: true`. The ID remains valid until the job is deleted. A different payload under the same ID returns HTTP 409. Without a request ID, identical submissions reuse the first job for five minutes. Use distinct IDs to create separate identical jobs.
 
 **Response:**
 

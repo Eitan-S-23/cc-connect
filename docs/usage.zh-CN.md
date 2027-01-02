@@ -895,6 +895,7 @@ cc-connect send --tts "你好"
 - `--image` 和 `--file` 都可以重复多次。
 - 建议使用绝对路径，避免 Agent 当前工作目录变化导致找不到文件。
 - 如果设置了 `attachment_send = "off"`，图片/文件回传会被拒绝，但普通文本回复仍然正常。
+- 批量发送中断时，回执会标出已确认送达、失败、结果未知和尚未尝试的项目。每类参数从 1 开始编号，例如 `--file[2]` 表示第二个文件。先在聊天中核对结果未知的项目，只补发缺失的部分。
 - 每个附件默认上限 **50 MiB**。可在 config.toml 用 `max_attachment_size_mb`（单位 MiB）调整，或用环境变量 `CC_MAX_ATTACHMENT_SIZE_MB` 覆盖该值（同样单位 MiB，设置后优先级更高），例如 `CC_MAX_ATTACHMENT_SIZE_MB=100 cc-connect send --file big.bin`。
 
 ### 典型场景
@@ -941,6 +942,8 @@ cc-connect cron edit <job-id> <field> <value>   # 可改 cron_expr / prompt / en
 cc-connect cron exec <job-id>
 cc-connect cron del <job-id>
 ```
+
+使用 `cc-connect cron add` 时，同一项目和聊天中完全相同的请求在 5 分钟内复用首次创建的任务。可指定 `--request-id <标识>` 在任务存续期间重试，重启后也有效。需要创建内容相同的独立任务时使用不同标识。受保护的任务还按授权隔离。同一标识用于不同任务内容时会被拒绝。
 
 可选：`--session-mode new-per-run` 每次触发使用新的 agent 会话（默认 `reuse` 与旧行为一致）。`--timeout-mins N` 设置单次调度最长等待分钟数（`0` 表示不限制；省略为 30 分钟）。
 

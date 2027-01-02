@@ -892,6 +892,9 @@ GET /api/v1/status?token=mgmt-secret
 | `silent`      | boolean | 否   | 是否隐藏启动通知                            |
 | `session_mode` | string | 否   | `reuse`（默认）或 `new_per_run`：每次运行新建 agent 会话 |
 | `timeout_mins` | int    | 否   | 单次调度最长等待：省略=30 分钟，`0`=不限制 |
+| `request_id` | string | 否 | 重试标识，不能全为空白，最长 128 字节 |
+
+同一项目和会话中，使用相同的 `request_id` 和创建参数重试会返回已有任务，附带 `reused: true`。标识在任务删除前有效。同一标识用于不同创建参数时返回 HTTP 409。省略标识时，完全相同的请求在 5 分钟内复用首次创建的任务。使用不同标识可以创建内容相同的独立任务。
 
 **响应：**
 

@@ -995,6 +995,7 @@ Notes:
 - `--image` and `--file` can both be repeated.
 - Absolute paths are recommended so the command does not depend on the agent's current working directory.
 - With `attachment_send = "off"`, image/file send-back is blocked but ordinary text replies still work.
+- If a batch stops, the receipt groups items by confirmed, failed, unconfirmed and unattempted status. Each flag has its own numbering starting at 1. For example, `--file[2]` means the second file. Check the chat for unconfirmed items before resending anything. Retry only the missing items.
 - Each attachment is capped at **50 MiB** by default. Configure it with `max_attachment_size_mb` (MiB) in config.toml, or override that value with the `CC_MAX_ATTACHMENT_SIZE_MB` env var (same MiB unit; takes precedence when set), e.g. `CC_MAX_ATTACHMENT_SIZE_MB=100 cc-connect send --file big.bin`.
 
 ### Typical use cases
@@ -1041,6 +1042,8 @@ cc-connect cron edit <job-id> <field> <value>   # e.g. cron_expr, prompt, enable
 cc-connect cron exec <job-id>
 cc-connect cron del <job-id>
 ```
+
+For `cc-connect cron add`, identical requests in the same project and chat reuse the first job for five minutes. Use `--request-id <id>` for reliable retries while the job exists, including after a restart. Supply different IDs to schedule separate copies of the same prompt. Protected jobs are also scoped to the current grant. Reusing an ID with a different payload fails.
 
 Optional: `--session-mode new-per-run` starts a fresh agent session on each run (default is `reuse`, same as before). `--timeout-mins N` sets how long the scheduler waits per run (`0` = no limit; omit = 30 minutes).
 
