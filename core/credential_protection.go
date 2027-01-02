@@ -16,6 +16,12 @@ import (
 type ProtectionRequest struct {
 	Provider                   ProviderConfig
 	DataDir, ConfigPath, Scope string
+	Access                     credentialguard.Access
+	ToolInstructions           string
+	accessKey                  string
+	policy                     protectionPolicy
+	catalog                    *protectionCatalog
+	sessionPolicy, suspended   bool
 }
 
 var errProtectionState = fmt.Errorf("project state cannot be read: %w", credentialguard.ErrUnavailable)
@@ -69,11 +75,15 @@ func (ps *ProjectStateStore) setProtection(on bool, revision uint64) error {
 	if ps.loadFailed || ps.state.ProtectionRevision != revision {
 		return errors.New("project_state: stale or unreadable protection policy")
 	}
-	old := ps.state.CredentialProtection
+	old, access := ps.state.CredentialProtection, ps.state.ProtectionAccess
+	if !on {
+		ps.state.ProtectionAccess = access.revokeElevated()
+	}
 	ps.state.CredentialProtection = on
 	ps.state.ProtectionRevision++
 	if err := ps.saveLocked(); err != nil {
 		ps.state.CredentialProtection = old
+		ps.state.ProtectionAccess = access
 		ps.state.ProtectionRevision = revision
 		return err
 	}
@@ -127,8 +137,14 @@ func (e *Engine) protectionRequest(a Agent, s *Session) (ProtectionRequest, erro
 	}
 	// Side runs can use independent in-memory stores, each starting at s1.
 	created := s.CreatedAt.UTC().Format(time.RFC3339Nano)
-	scope := sha256.Sum256([]byte(e.name + "\x00" + a.Name() + "\x00" + wd + "\x00" + s.ID + "\x00" + created + "\x00" + providerBinding(p)))
-	return ProtectionRequest{Provider: *p, DataDir: e.dataDir, ConfigPath: e.protectionConfigPath, Scope: fmt.Sprintf("%x", scope)}, nil
+	identity := e.name + "\x00" + a.Name() + "\x00" + wd + "\x00" + s.ID + "\x00" + created
+	binding := providerBinding(p)
+	scope := sha256.Sum256([]byte(identity + "\x00" + binding))
+	key := fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
+	catalog := e.protectionCatalogSnapshot()
+	policy, local := e.projectState.policy(key)
+	effective, access, suspended := policy.resolve(binding, catalog)
+	return ProtectionRequest{Provider: *p, DataDir: e.dataDir, ConfigPath: e.protectionConfigPath, Scope: fmt.Sprintf("%x", scope), Access: access, policy: effective, sessionPolicy: local, catalog: catalog, accessKey: key, suspended: suspended}, nil
 }
 
 // Native state lives in separate homes. Never copy a daily CLI account or
@@ -268,6 +284,10 @@ func protectionFailure(err error) MsgKey {
 }
 
 func (e *Engine) protectionStatus(key string) MsgKey {
+	return e.checkProtection(key, nil)
+}
+
+func (e *Engine) checkProtection(key string, report func(credentialguard.ToolReport)) MsgKey {
 	pending := false
 	e.interactiveMu.Lock()
 	for _, state := range e.interactiveStates {
@@ -292,6 +312,7 @@ func (e *Engine) protectionStatus(key string) MsgKey {
 	}
 	req, err := e.protectionRequest(a, s)
 	if err == nil {
+		req.Access.InspectTools = report
 		ctx, cancel := context.WithTimeout(e.ctx, 5*time.Second)
 		defer cancel()
 		err = a.(CredentialProtectionAgent).CheckCredentialProtection(ctx, req)
@@ -309,15 +330,19 @@ func (e *Engine) protectionStatus(key string) MsgKey {
 // sessions. Never interrupt a turn, close another project's process, or run
 // queued messages on the old side of the boundary.
 func (e *Engine) changeProtection(on bool, revision uint64) error {
+	return e.updateProtection("", func() error { return e.projectState.setProtection(on, revision) })
+}
+
+func (e *Engine) updateProtection(accessKey string, apply func() error) error {
 	idle := map[string]*interactiveState{}
 	e.interactiveMu.Lock()
-	if err := e.projectState.setProtection(on, revision); err != nil {
+	if err := apply(); err != nil {
 		e.interactiveMu.Unlock()
 		return err
 	}
 	for key, state := range e.interactiveStates {
 		state.mu.Lock()
-		if state.agentSession != nil && !state.stopped {
+		if state.agentSession != nil && !state.stopped && (accessKey == "" || state.protectedClient != nil && state.protectedClient.accessKey == accessKey) {
 			state.protectionRestart = true
 			if state.busySession == nil || !state.busySession.Busy() {
 				idle[key] = state

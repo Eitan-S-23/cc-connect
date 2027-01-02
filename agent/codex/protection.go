@@ -42,6 +42,7 @@ func (a *Agent) guardConfigLocked(r core.ProtectionRequest) (credentialguard.Con
 		bin = "codex"
 	}
 	return credentialguard.Config{
+		Access:   r.Access,
 		Binary:   bin,
 		Endpoint: credentialguard.Endpoint{Protocol: credentialguard.Responses, Key: p.APIKey, BaseURL: base},
 		WorkDir:  a.workDir, DataDir: r.DataDir, Scope: r.Scope, PrivatePaths: []string{r.ConfigPath, a.codexHome},
@@ -114,6 +115,7 @@ func (a *Agent) StartProtectedSession(ctx context.Context, id string, r core.Pro
 			return nil, err
 		}
 		s.protection = &cfg
+		s.protectedHint = r.ToolInstructions
 		s.nextReasoningEffort = a.GetReasoningEffort
 		s.nextSpeedMode = a.GetSpeedMode
 		return s, nil
@@ -134,6 +136,7 @@ func (a *Agent) StartProtectedSession(ctx context.Context, id string, r core.Pro
 		_ = s.Close()
 		return nil, core.ErrSessionResumeUnsafe
 	}
+	s.protectedHint = r.ToolInstructions
 	s.nextReasoningEffort = a.GetReasoningEffort
 	s.nextSpeedMode = a.GetSpeedMode
 	return s, nil

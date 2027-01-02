@@ -1,6 +1,7 @@
 package credentialguard
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -29,11 +30,14 @@ type Config struct {
 	DataDir      string
 	Scope        string
 	PrivatePaths []string
+	Access       Access
 }
 
 type Process struct {
 	*Proxy
-	config Config
+	config      Config
+	bridgeDir   string
+	closeBridge func()
 }
 
 var runtimeMounts = []string{
@@ -114,6 +118,7 @@ func (c Config) validate() (string, string, error) {
 		shared = append(shared, real)
 	}
 	sensitive := append([]string{data, os.Getenv("CODEX_HOME"), os.Getenv("CLAUDE_CONFIG_DIR"), os.Getenv("GH_CONFIG_DIR")}, c.PrivatePaths...)
+	sensitive = append(sensitive, c.Access.PrivateRoots...)
 	for _, entry := range hidden {
 		sensitive = append(sensitive, filepath.Join(home, entry))
 	}
@@ -136,6 +141,9 @@ func (c Config) validate() (string, string, error) {
 				return "", "", ErrWorkspace
 			}
 		}
+	}
+	if err := c.validateAccess(work, home); err != nil {
+		return "", "", err
 	}
 	sum := sha256.Sum256([]byte(c.Scope))
 	return work, filepath.Join(data, "protected", fmt.Sprintf("%x", sum[:])), nil
@@ -161,7 +169,7 @@ func isDir(s string) bool {
 
 // A workspace may have a local bridge data directory, or CLI configuration
 // next to source. Mask these even when they aren't the configured locations.
-var hidden = []string{".cc-connect", ".codex", ".claude", ".claude.json", ".ssh", ".gnupg", ".aws", ".config", ".docker", ".kube", ".git-credentials", ".netrc", ".npmrc"}
+var hidden = []string{".cc-connect", ".codex", ".claude", ".claude.json", ".gemini", ".cursor", ".copilot", ".opencode", ".ssh", ".gnupg", ".aws", ".config", ".docker", ".kube", ".git-credentials", ".netrc", ".npmrc"}
 
 func masked(work, file string) bool {
 	for _, entry := range hidden {
@@ -186,7 +194,12 @@ func (c Config) Check(ctx context.Context) error {
 	// Run an inert system binary with the real namespace and work tree.
 	// Probe runs read-only, with a throwaway home and no API listener.
 	cmd := exec.CommandContext(probeCtx, "/usr/bin/true")
-	if err := launch(cmd, runner, work, "", nil); err != nil {
+	var tools bytes.Buffer
+	if c.Access.InspectTools != nil {
+		cmd = exec.CommandContext(probeCtx, "/bin/sh", "-c", toolCheck)
+		cmd.Stdout = &tools
+	}
+	if err := c.launch(cmd, runner, work, "", "", nil); err != nil {
 		return err
 	}
 	if err := cmd.Wait(); err != nil {
@@ -194,6 +207,9 @@ func (c Config) Check(ctx context.Context) error {
 			return ErrNamespaces
 		}
 		return ErrIsolation
+	}
+	if c.Access.InspectTools != nil {
+		c.Access.InspectTools(reportTools(tools.String()))
 	}
 	return nil
 }
@@ -206,7 +222,15 @@ func Prepare(ctx context.Context, c Config) (*Process, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Process{Proxy: p, config: c}, nil
+	proc := &Process{Proxy: p, config: c}
+	if c.Access.Handler != nil {
+		if err := proc.listen(); err != nil {
+			p.Close()
+			return nil, err
+		}
+		context.AfterFunc(p.ctx, proc.closeBridge)
+	}
+	return proc, nil
 }
 
 // Start is the only place a configured protected command can reach exec.
@@ -239,7 +263,7 @@ func Start(ctx context.Context, cmd *exec.Cmd) error {
 	if err != nil {
 		return err
 	}
-	return launch(cmd, runner, work, private, env)
+	return p.config.launch(cmd, runner, work, private, p.bridgeDir, env)
 }
 
 func ensurePrivateHome(private string) error {
@@ -294,7 +318,7 @@ func (c Config) StoreInput(name string, data []byte) (string, error) {
 	return filepath.Join(Home, name), nil
 }
 
-func launch(cmd *exec.Cmd, runner, work, private string, env []string) error {
+func (c Config) launch(cmd *exec.Cmd, runner, work, private, bridge string, env []string) error {
 	if len(cmd.ExtraFiles) > 0 {
 		return ErrUnavailable
 	}
@@ -304,6 +328,12 @@ func launch(cmd *exec.Cmd, runner, work, private string, env []string) error {
 	}
 	args := []string{runner, "--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--new-session", "--die-with-parent", "--cap-drop", "ALL",
 		"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run"}
+	// With all capabilities dropped, Linux does not allow mapping UID 0
+	// again in a nested user namespace. Use an unprivileged ID inside this
+	// namespace so a native workspace sandbox can keep its own restrictions.
+	if os.Geteuid() == 0 {
+		args = append(args, "--uid", "1000", "--gid", "1000")
+	}
 	// Start from an empty mount namespace. Share networking, the system runtime
 	// and public trust roots. No host home, daemon socket, agent SSH socket,
 	// host process list, host /tmp or blanket bind of /etc is inherited.
@@ -312,6 +342,7 @@ func launch(cmd *exec.Cmd, runner, work, private string, env []string) error {
 			args = append(args, "--ro-bind", dir, dir)
 		}
 	}
+	args = runtimeAlternatives(args)
 	for _, dir := range runtimeLinks {
 		if target, err := os.Readlink(dir); err == nil {
 			args = append(args, "--symlink", target, dir)
@@ -356,22 +387,38 @@ func launch(cmd *exec.Cmd, runner, work, private string, env []string) error {
 	} else {
 		args = append(args, "--tmpfs", Home)
 	}
-	for _, entry := range hidden {
-		dest := filepath.Join(work, entry)
-		info, err := os.Lstat(dest)
-		if os.IsNotExist(err) {
-			continue
+	args, err = maskPaths(args, work, work, c.Access.Hide)
+	if err != nil {
+		return err
+	}
+	for _, d := range c.Access.Directories {
+		dest := filepath.Join(ShareRoot, d.Name)
+		if err := bind(d.Path, dest, private == "" || !d.Writable); err != nil {
+			return err
 		}
-		if err != nil || info.Mode()&os.ModeSymlink != 0 {
-			return ErrWorkspace
+		args, err = maskPaths(args, d.Path, dest, c.Access.Hide)
+		if err != nil {
+			return err
 		}
-		if info.IsDir() {
-			args = append(args, "--tmpfs", dest, "--remount-ro", dest)
-		} else if info.Mode().IsRegular() {
-			args = append(args, "--ro-bind", "/dev/null", dest)
-		} else {
-			return ErrWorkspace
+	}
+	searchPath := "/usr/local/bin:/usr/bin:/bin:/usr/local/go/bin"
+	if bridge != "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return ErrRuntime
 		}
+		exe, err = canonical(exe)
+		if err != nil {
+			return ErrRuntime
+		}
+		if err := bind(exe, BridgeCLI, true); err != nil {
+			return err
+		}
+		if err := bind(bridge, BridgeRoot, true); err != nil {
+			return err
+		}
+		searchPath = filepath.Dir(BridgeCLI) + ":" + searchPath
+		env = append(env, "CC_CONNECT_BIN="+BridgeCLI, fmt.Sprintf("CC_PROTECTED_MAX_BYTES=%d", c.Access.MaxAttachmentBytes))
 	}
 	if !slices.ContainsFunc(runtimeMounts, func(dir string) bool { return contains(dir, binary) }) {
 		inside := "/run/cc-cli/" + filepath.Base(binary)
@@ -384,7 +431,7 @@ func launch(cmd *exec.Cmd, runner, work, private string, env []string) error {
 	cmd.Path = runner
 	cmd.Dir = "/"
 	cmd.Args = append(args, cmd.Args[1:]...)
-	cmd.Env = append([]string{"HOME=" + Home, "TMPDIR=/tmp", "PATH=/usr/local/bin:/usr/bin:/bin:/usr/local/go/bin", "LANG=C.UTF-8", "NO_PROXY=127.0.0.1,localhost"}, env...)
+	cmd.Env = append([]string{"HOME=" + Home, "TMPDIR=/tmp", "PATH=" + searchPath, "LANG=C.UTF-8", "NO_PROXY=127.0.0.1,localhost"}, env...)
 	if err := cmd.Start(); err != nil {
 		return ErrUnavailable
 	}

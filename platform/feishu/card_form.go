@@ -201,8 +201,12 @@ func (p *Platform) onCardFormSubmit(event *callback.CardActionTriggerEvent, acti
 		}
 		values["providers"] = strings.Join(tokens, ",")
 	}
-	if (strings.HasPrefix(action, "cmd:/usage quota ") || strings.HasPrefix(action, "cmd:/relay ") || strings.HasPrefix(action, "cmd:/handoff ") || strings.HasPrefix(action, "cmd:/project ") || strings.HasPrefix(action, "cmd:/provider manage push-") || strings.HasPrefix(action, "cmd:/notify ")) && core.IsNativeFormCommand(strings.TrimPrefix(action, "cmd:")) {
+	if (strings.HasPrefix(action, "cmd:/usage quota ") || strings.HasPrefix(action, "cmd:/relay ") || strings.HasPrefix(action, "cmd:/handoff ") || strings.HasPrefix(action, "cmd:/project ") || strings.HasPrefix(action, "cmd:/provider manage push-") || strings.HasPrefix(action, "cmd:/notify ") || strings.HasPrefix(action, "cmd:/protect ")) && core.IsNativeFormCommand(strings.TrimPrefix(action, "cmd:")) {
 		for name, v := range event.Event.Action.FormValue {
+			if v == nil && strings.HasPrefix(action, "cmd:/protect ") && (name == "features" || name == "directories") {
+				values[name] = ""
+				continue
+			}
 			if text, ok := v.(string); ok {
 				values[name] = text
 			} else if selected, ok := v.([]any); ok {

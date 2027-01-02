@@ -311,7 +311,7 @@ func newClaudeSession(ctx context.Context, workDir, cliBin string, cliExtraArgs 
 	guard := credentialguard.FromContext(ctx)
 	if guard != nil {
 		// The daemon's prompt files and command socket are outside the
-		// protected filesystem. Include only configured presentation hints.
+		// protected filesystem. Include the protected tool and presentation hints inline.
 		if appended := strings.TrimSpace(platformPrompt + "\n" + appendSystemPrompt); appended != "" {
 			innerArgs = append(innerArgs, "--append-system-prompt", appended)
 		}

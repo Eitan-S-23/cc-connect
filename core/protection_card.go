@@ -4,6 +4,8 @@ import (
 	"crypto/rand"
 	"strings"
 	"time"
+
+	"github.com/chenhg5/cc-connect/internal/credentialguard"
 )
 
 // Buttons are single-use, short-lived, and tied to the actual operator and
@@ -19,6 +21,9 @@ type protectionPanel struct {
 	e             *Engine
 	session, user string
 	inPlace, on   bool
+	forms         bool
+	feedback      string
+	tools         credentialguard.ToolReport
 	revision      uint64
 }
 
@@ -32,6 +37,19 @@ func IsProtectionCommand(text string) bool {
 	return matchPrefix(name, builtinCommands) == "protect"
 }
 
+// Opening a new panel also retires old confirmation and install offers.
+// Different controls on the same panel remain usable until one is chosen.
+func (p protectionPanel) discardPrevious() {
+	e := p.e
+	e.protectionCardsMu.Lock()
+	defer e.protectionCardsMu.Unlock()
+	for id, a := range e.protectionCards {
+		if a.session == p.session && a.user == p.user {
+			delete(e.protectionCards, id)
+		}
+	}
+}
+
 func (p protectionPanel) token(verb, manager string) string {
 	e := p.e
 	e.protectionCardsMu.Lock()
@@ -41,7 +59,7 @@ func (p protectionPanel) token(verb, manager string) string {
 	}
 	now := time.Now()
 	for k, a := range e.protectionCards {
-		if now.After(a.expires) || a.session == p.session && a.user == p.user || len(e.protectionCards) >= 256 {
+		if now.After(a.expires) || a.session == p.session && a.user == p.user && a.verb == verb || len(e.protectionCards) >= 256 {
 			delete(e.protectionCards, k)
 		}
 	}
@@ -71,7 +89,8 @@ func (p protectionPanel) consume(token, verb string) (string, bool) {
 
 func (e *Engine) cmdProtect(platform Platform, msg *Message, args []string) {
 	_, inPlace := platform.(AuthenticatedCardNavigable)
-	card, install := e.prepareProtectionCard(args, msg.SessionKey, msg.UserID, inPlace && supportsCards(platform), false)
+	forms, ok := platform.(CardFormSender)
+	card, install := e.protectionPanelFor(args, msg.SessionKey, msg.UserID, inPlace && supportsCards(platform), false, ok && forms.SupportsCardForms(), msg.Form)
 	rc := msg.ReplyCtx
 	e.replyWithCard(platform, rc, card)
 	if install != nil {
@@ -83,15 +102,15 @@ func (e *Engine) cmdProtect(platform Platform, msg *Message, args []string) {
 
 // Authenticated navigation handlers run off the platform callback thread.
 // The platform updates the original card on completion, even for slow installs.
-func (e *Engine) protectionCard(args []string, session, user string) *Card {
-	card, install := e.prepareProtectionCard(args, session, user, true, true)
+func (e *Engine) protectionCard(args []string, session, user string, forms bool) *Card {
+	card, install := e.protectionPanelFor(args, session, user, true, true, forms, nil)
 	if install != nil {
 		return install()
 	}
 	return card
 }
 
-func (e *Engine) prepareProtectionCard(args []string, session, user string, inPlace, callback bool) (*Card, func() *Card) {
+func (e *Engine) protectionPanelFor(args []string, session, user string, inPlace, callback, forms bool, submission *CardFormSubmission) (*Card, func() *Card) {
 	title := e.i18n.T("protect_title")
 	if user == "" || session == "" || !e.isAdmin(user) {
 		return e.simpleCard(title, "grey", e.i18n.Tf(MsgAdminRequired, "/protect")), nil
@@ -99,10 +118,20 @@ func (e *Engine) prepareProtectionCard(args []string, session, user string, inPl
 	if e.relayCommandDisabled("protect", user) {
 		return e.simpleCard(title, "grey", e.i18n.Tf(MsgCommandDisabled, "/protect")), nil
 	}
-	p := protectionPanel{e: e, session: session, user: user, inPlace: inPlace}
+	p := protectionPanel{e: e, session: session, user: user, inPlace: inPlace, forms: forms}
 	p.on, p.revision = e.projectState.protection()
 	var verb, approvedManager string
-	if len(args) > 0 {
+	if submission != nil || len(args) > 0 && args[0] == "set" {
+		if !p.on || callback || submission != nil && !forms {
+			return p.stale(), nil
+		}
+		result := p.submitAccess(args, submission)
+		if result == "protect_stale" {
+			return p.stale(), nil
+		}
+		p.feedback = e.i18n.T(result)
+		p.on, p.revision = e.projectState.protection()
+	} else if len(args) > 0 {
 		verb = strings.ToLower(args[0])
 		valid := len(args) == 1 && !callback && (verb == "on" || verb == "off")
 		if len(args) == 2 {
@@ -120,7 +149,7 @@ func (e *Engine) prepareProtectionCard(args []string, session, user string, inPl
 		}
 		p.on, p.revision = !p.on, p.revision+1
 	}
-	status := e.protectionStatus(session)
+	status := e.checkProtection(session, func(r credentialguard.ToolReport) { p.tools = r })
 	if status == MsgProtectMissing && p.on && (verb == "install" || verb == "on" && e.protectionAutoInstall.Load()) {
 		return p.prepareInstall(approvedManager, verb == "on")
 	}
@@ -139,6 +168,7 @@ func (p protectionPanel) prefix() string {
 }
 
 func (p protectionPanel) render(status MsgKey, verb string) *Card {
+	p.discardPrevious()
 	e := p.e
 	prefix := p.prefix()
 	color := "orange"
@@ -149,6 +179,9 @@ func (p protectionPanel) render(status MsgKey, verb string) *Card {
 		color = "grey"
 	}
 	b := NewCard().Title(e.i18n.T("protect_title")+" · "+e.name, color).Markdown(e.i18n.T(status))
+	if p.feedback != "" {
+		b.Markdown(p.feedback)
+	}
 	if verb == "off" && p.on {
 		confirm := "confirm " + p.token("confirm", "")
 		b.Markdown(e.i18n.T("protect_confirm_info")).ButtonsEqual(DangerBtn(e.i18n.T("protect_confirm"), prefix+confirm), DefaultBtn(e.i18n.T("protect_cancel"), strings.TrimSpace(prefix)))
@@ -174,6 +207,9 @@ func (p protectionPanel) render(status MsgKey, verb string) *Card {
 		} else {
 			b.ButtonsEqual(PrimaryBtn(e.i18n.T(MsgProtectRecheck), strings.TrimSpace(prefix)), disable)
 		}
+	}
+	if p.on {
+		p.addAccessPanel(b)
 	}
 	return b.Note(e.i18n.T("protect_usage")).Build()
 }

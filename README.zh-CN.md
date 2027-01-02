@@ -558,6 +558,8 @@ cc-connect doctor user-isolation
 
 项目管理员可用 `/protect` 打开交互卡片，或用 `/protect on` 开启保护。`/protect off` 需要二次确认。默认关闭，仅影响当前项目。正在运行的任务按原权限完成，下一轮使用新设置。用 `/status` 查看状态。
 
+开启后，飞书卡片可多选文件、图片、音视频回传，默认仅修改当前会话，也可保存为项目默认值。附件只能发回当前聊天，仍受实例附件开关、大小限制和平台能力约束。定时提问与额外目录默认关闭。主机管理员可用 `protect_directories` 预设候选目录和写权限上限，再由项目管理员授权。用 `protect_hide` 指定始终遮蔽的相对路径。
+
 开启需要 Linux、可用的用户命名空间、支持文件描述符绑定的 bubblewrap，以及配置了专用 API 密钥的本机 Codex 或 Claude Code。缺少 bubblewrap 时，已具备 root 权限且有受支持包管理器的实例可在 `/protect` 卡片上由管理员确认安装并自动复检。取消安装或检查失败时，新会话仍会被阻止。工作区和网络仍受 `/mode` 约束。请先阅读[使用条件和保护边界](docs/credential-protection.md)。
 
 ### 🔄 Provider 管理

@@ -3553,3 +3553,22 @@ func TestCUJ_P1_ProtectBeforeQueuedTurn(t *testing.T) {
 func TestCUJ_P2_InstallMissingProtectionDependency(t *testing.T) {
 	runProtectionInstallJourney(t)
 }
+
+func TestCUJ_P3_ProtectAccessChoice(t *testing.T) {
+	env, _ := protectionEnv(t)
+	env.userSends("admin", "/protect on")
+	first := env.lastSent()
+	if !assert.Contains(t, first, "/protect set ") {
+		return
+	}
+	code := strings.Fields(strings.SplitN(first, "/protect set ", 2)[1])[0]
+	env.userSends("admin", "/protect set "+code+" session images,env -")
+	assert.Contains(t, env.lastSent(), "Saved.")
+	env.userSends("admin", "/protect")
+	assert.Contains(t, env.lastSent(), "Using this conversation")
+	assert.Contains(t, env.lastSent(), "Send images / Hide existing .env")
+	env.userSends("second-admin", "/protect")
+	assert.Contains(t, env.lastSent(), "Using project defaults")
+	env.userSends("admin", "/protect set "+code+" project files -")
+	assert.Contains(t, env.lastSent(), "expired")
+}

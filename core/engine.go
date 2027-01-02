@@ -535,6 +535,7 @@ type Engine struct {
 	baseWorkDir                  string
 	projectState                 *ProjectStateStore
 	protectionConfigPath         string
+	protectionResources          atomic.Pointer[protectionCatalog]
 	protectionCardsMu            sync.Mutex
 	protectionCards              map[string]protectionAction
 	protectionAutoInstall        atomic.Bool
@@ -744,6 +745,8 @@ type interactiveState struct {
 	// goes idle so the next turn picks up the new settings.
 	restartAfterTurn  bool
 	protectionRestart bool
+	protectedClient   *protectedClient
+	protectedTurn     uint64
 	protected         bool
 	compacting        bool
 }
@@ -1680,6 +1683,12 @@ func (e *Engine) ActiveSessionKeys() []string {
 // It finds the platform that owns the session key, reconstructs a reply context,
 // and processes the message as if the user sent it.
 func (e *Engine) ExecuteCronJob(job *CronJob) error {
+	if job.ProtectedGrant != "" {
+		a, sm := e.sessionContextForKey(job.SessionKey)
+		if sm == nil || !e.allowProtectedJob(job, a, sm.FindByID(sm.ActiveSessionID(job.SessionKey))) {
+			return errProtectedJob
+		}
+	}
 	e.hooks.Emit(HookEvent{
 		Event:      HookEventCronTriggered,
 		SessionKey: job.SessionKey,
@@ -1727,7 +1736,7 @@ func (e *Engine) ExecuteCronJob(job *CronJob) error {
 	var replyCtx any
 	var err error
 	if !job.Mute {
-		if resolver, ok := targetPlatform.(CronReplyTargetResolver); ok {
+		if resolver, ok := targetPlatform.(CronReplyTargetResolver); ok && job.ProtectedGrant == "" {
 			resolvedSessionKey, resolvedReplyCtx, err := resolver.ResolveCronReplyTarget(sessionKey, cronRunTitle(job))
 			if err != nil {
 				if !errors.Is(err, ErrNotSupported) {
@@ -1843,6 +1852,10 @@ func (e *Engine) ExecuteCronJob(job *CronJob) error {
 		useNewSession = job.UsesNewSessionPerRun()
 	}
 
+	if job.ProtectedGrant != "" {
+		useNewSession = false
+		msg.protectedCron = job
+	}
 	if useNewSession {
 		msg.SessionKey = runSessionKey
 		session := sessions.NewSideSession(runSessionKey, "cron-"+job.ID)
@@ -4361,7 +4374,7 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 	}
 	preserveConversation := turn != nil && turn.boundary == RelayFullAccess
 	preserveConversation = preserveConversation || msg.relaySetup != nil || msg.relayFollowup != nil || msg.contextMaintenanceResume || session.contextIdentityProtected()
-	state := e.getOrCreateInteractiveStateWithPolicy(interactiveKey, p, msg.ReplyCtx, session, sessions, agentOverride, ccSessionKey, preserveConversation)
+	state := e.getBoundInteractiveState(interactiveKey, p, msg.ReplyCtx, session, sessions, agentOverride, ccSessionKey, preserveConversation, msg.protectedCron)
 	// Preserve the previous turn's recipient until its reader relinquishes ownership.
 	e.stopUnsolicitedReader(state)
 
@@ -4381,6 +4394,7 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 	}
 	state.platform = p
 	state.replyCtx = msg.ReplyCtx
+	state.protectedTurn = lockGen
 	state.ccSessionKey = ccSessionKey
 	if state.ccSessionKey == "" {
 		state.ccSessionKey = interactiveKey
@@ -4730,6 +4744,10 @@ func (e *Engine) getOrCreateInteractiveStateWith(sessionKey string, p Platform, 
 }
 
 func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Platform, replyCtx any, session *Session, sessions *SessionManager, agentOverride Agent, ccSessionKey string, preserveConversation bool, reuse ...*interactiveState) *interactiveState {
+	return e.getBoundInteractiveState(sessionKey, p, replyCtx, session, sessions, agentOverride, ccSessionKey, preserveConversation, nil, reuse...)
+}
+
+func (e *Engine) getBoundInteractiveState(sessionKey string, p Platform, replyCtx any, session *Session, sessions *SessionManager, agentOverride Agent, ccSessionKey string, preserveConversation bool, job *CronJob, reuse ...*interactiveState) *interactiveState {
 	// /stop removes the state from the map immediately but tears the process
 	// down in the background. Wait that teardown out *before* taking the lock:
 	// spawning now would start a second process on the same agent session ID
@@ -4739,6 +4757,17 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 	e.interactiveMu.Lock()
 	defer e.interactiveMu.Unlock()
 
+	agent := e.agent
+	if agentOverride != nil {
+		agent = agentOverride
+	}
+	ccKey := sessionKey
+	if ccSessionKey != "" {
+		ccKey = ccSessionKey
+	}
+	if job != nil && (job.SessionKey != ccSessionKey || !e.allowProtectedJob(job, agent, session)) {
+		return &interactiveState{platform: p, replyCtx: replyCtx, startError: errProtectedJob}
+	}
 	state, ok := e.interactiveStates[sessionKey]
 	var reusable *interactiveState
 	if len(reuse) > 0 {
@@ -4760,8 +4789,13 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 		// If wantID is empty (/new, cleared session) but the process already has
 		// a concrete ID, reusing would keep --resume context — recycle (#238).
 		state.mu.Lock()
+		client := state.protectedClient
 		needRecycle := state.protectionRestart || state.protected != e.protectionRequired() || currentID != "" && (wantID == "" || wantID != currentID)
+		protected := state.protected
 		state.mu.Unlock()
+		if protected && !needRecycle {
+			needRecycle = !client.matches(agent, session, ccKey, job)
+		}
 		if !needRecycle {
 			state.mu.Lock()
 			state.busySession = session
@@ -4783,11 +4817,6 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 		ok = false // prevent reading stale settings below
 	}
 
-	// Select the agent to use for this session
-	agent := e.agent
-	if agentOverride != nil {
-		agent = agentOverride
-	}
 	failResume := func(reason MsgKey) *interactiveState {
 		if reusable != nil {
 			reusable.mu.Lock()
@@ -4806,11 +4835,13 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 	if protectErr != nil {
 		return failResume(protectionFailure(protectErr))
 	}
-	ccKey := sessionKey
-	if ccSessionKey != "" {
-		ccKey = ccSessionKey
+	var client *protectedClient
+	if protection != nil {
+		client = e.bindProtectedClient(protection, sessionKey, ccKey, session)
 	}
-
+	if job != nil && (client == nil || client.grant() != job.ProtectedGrant) {
+		return failResume("protect_blocked")
+	}
 	// Inject per-session env vars so the agent subprocess can call `cc-connect cron add` etc.
 	if inj, ok := agent.(SessionEnvInjector); ok && protection == nil {
 		envVars := []string{
@@ -4994,6 +5025,7 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 	newState := &interactiveState{
 		agentSession:     agentSession,
 		protected:        protection != nil,
+		protectedClient:  client,
 		busySession:      session,
 		platform:         p,
 		replyCtx:         replyCtx,
@@ -5004,6 +5036,7 @@ func (e *Engine) getOrCreateInteractiveStateWithPolicy(sessionKey string, p Plat
 		reusable.mu.Lock()
 		reusable.agentSession = agentSession
 		reusable.protected = protection != nil
+		reusable.protectedClient = client
 		reusable.protectionRestart = false
 		reusable.startError = nil
 		reusable.agent = agent
@@ -7387,6 +7420,9 @@ func (e *Engine) processInteractiveAttempt(state *interactiveState, session *Ses
 				remainingQueue := len(state.pendingMessages)
 				state.platform = queued.platform
 				state.replyCtx = queued.replyCtx
+				if state.protected && queued.msgSessionKey != "" {
+					state.ccSessionKey = queued.msgSessionKey
+				}
 				state.currentMessageID = queued.messageID
 				state.queueReceipt = nil
 				state.retryHistory = nil
@@ -7844,6 +7880,9 @@ func (e *Engine) drainPendingMessages(state *interactiveState, session *Session,
 		state.pendingMessages = state.pendingMessages[1:]
 		state.platform = queued.platform
 		state.replyCtx = queued.replyCtx
+		if state.protected && queued.msgSessionKey != "" {
+			state.ccSessionKey = queued.msgSessionKey
+		}
 		state.currentMessageID = queued.messageID
 		state.queueReceipt = nil
 		state.retryHistory = nil
@@ -12882,6 +12921,10 @@ func (e *Engine) SendToSessionWithOptions(sessionKey, message string, images []I
 		return err
 	}
 
+	return e.sendResolved(state, p, replyCtx, message, images, files, opts)
+}
+
+func (e *Engine) sendResolved(state *interactiveState, p Platform, replyCtx any, message string, images []ImageAttachment, files []FileAttachment, opts SendOptions) error {
 	if message == "" && len(images) == 0 && len(files) == 0 {
 		return fmt.Errorf("message or attachment is required")
 	}
@@ -13230,6 +13273,10 @@ func (e *Engine) SendAudiosToSession(sessionKey string, audios []FileAttachment)
 	if err != nil {
 		return err
 	}
+	return e.sendResolvedAudios(p, replyCtx, audios)
+}
+
+func (e *Engine) sendResolvedAudios(p Platform, replyCtx any, audios []FileAttachment) error {
 	if e.attachmentSendDisabled.Load() {
 		return ErrAttachmentSendDisabled
 	}
@@ -13274,6 +13321,10 @@ func (e *Engine) SendVideosToSession(sessionKey string, videos []FileAttachment)
 	if err != nil {
 		return err
 	}
+	return e.sendResolvedVideos(p, replyCtx, videos)
+}
+
+func (e *Engine) sendResolvedVideos(p Platform, replyCtx any, videos []FileAttachment) error {
 	if e.attachmentSendDisabled.Load() {
 		return ErrAttachmentSendDisabled
 	}

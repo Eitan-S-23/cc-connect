@@ -181,6 +181,7 @@ type appServerSession struct {
 	extraEnv            []string
 	codexHome           string
 	promptPreamble      string
+	protectedHint       string
 
 	nextReasoningEffort func() string
 	appliedEffort       atomic.Pointer[string]
@@ -628,9 +629,13 @@ func (s *appServerSession) Send(prompt string, messageID string, images []core.I
 	s.stateMu.Lock()
 	turnRevision := s.turnRevision
 	activeTurn := s.currentTurn
-	if activeTurn == "" && !s.preambleSent {
-		prompt = prependCodexPromptPreamble(prompt, s.promptPreamble)
-		s.preambleSent = true
+	if activeTurn == "" {
+		preamble := s.protectedHint
+		if !s.preambleSent {
+			preamble = strings.TrimSpace(s.promptPreamble + "\n" + preamble)
+			s.preambleSent = true
+		}
+		prompt = prependCodexPromptPreamble(prompt, preamble)
 	}
 	s.stateMu.Unlock()
 

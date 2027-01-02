@@ -39,6 +39,7 @@ type codexSession struct {
 	cliExtraArgs        []string // extra args from cmd, prepended before exec args
 	extraEnv            []string
 	promptPreamble      string
+	protectedHint       string
 	events              chan core.Event
 	threadID            atomic.Value // stores string — Codex thread_id
 	ctx                 context.Context
@@ -165,9 +166,11 @@ func (cs *codexSession) Send(prompt string, messageID string, images []core.Imag
 	}
 
 	isResume := cs.CurrentSessionID() != ""
+	preamble := cs.protectedHint
 	if !isResume {
-		prompt = prependCodexPromptPreamble(prompt, cs.promptPreamble)
+		preamble = strings.TrimSpace(cs.promptPreamble + "\n" + preamble)
 	}
+	prompt = prependCodexPromptPreamble(prompt, preamble)
 	args := cs.buildExecArgs(prompt, imagePaths)
 	if len(cs.cliExtraArgs) > 0 {
 		args = append(append([]string{}, cs.cliExtraArgs...), args...)

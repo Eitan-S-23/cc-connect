@@ -37,6 +37,7 @@ func (t NotifyTriggers) all(enabled bool) NotifyTriggers {
 }
 
 type projectStateData struct {
+	ProtectionAccess        protectionAccessState                  `json:"protection_access,omitzero"`
 	CredentialProtection    bool                                   `json:"credential_protection,omitempty"`
 	ProtectionRevision      uint64                                 `json:"protection_revision,omitempty"`
 	RefreshedModels         map[string]refreshedModelCatalog       `json:"refreshed_models,omitempty"`

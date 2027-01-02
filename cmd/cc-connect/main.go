@@ -234,6 +234,10 @@ var topLevelCommandHandlers = map[string]func([]string){
 }
 
 func main() {
+	if protectedCLI() {
+		runProtectedCLI(os.Args[1:])
+		return
+	}
 	if len(os.Args) == 3 && os.Args[1] == "_daemon-restart-controller" {
 		if err := daemon.RunRestartController(os.Args[2]); err != nil {
 			fmt.Fprintln(os.Stderr, "Restart controller:", err)
@@ -465,6 +469,7 @@ func main() {
 		engine.SetProjectStateStore(projectState)
 		engine.SetDataDir(cfg.DataDir)
 		engine.SetProtectionConfigPath(configPath)
+		engine.SetProtectionResources(proj.ProtectDirectories, proj.ProtectHide, cfg.ProtectedRoots())
 		engine.SetSumStore(usageStore)
 
 		// Wire multi-workspace mode
@@ -1945,6 +1950,8 @@ func reloadConfig(configPath, projName string, engine *core.Engine) (*core.Confi
 	engine.SetAttachmentSendEnabled(cfg.AttachmentSend != "off")
 	engine.SetProtectionAutoInstall(cfg.ProtectAutoInstall)
 	engine.SetMaxAttachmentSize(resolveMaxAttachmentSize(cfg))
+
+	engine.SetProtectionResources(proj.ProtectDirectories, proj.ProtectHide, cfg.ProtectedRoots())
 
 	// Reload filter_external_sessions
 	engine.SetFilterExternalSessions(proj.FilterExternalSessions != nil && *proj.FilterExternalSessions)

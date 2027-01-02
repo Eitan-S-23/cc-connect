@@ -26,6 +26,10 @@ import (
 // Some adapters run list/version commands without their configured extra args.
 // Intercept fixture children before Go's test runner can recursively run tests.
 func TestMain(m *testing.M) {
+	if protectedCLI() {
+		main()
+		return
+	}
 	if os.Getenv("CC_TEST_RETRY_AGENT") != "" {
 		runRetryFixtureCLI()
 		os.Exit(0)

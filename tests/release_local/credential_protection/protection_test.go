@@ -77,7 +77,7 @@ func TestProtectionRealProviderTurns(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Second)
 			defer cancel()
 			var seen atomic.Int32
-			var history atomic.Bool
+			var history, tools atomic.Bool
 			const key = "fixture-dedicated-key"
 			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodPost || r.URL.Path != tc.path || r.Header.Get("Authorization") != "Bearer "+key {
@@ -88,6 +88,9 @@ func TestProtectionRealProviderTurns(t *testing.T) {
 				data, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
 				if err != nil || strings.Contains(string(data), "ambient-fixture") || strings.Contains(string(data), key) {
 					t.Error("invalid request body")
+				}
+				if strings.Contains(string(data), "protected-tool-hint") {
+					tools.Store(true)
 				}
 				if strings.Contains(string(data), "fixture-turn-1") && strings.Contains(string(data), "fixture-turn-2") {
 					history.Store(true)
@@ -105,6 +108,8 @@ func TestProtectionRealProviderTurns(t *testing.T) {
 			guard := agent.(core.CredentialProtectionAgent)
 			guard.SetCredentialProtectionCheck(func() bool { return true })
 			req := core.ProtectionRequest{DataDir: t.TempDir(), Scope: "fixture", Provider: core.ProviderConfig{Name: "local-test", BaseURL: srv.URL + "/v1", APIKey: key}}
+			req.ToolInstructions = "protected-tool-hint"
+			req.Access.Handler = http.NotFoundHandler()
 			id := ""
 			for turn := 1; turn <= 2; turn++ {
 				s, err := guard.StartProtectedSession(ctx, id, req)
@@ -135,6 +140,7 @@ func TestProtectionRealProviderTurns(t *testing.T) {
 				}()
 			}
 			require.GreaterOrEqual(t, seen.Load(), int32(2))
+			require.True(t, tools.Load(), "protected instructions did not reach the local model")
 			require.True(t, history.Load(), "second request did not resume the protected conversation")
 		})
 	}

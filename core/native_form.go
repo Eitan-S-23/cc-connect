@@ -34,7 +34,8 @@ func IsNativeFormCommand(command string) bool {
 		return true
 	}
 	switch command {
-	case "/provider new submit", "/provider new cancel",
+	case "/protect save", "/protect inherit", "/protect defaults", "/protect cancel-access",
+		"/provider new submit", "/provider new cancel",
 		"/project choose", "/project preview", "/project discard", "/project edit-item", "/project save-item",
 		"/provider manage edit-select", "/provider manage edit-submit", "/provider manage sync-confirm",
 		"/provider manage push-next", "/provider manage push-prev", "/provider manage push-preview",

@@ -455,6 +455,7 @@ type CardFormSubmission struct {
 
 // Message represents a unified incoming message from any platform.
 type Message struct {
+	protectedCron            *CronJob
 	contextMaintenanceResume bool
 
 	SessionKey    string // unique key for user context, e.g. "feishu:{chatID}:{userID}"
@@ -578,4 +579,29 @@ type AgentSessionInfo struct {
 	MessageCount int
 	ModifiedAt   time.Time
 	GitBranch    string
+}
+
+// AttachmentMatchesMediaType applies the same media checks in the sender
+// and on the receiving side of a protected delivery channel.
+func AttachmentMatchesMediaType(mimeType, fileName, mediaType string) bool {
+	ext := strings.ToLower(filepath.Ext(fileName))
+	switch mediaType {
+	case "audio":
+		if strings.HasPrefix(mimeType, "audio/") {
+			return true
+		}
+		switch ext {
+		case ".aac", ".flac", ".m4a", ".mp3", ".oga", ".ogg", ".opus", ".wav":
+			return true
+		}
+	case "video":
+		if strings.HasPrefix(mimeType, "video/") {
+			return true
+		}
+		switch ext {
+		case ".avi", ".m4v", ".mkv", ".mov", ".mp4", ".webm":
+			return true
+		}
+	}
+	return false
 }

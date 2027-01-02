@@ -38,6 +38,7 @@ func (a *Agent) guardConfigLocked(r core.ProtectionRequest) (credentialguard.Con
 		base = "https://api.anthropic.com"
 	}
 	return credentialguard.Config{
+		Access:   r.Access,
 		Binary:   a.cmd,
 		Endpoint: credentialguard.Endpoint{Protocol: credentialguard.Messages, Key: p.APIKey, BaseURL: base, Bearer: p.BaseURL != ""},
 		WorkDir:  a.workDir, DataDir: r.DataDir, Scope: r.Scope, PrivatePaths: []string{r.ConfigPath, a.ccDataDir},
@@ -72,6 +73,7 @@ func (a *Agent) StartProtectedSession(ctx context.Context, id string, r core.Pro
 	if err != nil {
 		return nil, err
 	}
+	appendPrompt = strings.TrimSpace(appendPrompt + "\n" + r.ToolInstructions)
 	s, err := newClaudeSession(credentialguard.WithProcess(ctx, proxy), cfg.WorkDir, bin, nil, "", model, effort, id, mode, prompt, appendPrompt, allow, deny, nil, nil, platformPrompt, false, core.SpawnOptions{}, maxTokens, "", lang)
 	if err != nil {
 		proxy.Close()

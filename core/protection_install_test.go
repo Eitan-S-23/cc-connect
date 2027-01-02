@@ -133,7 +133,7 @@ func TestProtectInstallStaleApprovalAndRevocation(t *testing.T) {
 				e.SetProtectionAutoInstall(true)
 				args = []string{"on"}
 			}
-			card, work := e.prepareProtectionCard(args, "test:admin", "admin", false, false)
+			card, work := e.protectionPanelFor(args, "test:admin", "admin", false, false, false, nil)
 			switch change {
 			case "admin":
 				e.SetAdminFrom("second-admin")

@@ -2,13 +2,11 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"mime"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -42,13 +40,7 @@ func runSend(args []string) {
 		os.Exit(1)
 	}
 
-	client := &http.Client{
-		Transport: &http.Transport{
-			DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
-				return net.Dial("unix", sockPath)
-			},
-		},
-	}
+	client := commandClient(sockPath)
 
 	resp, err := client.Post("http://unix/send", "application/json", bytes.NewReader(payload))
 	if err != nil {
@@ -179,7 +171,7 @@ func parseSendArgs(args []string) (core.SendRequest, string, error) {
 		req.Message = strings.Join(positional, " ")
 	}
 
-	maxAtt := resolveMaxAttachmentSize(loadSendConfigBestEffort())
+	maxAtt := sendAttachmentLimit()
 
 	images, err := loadImageAttachments(imagePaths, maxAtt)
 	if err != nil {
@@ -249,35 +241,12 @@ func loadTypedFileAttachments(paths []string, mediaType string, maxSize int64) (
 		if err != nil {
 			return nil, err
 		}
-		if !attachmentMatchesMediaType(mimeType, fileName, mediaType) {
+		if !core.AttachmentMatchesMediaType(mimeType, fileName, mediaType) {
 			return nil, fmt.Errorf("%s is not %s media (detected mime: %s)", path, mediaType, mimeType)
 		}
 		files = append(files, core.FileAttachment{MimeType: mimeType, Data: data, FileName: fileName})
 	}
 	return files, nil
-}
-
-func attachmentMatchesMediaType(mimeType, fileName, mediaType string) bool {
-	ext := strings.ToLower(filepath.Ext(fileName))
-	switch mediaType {
-	case "audio":
-		if strings.HasPrefix(mimeType, "audio/") {
-			return true
-		}
-		switch ext {
-		case ".aac", ".flac", ".m4a", ".mp3", ".oga", ".ogg", ".opus", ".wav":
-			return true
-		}
-	case "video":
-		if strings.HasPrefix(mimeType, "video/") {
-			return true
-		}
-		switch ext {
-		case ".avi", ".m4v", ".mkv", ".mov", ".mp4", ".webm":
-			return true
-		}
-	}
-	return false
 }
 
 // loadSendConfigBestEffort loads config.toml — resolved the same way the
@@ -308,9 +277,20 @@ func readAttachment(path string, maxSize int64) ([]byte, string, string, error) 
 		return nil, "", "", fmt.Errorf("attachment %s exceeds size limit (%d MB)", path, maxSize>>20)
 	}
 
-	data, err := os.ReadFile(cleaned)
+	if !info.Mode().IsRegular() {
+		return nil, "", "", fmt.Errorf("attachment must be a regular file")
+	}
+	file, err := os.Open(cleaned)
 	if err != nil {
 		return nil, "", "", fmt.Errorf("read attachment %s: %w", path, err)
+	}
+	defer func() { _ = file.Close() }()
+	data, err := io.ReadAll(io.LimitReader(file, maxSize+1))
+	if err != nil {
+		return nil, "", "", fmt.Errorf("read attachment %s: %w", path, err)
+	}
+	if int64(len(data)) > maxSize {
+		return nil, "", "", fmt.Errorf("attachment exceeds size limit")
 	}
 	fileName := filepath.Base(cleaned)
 	return data, fileName, detectAttachmentMimeType(fileName, data), nil
@@ -344,6 +324,9 @@ func decodeSendPayload(data []byte, req *core.SendRequest) error {
 }
 
 func resolveSocketPath(dataDir string) string {
+	if protectedCLI() {
+		return protectedRequestPath()
+	}
 	if dataDir != "" {
 		return filepath.Join(dataDir, "run", "api.sock")
 	}

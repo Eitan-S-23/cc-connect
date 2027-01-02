@@ -21,23 +21,25 @@ import (
 
 // CronJob represents a persisted scheduled task.
 type CronJob struct {
-	ID          string    `json:"id"`
-	Project     string    `json:"project"`
-	SessionKey  string    `json:"session_key"`
-	CronExpr    string    `json:"cron_expr"`
-	Prompt      string    `json:"prompt"`
-	Exec        string    `json:"exec,omitempty"`     // shell command; mutually exclusive with Prompt
-	WorkDir     string    `json:"work_dir,omitempty"` // working directory for exec; empty = agent work_dir
-	Description string    `json:"description"`
-	Enabled     bool      `json:"enabled"`
-	Silent      *bool     `json:"silent,omitempty"`       // suppress start notification; nil = use global default
-	Mute        bool      `json:"mute,omitempty"`         // suppress ALL messages (start + result); job runs silently
-	SessionMode string    `json:"session_mode,omitempty"` // "" or "reuse" = share active session; "new_per_run" = fresh session each run
-	Mode        string    `json:"mode,omitempty"`         // permission mode override for this job; "" = use project default
-	TimeoutMins *int      `json:"timeout_mins,omitempty"` // nil = default 30m wait; 0 = no limit; >0 = minutes
-	CreatedAt   time.Time `json:"created_at"`
-	LastRun     time.Time `json:"last_run,omitempty"`
-	LastError   string    `json:"last_error,omitempty"`
+	// ProtectedGrant is only issued by a session-bound protection client.
+	ProtectedGrant string    `json:"protected_grant,omitempty"`
+	ID             string    `json:"id"`
+	Project        string    `json:"project"`
+	SessionKey     string    `json:"session_key"`
+	CronExpr       string    `json:"cron_expr"`
+	Prompt         string    `json:"prompt"`
+	Exec           string    `json:"exec,omitempty"`     // shell command; mutually exclusive with Prompt
+	WorkDir        string    `json:"work_dir,omitempty"` // working directory for exec; empty = agent work_dir
+	Description    string    `json:"description"`
+	Enabled        bool      `json:"enabled"`
+	Silent         *bool     `json:"silent,omitempty"`       // suppress start notification; nil = use global default
+	Mute           bool      `json:"mute,omitempty"`         // suppress ALL messages (start + result); job runs silently
+	SessionMode    string    `json:"session_mode,omitempty"` // "" or "reuse" = share active session; "new_per_run" = fresh session each run
+	Mode           string    `json:"mode,omitempty"`         // permission mode override for this job; "" = use project default
+	TimeoutMins    *int      `json:"timeout_mins,omitempty"` // nil = default 30m wait; 0 = no limit; >0 = minutes
+	CreatedAt      time.Time `json:"created_at"`
+	LastRun        time.Time `json:"last_run,omitempty"`
+	LastError      string    `json:"last_error,omitempty"`
 }
 
 // IsShellJob returns true if the job runs a shell command directly.
@@ -376,6 +378,9 @@ func updateJobField(job *CronJob, field string, value any) error {
 			return nil
 		}
 	}
+	if toExportedFieldName(field) == "ProtectedGrant" {
+		return errors.New("protected grant is immutable")
+	}
 	// Fallback: try to set string field via reflection
 	if v, ok := value.(string); ok {
 		rv := reflect.ValueOf(job).Elem()
@@ -651,8 +656,22 @@ func (cs *CronScheduler) scheduleJob(job *CronJob) error {
 	return nil
 }
 
+// Take the snapshot under the same lock as edits. In particular, a protected
+// prompt must retain the fields that passed authorization until dispatch.
+func (s *CronStore) executionSnapshot(id string) *CronJob {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, j := range s.jobs {
+		if j.ID == id {
+			copyJob := *j
+			return &copyJob
+		}
+	}
+	return nil
+}
+
 func (cs *CronScheduler) executeJob(jobID string) {
-	job := cs.store.Get(jobID)
+	job := cs.store.executionSnapshot(jobID)
 	if job == nil {
 		return
 	}
@@ -662,7 +681,7 @@ func (cs *CronScheduler) executeJob(jobID string) {
 // RunJobNow triggers a persisted cron job immediately in the background.
 // Disabled jobs are allowed to run manually; only scheduled executions enforce Enabled.
 func (cs *CronScheduler) RunJobNow(id string) error {
-	job := cs.store.Get(id)
+	job := cs.store.executionSnapshot(id)
 	if job == nil {
 		return fmt.Errorf("%w: %q", ErrCronJobNotFound, id)
 	}
@@ -672,8 +691,7 @@ func (cs *CronScheduler) RunJobNow(id string) error {
 	if !ok {
 		return fmt.Errorf("%w: %q", ErrCronProjectNotFound, job.Project)
 	}
-	snapshot := *job
-	go cs.runJob(&snapshot, true)
+	go cs.runJob(job, true)
 	return nil
 }
 
@@ -731,7 +749,6 @@ type mutePlatform struct {
 
 func (m *mutePlatform) Reply(_ context.Context, _ any, _ string) error { return nil }
 func (m *mutePlatform) Send(_ context.Context, _ any, _ string) error  { return nil }
-
 
 func GenerateCronID() string {
 	b := make([]byte, 4)

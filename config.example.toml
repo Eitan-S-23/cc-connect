@@ -788,6 +788,18 @@ level = "info" # debug, info, warn, error
 
 [[projects]]
 name = "my-backend"
+# Optional Linux /protect settings for this project. See docs/credential-protection.md.
+# Files, images and media return only to the active chat when attachment_send permits.
+# Each extra directory requires approval in /protect. writable is only an upper bound.
+# Only existing relative paths are masked at launch in the workspace and each extra root.
+# 项目保护默认关闭。开启后附件仅回传当前聊天，仍受实例附件开关限制。
+# 额外目录须在 /protect 授权。writable 仅决定是否可选读写。默认无授权。
+# protect_hide 按相对路径遮蔽工作区和额外目录中启动时已有的文件或目录。
+# protect_hide = [".env.local", "config/private"]
+# protect_directories = [
+#   { name = "docs", path = "/srv/team/docs" },
+#   { name = "output", path = "/srv/team/output", writable = true },
+# ]
 # language = "zh"         # /lang: omitted inherits global; "auto" keeps detection enabled
 #                         # 省略时继承全局语言，auto 表示此项目始终自动识别
 # tts_mode = "voice_only" # /tts: always or voice_only, for this project only / 仅当前项目

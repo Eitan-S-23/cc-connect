@@ -16,6 +16,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/BurntSushi/toml"
+	"github.com/chenhg5/cc-connect/internal/credentialguard"
 )
 
 // validRunAsUserName is the portable-username character set plus digits.
@@ -521,13 +522,16 @@ type ReferenceConfig struct {
 
 // ProjectConfig binds one agent (with a specific work_dir) to one or more platforms.
 type ProjectConfig struct {
-	Language       string `toml:"language,omitempty"` // empty inherits; "auto" explicitly enables detection
-	TTSMode        string `toml:"tts_mode,omitempty"`
-	ProvisioningID string `toml:"provisioning_id,omitempty"`
-	Name           string `toml:"name"`
-	Mode           string `toml:"mode,omitempty"`     // "" or "multi-workspace"
-	BaseDir        string `toml:"base_dir,omitempty"` // parent dir for workspaces
-	SkipGit        *bool  `toml:"skip_git,omitempty"`
+	// A catalog is not a grant. The protected agent only sees directories chosen in /protect.
+	ProtectDirectories []credentialguard.Directory `toml:"protect_directories,omitempty" json:"-"`
+	ProtectHide        []string                    `toml:"protect_hide,omitempty" json:"-"`
+	Language           string                      `toml:"language,omitempty"` // empty inherits; "auto" explicitly enables detection
+	TTSMode            string                      `toml:"tts_mode,omitempty"`
+	ProvisioningID     string                      `toml:"provisioning_id,omitempty"`
+	Name               string                      `toml:"name"`
+	Mode               string                      `toml:"mode,omitempty"`     // "" or "multi-workspace"
+	BaseDir            string                      `toml:"base_dir,omitempty"` // parent dir for workspaces
+	SkipGit            *bool                       `toml:"skip_git,omitempty"`
 	// WorkspaceInitAllowLocalPaths allows /workspace init and the conversational
 	// init flow to bind existing local directories. Default false keeps init
 	// limited to git URLs; use /workspace bind or /workspace route for explicit
@@ -1095,6 +1099,9 @@ func (c *Config) validateInternal(permissive bool) error {
 	}
 	for i, proj := range c.Projects {
 		prefix := fmt.Sprintf("projects[%d]", i)
+		if err := validateProtection(prefix, proj); err != nil {
+			return err
+		}
 		if proj.Name == "" {
 			return fmt.Errorf("config: %s.name is required", prefix)
 		}
