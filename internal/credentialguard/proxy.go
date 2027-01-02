@@ -178,6 +178,17 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		out.Header.Set("Authorization", "Bearer "+p.endpoint.Key)
 	}
+	// RoundTrip can return a response while its writer is still checking
+	// r.Body for EOF. A normal HTTP/1 flush drains and closes that same body,
+	// which aborts the outbound request and can truncate a fast SSE response.
+	// HTTP/2 already supports concurrent request reads and response writes.
+	stream := http.NewResponseController(w)
+	if r.ProtoMajor == 1 {
+		if err := stream.EnableFullDuplex(); err != nil {
+			http.Error(w, "streaming unavailable", http.StatusBadGateway)
+			return
+		}
+	}
 	// RoundTrip never follows redirects. Do not relay a Location header to
 	// the CLI either, even when the destination is on the same host.
 	resp, err := p.transport.RoundTrip(out)
@@ -198,8 +209,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(resp.StatusCode)
 	// Flush incrementally, including the very first SSE event. Cancel upstream
 	// immediately when the subprocess or its loopback connection disappears.
-	flush := http.NewResponseController(w)
-	_ = flush.Flush()
+	if err := stream.Flush(); err != nil {
+		return
+	}
 	buf := make([]byte, 32<<10)
 	for {
 		n, readErr := resp.Body.Read(buf)
@@ -207,9 +219,16 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if _, err = w.Write(buf[:n]); err != nil {
 				return
 			}
-			_ = flush.Flush()
+			if err := stream.Flush(); err != nil {
+				return
+			}
 		}
 		if readErr != nil {
+			// Headers are already committed. Follow net/http's reverse proxy
+			// convention so a broken upstream stream cannot look complete.
+			if readErr != io.EOF {
+				panic(http.ErrAbortHandler)
+			}
 			return
 		}
 	}

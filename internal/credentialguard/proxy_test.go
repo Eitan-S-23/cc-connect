@@ -88,6 +88,61 @@ func TestInferenceProxyStreamingAndHeaderIsolation(t *testing.T) {
 	}
 }
 
+// A transport may return response headers before its request writer finishes
+// the final EOF check. Hold that check until the CLI has read the first event.
+type earlyStreamTransport struct {
+	body   chan io.ReadCloser
+	stream io.ReadCloser
+}
+
+func (tr earlyStreamTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if _, err := io.CopyN(io.Discard, req.Body, req.ContentLength); err != nil {
+		_ = req.Body.Close()
+		return nil, err
+	}
+	tr.body <- req.Body
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: tr.stream}, nil
+}
+
+func TestInferenceProxyFirstFlushPreservesUploadAndStreamTail(t *testing.T) {
+	for _, tc := range []string{"complete", "interrupted"} {
+		t.Run(tc, func(t *testing.T) {
+			reader, writer := io.Pipe()
+			defer func() { require.NoError(t, reader.Close()) }()
+			defer func() { require.NoError(t, writer.Close()) }()
+			stream := io.MultiReader(strings.NewReader("data: first\n\n"), reader)
+			tr := earlyStreamTransport{body: make(chan io.ReadCloser, 1), stream: io.NopCloser(stream)}
+			p, err := open(t.Context(), Endpoint{Protocol: Responses, Key: "fixture", BaseURL: "https://example.invalid"}, tr)
+			require.NoError(t, err)
+			defer p.Close()
+			resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(testPost(t, p, "/responses"))
+			require.NoError(t, err)
+			defer func() { require.NoError(t, resp.Body.Close()) }()
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+			cli := bufio.NewReader(resp.Body)
+			line, err := cli.ReadString('\n')
+			require.NoError(t, err)
+			require.Equal(t, "data: first\n", line)
+			body := <-tr.body
+			_, err = body.Read(make([]byte, 1))
+			require.NoError(t, body.Close())
+			if tc == "interrupted" {
+				require.NoError(t, writer.CloseWithError(io.ErrUnexpectedEOF))
+				_, err = io.ReadAll(cli)
+				require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+				return
+			}
+			require.ErrorIs(t, err, io.EOF)
+			_, err = io.WriteString(writer, "data: last\n\n")
+			require.NoError(t, err)
+			require.NoError(t, writer.Close())
+			rest, err := io.ReadAll(cli)
+			require.NoError(t, err)
+			require.Equal(t, "\ndata: last\n\n", string(rest))
+		})
+	}
+}
+
 func TestInferenceProxyRejectsRedirectsAndWrongSession(t *testing.T) {
 	var hits atomic.Int32
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
