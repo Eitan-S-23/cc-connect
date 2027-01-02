@@ -91,7 +91,7 @@ func (p *interactivePlatform) SendOrUpdateCard(ctx context.Context, rctx any, me
 		if !resp.Success() {
 			return fmt.Errorf("%s: notification create code=%d msg=%s", p.tag(), resp.Code, resp.Msg)
 		}
-		if resp.Data == nil || resp.Data.MessageId == nil || *resp.Data.MessageId == "" {
+		if resp.Data == nil || !validMessageReceipt(rc.chatID, resp.Data.MessageId, resp.Data.ChatId, resp.Data.Deleted) {
 			return fmt.Errorf("%s: notification response has no message ID: %w", p.tag(), core.ErrDeliveryUnknown)
 		}
 		result = *resp.Data.MessageId

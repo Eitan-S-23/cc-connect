@@ -1090,6 +1090,10 @@ const (
 
 var messages = map[MsgKey]map[Language]string{
 	"protect_client_denied": relayWords("This action is unavailable in this protected conversation. Check /protect, file size and the current task.", "本次受保护会话不允许此操作。请检查 /protect、文件大小和当前任务。", "本次受保護對話不允許這項操作。請檢查 /protect、檔案大小和目前的工作。", "この保護セッションでは利用できません。/protect、ファイルサイズ、現在のタスクを確認してください。", "Acción no disponible en esta sesión protegida. Revisa /protect, el tamaño del archivo y la tarea actual."),
+	"send_confirmed":        relayWords("Confirmed — %s", "已确认送达　%s", "已確認送達　%s", "配信確認済み　%s", "Entrega confirmada — %s"),
+	"send_rejected":         relayWords("Failed — %s", "失败　%s", "失敗　%s", "送信失敗　%s", "Falló — %s"),
+	"send_unconfirmed":      relayWords("Unconfirmed — %s", "结果未知　%s", "結果未知　%s", "結果未確認　%s", "Sin confirmar — %s"),
+	"send_not_attempted":    relayWords("Not attempted — %s", "尚未尝试　%s", "尚未嘗試　%s", "未送信　%s", "Sin intentar — %s"),
 	"protect_client_failed": relayWords("Delivery was not confirmed. Check this chat before retrying.", "未确认投递成功，重试前请先检查当前聊天。", "尚未確認傳送成功，重試前請查看目前的聊天。", "配信を確認できません。再試行前にこのチャットを確認してください。", "No se confirmó la entrega. Comprueba este chat antes de reintentar."),
 	"protect_files":         relayWords("Send files", "文件回传", "檔案回傳", "ファイル送信", "Enviar archivos"),
 	"protect_images":        relayWords("Send images", "图片回传", "圖片回傳", "画像送信", "Enviar imágenes"),

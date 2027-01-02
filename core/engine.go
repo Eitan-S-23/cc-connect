@@ -12906,25 +12906,15 @@ func (e *Engine) SendToSessionWithAttachments(sessionKey, message string, images
 }
 
 func (e *Engine) SendToSessionWithOptions(sessionKey, message string, images []ImageAttachment, files []FileAttachment, opts SendOptions) error {
-	if strings.TrimSpace(opts.WorkDir) != "" {
-		workDir, useWorkDirSession, err := e.resolveSendWorkDir(opts.WorkDir)
-		if err != nil {
-			return err
-		}
-		if useWorkDirSession {
-			return e.SendToSessionInWorkDir(sessionKey, message, images, files, workDir, opts.AtUsers, opts.AtAll)
-		}
+	if message == "" && len(images)+len(files) == 0 {
+		return fmt.Errorf("message or attachment is required")
 	}
-
-	state, p, replyCtx, err := e.resolveOutboundSessionTarget(sessionKey, len(images) > 0 || len(files) > 0)
-	if err != nil {
-		return err
-	}
-
-	return e.sendResolved(state, p, replyCtx, message, images, files, opts)
+	return e.sendRequest(SendRequest{SessionKey: sessionKey, Message: message, Images: images, Files: files, WorkDir: opts.WorkDir, AtUsers: opts.AtUsers, AtAll: opts.AtAll}, &sendReceipt{})
 }
 
-func (e *Engine) sendResolved(state *interactiveState, p Platform, replyCtx any, message string, images []ImageAttachment, files []FileAttachment, opts SendOptions) error {
+func (e *Engine) sendResolved(t sendTarget, q SendRequest, receipt *sendReceipt) error {
+	state, p, replyCtx := t.state, t.platform, t.replyCtx
+	message, images, files := q.Message, q.Images, q.Files
 	if message == "" && len(images) == 0 && len(files) == 0 {
 		return fmt.Errorf("message or attachment is required")
 	}
@@ -12954,10 +12944,11 @@ func (e *Engine) sendResolved(state *interactiveState, p Platform, replyCtx any,
 		if err := e.waitOutgoing(p); err != nil {
 			return err
 		}
+		receipt.attempted++
 		// Use AtMentionSender when @users specified and platform supports it
-		if len(opts.AtUsers) > 0 || opts.AtAll {
+		if len(q.AtUsers) > 0 || q.AtAll {
 			if atSender, ok := p.(AtMentionSender); ok {
-				if err := atSender.ReplyWithAt(e.ctx, replyCtx, message, opts.AtUsers, opts.AtAll); err != nil {
+				if err := atSender.ReplyWithAt(e.ctx, replyCtx, message, q.AtUsers, q.AtAll); err != nil {
 					return err
 				}
 			} else {
@@ -12970,6 +12961,7 @@ func (e *Engine) sendResolved(state *interactiveState, p Platform, replyCtx any,
 				return err
 			}
 		}
+		receipt.confirmed++
 		if state != nil {
 			state.mu.Lock()
 			state.sideText = strings.TrimSpace(message)
@@ -12980,17 +12972,21 @@ func (e *Engine) sendResolved(state *interactiveState, p Platform, replyCtx any,
 		if err := e.waitOutgoing(p); err != nil {
 			return err
 		}
+		receipt.attempted++
 		if err := imageSender.SendImage(e.ctx, replyCtx, img); err != nil {
 			return err
 		}
+		receipt.confirmed++
 	}
 	for _, file := range files {
 		if err := e.waitOutgoing(p); err != nil {
 			return err
 		}
+		receipt.attempted++
 		if err := fileSender.SendFile(e.ctx, replyCtx, file); err != nil {
 			return err
 		}
+		receipt.confirmed++
 	}
 	return nil
 }
@@ -13003,14 +12999,20 @@ type sendTarget struct {
 }
 
 func (e *Engine) SendToSessionInWorkDir(sessionKey, message string, images []ImageAttachment, files []FileAttachment, workDir string, atUsers []string, atAll bool) error {
+	return e.sendInWorkDir(SendRequest{SessionKey: sessionKey, Message: message, Images: images, Files: files, AtUsers: atUsers, AtAll: atAll}, workDir, &sendReceipt{})
+}
+
+func (e *Engine) sendInWorkDir(q SendRequest, workDir string, receipt *sendReceipt) error {
+	sessionKey, message := q.SessionKey, q.Message
+	images, files := q.Images, q.Files
 	if message == "" && len(images) == 0 && len(files) == 0 {
 		return fmt.Errorf("message or attachment is required")
 	}
-	if (len(images) > 0 || len(files) > 0) && e.attachmentSendDisabled.Load() {
+	if (len(q.Images)+len(q.Files)+len(q.Audios)+len(q.Videos) > 0) && e.attachmentSendDisabled.Load() {
 		return ErrAttachmentSendDisabled
 	}
 
-	target, err := e.resolveSendTarget(sessionKey, len(images) > 0 || len(files) > 0)
+	target, err := e.resolveSendTarget(sessionKey, len(q.Images)+len(q.Files)+len(q.Audios)+len(q.Videos) > 0)
 	if err != nil {
 		return err
 	}
@@ -13029,64 +13031,7 @@ func (e *Engine) SendToSessionInWorkDir(sessionKey, message string, images []Ima
 	sessions.Save()
 	e.bindSendWorkDir(target.sessionKey, workDir)
 
-	var imageSender ImageSender
-	if len(images) > 0 {
-		var ok bool
-		imageSender, ok = target.platform.(ImageSender)
-		if !ok {
-			return fmt.Errorf("platform %s: %w", target.platform.Name(), ErrNotSupported)
-		}
-	}
-
-	var fileSender FileSender
-	if len(files) > 0 {
-		var ok bool
-		fileSender, ok = target.platform.(FileSender)
-		if !ok {
-			return fmt.Errorf("platform %s: %w", target.platform.Name(), ErrNotSupported)
-		}
-	}
-
-	if message != "" {
-		if err := e.waitOutgoing(target.platform); err != nil {
-			return err
-		}
-		if len(atUsers) > 0 || atAll {
-			if atSender, ok := target.platform.(AtMentionSender); ok {
-				if err := atSender.ReplyWithAt(e.ctx, target.replyCtx, message, atUsers, atAll); err != nil {
-					return err
-				}
-			} else if err := target.platform.Send(e.ctx, target.replyCtx, message); err != nil {
-				return err
-			}
-		} else {
-			if err := target.platform.Send(e.ctx, target.replyCtx, message); err != nil {
-				return err
-			}
-		}
-		if target.state != nil {
-			target.state.mu.Lock()
-			target.state.sideText = strings.TrimSpace(message)
-			target.state.mu.Unlock()
-		}
-	}
-	for _, img := range images {
-		if err := e.waitOutgoing(target.platform); err != nil {
-			return err
-		}
-		if err := imageSender.SendImage(e.ctx, target.replyCtx, img); err != nil {
-			return err
-		}
-	}
-	for _, file := range files {
-		if err := e.waitOutgoing(target.platform); err != nil {
-			return err
-		}
-		if err := fileSender.SendFile(e.ctx, target.replyCtx, file); err != nil {
-			return err
-		}
-	}
-	return nil
+	return e.deliverBatch(target, q, receipt)
 }
 
 func (e *Engine) resolveSendTarget(sessionKey string, attachments bool) (sendTarget, error) {
@@ -13273,10 +13218,10 @@ func (e *Engine) SendAudiosToSession(sessionKey string, audios []FileAttachment)
 	if err != nil {
 		return err
 	}
-	return e.sendResolvedAudios(p, replyCtx, audios)
+	return e.sendResolvedAudios(p, replyCtx, audios, &sendReceipt{})
 }
 
-func (e *Engine) sendResolvedAudios(p Platform, replyCtx any, audios []FileAttachment) error {
+func (e *Engine) sendResolvedAudios(p Platform, replyCtx any, audios []FileAttachment, receipt *sendReceipt) error {
 	if e.attachmentSendDisabled.Load() {
 		return ErrAttachmentSendDisabled
 	}
@@ -13292,10 +13237,12 @@ func (e *Engine) sendResolvedAudios(p Platform, replyCtx any, audios []FileAttac
 			return err
 		}
 		format := audioFormatHint(a)
+		receipt.attempted++
 		if audioOK {
 			if err := audioSender.SendAudio(e.ctx, replyCtx, a.Data, format); err != nil {
 				return err
 			}
+			receipt.confirmed++
 			continue
 		}
 		// Fallback: platform has no AudioSender. Send as a plain file so
@@ -13306,6 +13253,7 @@ func (e *Engine) sendResolvedAudios(p Platform, replyCtx any, audios []FileAttac
 		if err := fileSender.SendFile(e.ctx, replyCtx, a); err != nil {
 			return err
 		}
+		receipt.confirmed++
 	}
 	return nil
 }
@@ -13321,10 +13269,10 @@ func (e *Engine) SendVideosToSession(sessionKey string, videos []FileAttachment)
 	if err != nil {
 		return err
 	}
-	return e.sendResolvedVideos(p, replyCtx, videos)
+	return e.sendResolvedVideos(p, replyCtx, videos, &sendReceipt{})
 }
 
-func (e *Engine) sendResolvedVideos(p Platform, replyCtx any, videos []FileAttachment) error {
+func (e *Engine) sendResolvedVideos(p Platform, replyCtx any, videos []FileAttachment, receipt *sendReceipt) error {
 	if e.attachmentSendDisabled.Load() {
 		return ErrAttachmentSendDisabled
 	}
@@ -13340,10 +13288,12 @@ func (e *Engine) sendResolvedVideos(p Platform, replyCtx any, videos []FileAttac
 			return err
 		}
 		format := videoFormatHint(v)
+		receipt.attempted++
 		if videoOK {
 			if err := videoSender.SendVideo(e.ctx, replyCtx, v.Data, format, v.FileName); err != nil {
 				return err
 			}
+			receipt.confirmed++
 			continue
 		}
 		slog.Warn("send: platform has no VideoSender, falling back to SendFile",
@@ -13351,6 +13301,7 @@ func (e *Engine) sendResolvedVideos(p Platform, replyCtx any, videos []FileAttac
 		if err := fileSender.SendFile(e.ctx, replyCtx, v); err != nil {
 			return err
 		}
+		receipt.confirmed++
 	}
 	return nil
 }

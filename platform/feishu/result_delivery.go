@@ -73,7 +73,7 @@ func (p *Platform) SendResult(ctx context.Context, rctx any, id, text, card stri
 			if !result.Success() {
 				return fmt.Errorf("%s: reply result code=%d", p.tag(), result.Code)
 			}
-			if result.Data != nil && result.Data.MessageId != nil {
+			if result.Data != nil && validMessageReceipt(rc.chatID, result.Data.MessageId, result.Data.ChatId, result.Data.Deleted) {
 				receipt = *result.Data.MessageId
 			}
 		} else {
@@ -86,7 +86,7 @@ func (p *Platform) SendResult(ctx context.Context, rctx any, id, text, card stri
 			if !result.Success() {
 				return fmt.Errorf("%s: create result code=%d", p.tag(), result.Code)
 			}
-			if result.Data != nil && result.Data.MessageId != nil {
+			if result.Data != nil && validMessageReceipt(rc.chatID, result.Data.MessageId, result.Data.ChatId, result.Data.Deleted) {
 				receipt = *result.Data.MessageId
 			}
 		}

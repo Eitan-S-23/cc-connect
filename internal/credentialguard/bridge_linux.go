@@ -5,6 +5,8 @@ package credentialguard
 import (
 	"context"
 	"crypto/rand"
+	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -23,16 +25,35 @@ import (
 // any path supplied by the peer. HTTP framing reuses the bounded handlers.
 const receiptHeader = "X-CC-Request"
 
+var errReceiptUnknown = errors.New("protected command outcome unknown. Check this chat or cron list before retrying")
+
 type pipeConn struct {
 	in, out *os.File
 	close   func()
 }
 
-func pipeAddr() net.Addr                               { return &net.UnixAddr{Name: BridgeRoot, Net: "unix"} }
-func (*pipeConn) LocalAddr() net.Addr                  { return pipeAddr() }
-func (*pipeConn) RemoteAddr() net.Addr                 { return pipeAddr() }
-func (c *pipeConn) Read(b []byte) (int, error)         { return c.in.Read(b) }
-func (c *pipeConn) Write(b []byte) (int, error)        { return c.out.Write(b) }
+func pipeAddr() net.Addr               { return &net.UnixAddr{Name: BridgeRoot, Net: "unix"} }
+func (*pipeConn) LocalAddr() net.Addr  { return pipeAddr() }
+func (*pipeConn) RemoteAddr() net.Addr { return pipeAddr() }
+
+// net/http expects deadline errors on a net.Conn to implement net.Error.
+// os.File wraps them in *os.PathError instead. Without this translation an
+// idle read generates a stray 400 response, and the server's intentional
+// background-read interrupt cancels the connection for the next command.
+func (c *pipeConn) Read(b []byte) (int, error) {
+	n, err := c.in.Read(b)
+	if err != nil && err != io.EOF {
+		err = &net.OpError{Op: "read", Net: "unix", Err: err}
+	}
+	return n, err
+}
+func (c *pipeConn) Write(b []byte) (int, error) {
+	n, err := c.out.Write(b)
+	if err != nil {
+		err = &net.OpError{Op: "write", Net: "unix", Err: err}
+	}
+	return n, err
+}
 func (c *pipeConn) SetReadDeadline(t time.Time) error  { return c.in.SetReadDeadline(t) }
 func (c *pipeConn) SetWriteDeadline(t time.Time) error { return c.out.SetWriteDeadline(t) }
 func (c *pipeConn) SetDeadline(t time.Time) error {
@@ -70,6 +91,10 @@ func (l *pipeListener) Accept() (net.Conn, error) {
 }
 
 func (p *Process) listen() error {
+	return p.listenWithTimeout(2 * time.Minute)
+}
+
+func (p *Process) listenWithTimeout(timeout time.Duration) error {
 	dir, err := os.MkdirTemp("/tmp", "cc-delivery-")
 	if err != nil {
 		return ErrUnavailable
@@ -111,7 +136,7 @@ func (p *Process) listen() error {
 		w.Header().Set(receiptHeader, id)
 		p.config.Access.Handler.ServeHTTP(w, r)
 	})
-	srv := &http.Server{Handler: h, ReadHeaderTimeout: 2 * time.Minute, ReadTimeout: 2 * time.Minute, WriteTimeout: 2 * time.Minute, MaxHeaderBytes: 4096, ErrorLog: log.New(io.Discard, "", 0), BaseContext: func(net.Listener) context.Context { return p.ctx }}
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: timeout, ReadTimeout: timeout, WriteTimeout: timeout, MaxHeaderBytes: 4096, ErrorLog: log.New(io.Discard, "", 0), BaseContext: func(net.Listener) context.Context { return p.ctx }}
 	p.bridgeDir = dir
 	p.closeBridge = sync.OnceFunc(func() { l.close(); _ = srv.Close() })
 	go func() { _ = srv.Serve(l) }()
@@ -174,14 +199,15 @@ func (d deliveryTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	res, err := t.RoundTrip(r)
 	if err != nil {
 		_ = conn.Close()
-		return nil, err
+		// A request may already have taken effect before the read failed.
+		return nil, fmt.Errorf("%w: %w", errReceiptUnknown, err)
 	}
 	res.Body = deliveryBody{ReadCloser: res.Body, conn: conn}
 	// An interrupted sender might leave a receipt behind. It cannot
 	// acknowledge a later command, even within this same conversation.
 	if res.Header.Get(receiptHeader) != id {
 		_ = res.Body.Close()
-		return nil, ErrUnavailable
+		return nil, errReceiptUnknown
 	}
 	return res, nil
 }

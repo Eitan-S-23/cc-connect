@@ -3,6 +3,7 @@ package feishu
 import (
 	"bytes"
 	"context"
+	cryptorand "crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -4036,8 +4037,16 @@ func (p *Platform) sendNewMessageToChat(ctx context.Context, rc replyContext, ms
 	return p.createMessage(ctx, rc.chatID, msgType, content, "send")
 }
 
+// A zero API code alone does not tell us which message reached the chat.
+func validMessageReceipt(expected string, id, chat *string, deleted *bool) bool {
+	return strings.TrimSpace(stringValue(id)) != "" &&
+		(expected == "" || chat == nil || *chat == expected) && (deleted == nil || !*deleted)
+}
+
 func (p *Platform) buildReplyMessageReqBody(rc replyContext, msgType, content string) *larkim.ReplyMessageReqBody {
+	// The SDK request is constructed once, outside both retry loops.
 	body := larkim.NewReplyMessageReqBodyBuilder().
+		Uuid(cryptorand.Text()).
 		MsgType(msgType).
 		Content(content)
 	if p.shouldReplyInThread(rc) {
@@ -4055,13 +4064,16 @@ func (p *Platform) replyMessage(ctx context.Context, rc replyContext, msgType, c
 		return p.withFreshTenantAccessTokenRetry(ctx, "reply", func(client *lark.Client, options ...larkcore.RequestOptionFunc) error {
 			resp, err := client.Im.Message.Reply(ctx, req, options...)
 			if err != nil {
-				return fmt.Errorf("%s: reply api call: %w", p.tag(), err)
+				return fmt.Errorf("%s: reply api call: %w: %w", p.tag(), core.ErrDeliveryUnknown, err)
 			}
 			if !resp.Success() {
 				if msgType == larkim.MsgTypeInteractive && resp.Code == 230099 {
 					return classifyFeishuCardAPIError("reply", resp.Code, resp.Msg)
 				}
 				return fmt.Errorf("%s: reply failed code=%d msg=%s", p.tag(), resp.Code, resp.Msg)
+			}
+			if resp.Data == nil || !validMessageReceipt(rc.chatID, resp.Data.MessageId, resp.Data.ChatId, resp.Data.Deleted) {
+				return core.ErrDeliveryUnknown
 			}
 			return nil
 		})
@@ -4070,8 +4082,10 @@ func (p *Platform) replyMessage(ctx context.Context, rc replyContext, msgType, c
 
 func (p *Platform) createMessage(ctx context.Context, chatID, msgType, content, op string, deduplicationID ...string) error {
 	body := larkim.NewCreateMessageReqBodyBuilder().ReceiveId(chatID).MsgType(msgType).Content(content)
-	if len(deduplicationID) > 0 {
+	if len(deduplicationID) > 0 && deduplicationID[0] != "" {
 		body.Uuid(deduplicationID[0])
+	} else {
+		body.Uuid(cryptorand.Text())
 	}
 	req := larkim.NewCreateMessageReqBuilder().
 		ReceiveIdType(larkim.CreateMessageV1ReceiveIDTypeChatId).
@@ -4081,13 +4095,16 @@ func (p *Platform) createMessage(ctx context.Context, chatID, msgType, content, 
 		return p.withFreshTenantAccessTokenRetry(ctx, op, func(client *lark.Client, options ...larkcore.RequestOptionFunc) error {
 			resp, err := client.Im.Message.Create(ctx, req, options...)
 			if err != nil {
-				return fmt.Errorf("%s: %s api call: %w", p.tag(), op, err)
+				return fmt.Errorf("%s: %s api call: %w: %w", p.tag(), op, core.ErrDeliveryUnknown, err)
 			}
 			if !resp.Success() {
 				if msgType == larkim.MsgTypeInteractive && resp.Code == 230099 {
 					return classifyFeishuCardAPIError(op, resp.Code, resp.Msg)
 				}
 				return fmt.Errorf("%s: %s failed code=%d msg=%s", p.tag(), op, resp.Code, resp.Msg)
+			}
+			if resp.Data == nil || !validMessageReceipt(chatID, resp.Data.MessageId, resp.Data.ChatId, resp.Data.Deleted) {
+				return core.ErrDeliveryUnknown
 			}
 			return nil
 		})
@@ -4203,6 +4220,7 @@ func isTransientError(err error) bool {
 // Jitter (up to +25% of delay) is added to prevent thundering-herd retries.
 func (p *Platform) withTransientRetry(ctx context.Context, operation string, fn func() error) error {
 	var lastErr error
+	var uncertain bool
 	delay := transientRetryInitial
 	for attempt := 0; attempt <= maxTransientRetries; attempt++ {
 		lastErr = fn()
@@ -4215,6 +4233,11 @@ func (p *Platform) withTransientRetry(ctx context.Context, operation string, fn 
 			}
 			return nil
 		}
+		// A later refusal does not resolve an earlier lost receipt.
+		if uncertain && !errors.Is(lastErr, core.ErrDeliveryUnknown) {
+			lastErr = fmt.Errorf("%w: %w", core.ErrDeliveryUnknown, lastErr)
+		}
+		uncertain = errors.Is(lastErr, core.ErrDeliveryUnknown)
 		if !isTransientError(lastErr) {
 			return lastErr
 		}
@@ -5158,7 +5181,7 @@ func (p *Platform) SendPreviewStart(ctx context.Context, rctx any, content strin
 
 	var msgID, messageLink, positionLink string
 	acceptReceipt := func(id, chat, link, thread, position, reply *string, deleted *bool) {
-		if chat != nil && *chat != chatID || deleted != nil && *deleted {
+		if !validMessageReceipt(chatID, id, chat, deleted) {
 			return
 		}
 		msgID, messageLink = stringValue(id), stringValue(link)
@@ -5175,7 +5198,7 @@ func (p *Platform) SendPreviewStart(ctx context.Context, rctx any, content strin
 				var err error
 				resp, err = client.Im.Message.Reply(ctx, req, options...)
 				if err != nil {
-					return fmt.Errorf("%s: send preview (reply): %w", p.tag(), err)
+					return fmt.Errorf("%s: send preview (reply): %w: %w", p.tag(), core.ErrDeliveryUnknown, err)
 				}
 				if !resp.Success() {
 					return fmt.Errorf("%s: send preview (reply) code=%d msg=%s", p.tag(), resp.Code, resp.Msg)
@@ -5193,6 +5216,7 @@ func (p *Platform) SendPreviewStart(ctx context.Context, rctx any, content strin
 			ReceiveIdType(larkim.CreateMessageV1ReceiveIDTypeChatId).
 			Body(larkim.NewCreateMessageReqBodyBuilder().
 				ReceiveId(chatID).
+				Uuid(cryptorand.Text()).
 				MsgType(larkim.MsgTypeInteractive).
 				Content(sendContent).
 				Build()).
@@ -5203,7 +5227,7 @@ func (p *Platform) SendPreviewStart(ctx context.Context, rctx any, content strin
 				var err error
 				resp, err = client.Im.Message.Create(ctx, req, options...)
 				if err != nil {
-					return fmt.Errorf("%s: send preview: %w", p.tag(), err)
+					return fmt.Errorf("%s: send preview: %w: %w", p.tag(), core.ErrDeliveryUnknown, err)
 				}
 				if !resp.Success() {
 					return fmt.Errorf("%s: send preview code=%d msg=%s", p.tag(), resp.Code, resp.Msg)
@@ -5219,7 +5243,7 @@ func (p *Platform) SendPreviewStart(ctx context.Context, rctx any, content strin
 	}
 
 	if msgID == "" {
-		return nil, fmt.Errorf("%s: send preview: no message ID returned", p.tag())
+		return nil, fmt.Errorf("%s: send preview: no message ID returned: %w", p.tag(), core.ErrDeliveryUnknown)
 	}
 
 	return &feishuPreviewHandle{messageID: msgID, messageLink: messageLink, positionLink: positionLink, chatID: chatID, cardID: cardID}, nil

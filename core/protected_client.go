@@ -2,7 +2,6 @@ package core
 
 import (
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -53,7 +52,7 @@ func (r *ProtectionRequest) instructions(attachmentsDisabled bool) string {
 		}
 	}
 	if len(flags) > 0 {
-		parts = append(parts, "For requested attachments to this chat, use /run/cc-bin/cc-connect send <flag> <absolute sandbox path> [-m caption]. Allowed flags are "+strings.Join(flags, ", ")+". The destination is fixed. No project, session, account file or platform credentials are required. Check the command result before reporting delivery.")
+		parts = append(parts, "For requested attachments to this chat, use /run/cc-bin/cc-connect send <flag> <absolute sandbox path> [-m caption]. Allowed flags are "+strings.Join(flags, ", ")+". The destination is fixed. No project, session, account file or platform credentials are required. Check the command result before reporting delivery. If the outcome is unknown, verify it with the user before retrying. Never resend confirmed items.")
 	} else {
 		parts = append(parts, "Attachment delivery is disabled.")
 	}
@@ -167,8 +166,9 @@ func (c *protectedClient) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		deny()
 		return
 	}
-	if err := c.deliver(target.sendTarget, req); err != nil {
-		http.Error(w, c.engine.i18n.T("protect_client_failed"), http.StatusBadGateway)
+	var receipt sendReceipt
+	if err := c.engine.deliverBatch(target.sendTarget, req, &receipt); err != nil {
+		http.Error(w, receipt.failure(c.engine.i18n, req, err)+"\n"+c.engine.i18n.T("protect_client_failed"), http.StatusBadGateway)
 		return
 	}
 	apiJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -207,25 +207,4 @@ func (c *protectedClient) permits(req SendRequest, limit int64) bool {
 		}
 	}
 	return true
-}
-
-func (c *protectedClient) deliver(t sendTarget, q SendRequest) error {
-	if t.platform == nil {
-		return errors.New("missing protected target")
-	}
-	e := c.engine
-	if q.Message != "" || len(q.Images)+len(q.Files) > 0 {
-		if err := e.sendResolved(t.state, t.platform, t.replyCtx, q.Message, q.Images, q.Files, SendOptions{}); err != nil {
-			return err
-		}
-	}
-	if len(q.Audios) > 0 {
-		if err := e.sendResolvedAudios(t.platform, t.replyCtx, q.Audios); err != nil {
-			return err
-		}
-	}
-	if len(q.Videos) > 0 {
-		return e.sendResolvedVideos(t.platform, t.replyCtx, q.Videos)
-	}
-	return nil
 }

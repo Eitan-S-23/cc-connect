@@ -44,7 +44,7 @@ func runSend(args []string) {
 
 	resp, err := client.Post("http://unix/send", "application/json", bytes.NewReader(payload))
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: failed to connect: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
 	defer resp.Body.Close()
