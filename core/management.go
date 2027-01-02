@@ -1610,24 +1610,10 @@ func (m *ManagementServer) handleCron(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		job := &CronJob{
-			ID:          GenerateCronID(),
-			Project:     project,
-			SessionKey:  req.SessionKey,
-			CronExpr:    req.CronExpr,
-			Prompt:      req.Prompt,
-			Exec:        req.Exec,
-			WorkDir:     req.WorkDir,
-			Description: req.Description,
-			Enabled:     true,
-			Silent:      req.Silent,
-			SessionMode: NormalizeCronSessionMode(req.SessionMode),
-			Mode:        req.Mode,
-			TimeoutMins: req.TimeoutMins,
-			CreatedAt:   time.Now(),
-		}
-		if err := m.cronScheduler.AddJob(job); err != nil {
-			mgmtError(w, http.StatusBadRequest, err.Error())
+		req.Project = project
+		job, err := m.cronScheduler.addRequestedJob(req, "")
+		if err != nil {
+			mgmtError(w, cronCreationErrorStatus(err), err.Error())
 			return
 		}
 		mgmtJSON(w, http.StatusOK, job)

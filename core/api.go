@@ -292,6 +292,7 @@ func (s *APIServer) handleSessions(w http.ResponseWriter, r *http.Request) {
 
 // CronAddRequest is the JSON body for POST /cron/add.
 type CronAddRequest struct {
+	RequestID   string `json:"request_id,omitempty"`
 	Project     string `json:"project"`
 	SessionKey  string `json:"session_key"`
 	CronExpr    string `json:"cron_expr"`
@@ -368,25 +369,10 @@ func (s *APIServer) handleCronAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	job := &CronJob{
-		ID:          GenerateCronID(),
-		Project:     project,
-		SessionKey:  sessionKey,
-		CronExpr:    req.CronExpr,
-		Prompt:      req.Prompt,
-		Exec:        req.Exec,
-		WorkDir:     req.WorkDir,
-		Description: req.Description,
-		Enabled:     true,
-		Silent:      req.Silent,
-		SessionMode: NormalizeCronSessionMode(req.SessionMode),
-		Mode:        req.Mode,
-		TimeoutMins: req.TimeoutMins,
-	}
-	job.CreatedAt = time.Now()
-
-	if err := s.cron.AddJob(job); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	req.Project, req.SessionKey = project, sessionKey
+	job, err := s.cron.addRequestedJob(req, "")
+	if err != nil {
+		http.Error(w, err.Error(), cronCreationErrorStatus(err))
 		return
 	}
 

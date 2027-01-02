@@ -124,6 +124,9 @@ func (p protectionPanel) addAccessPanel(b *CardBuilder) {
 		b.Markdown(i.T("protect_choices") + " · " + strings.Join(labels, " / ") + "\n" + strings.Join(list, " · "))
 		b.Note(i.Tf("protect_text_access", id))
 	}
+	if p.canCron() {
+		b.Note(i.T("protect_cron_scope"))
+	}
 	b.Note(i.T("protect_bound"))
 	for _, line := range []struct {
 		msg   MsgKey

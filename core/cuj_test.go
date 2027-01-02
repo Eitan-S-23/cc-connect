@@ -1197,6 +1197,21 @@ func TestCUJ_E2_AgentCreatedCronShowsInList(t *testing.T) {
 	env.waitFor("/cron lists the agent-created job", 2*time.Second, func() bool {
 		return env.sentContains("check system load")
 	})
+
+	// The scheduling tool lost its reply and repeated the same creation.
+	// The user's next /cron must list the new prompt exactly once.
+	q := CronAddRequest{Project: "test", SessionKey: sessionKey, CronExpr: "0 9 * * *", Prompt: "review daily build"}
+	for range 2 {
+		if _, err := sched.addRequestedJob(q, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env.plat.clearSent()
+	env.userSends("gina", "/cron")
+	env.waitFor("one entry after creation retry", 2*time.Second, func() bool {
+		return env.sentContains(q.Prompt)
+	})
+	assert.Equal(t, 1, strings.Count(strings.Join(env.plat.getSent(), "\n"), q.Prompt))
 }
 
 // ===========================================================================

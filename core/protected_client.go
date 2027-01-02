@@ -57,7 +57,7 @@ func (r *ProtectionRequest) instructions(attachmentsDisabled bool) string {
 		parts = append(parts, "Attachment delivery is disabled.")
 	}
 	if r.Access.Handler != nil && r.policy.Cron {
-		parts = append(parts, "On request, use cc-connect cron add/list/info/edit/del for this session's scheduled prompts only. Shell jobs are disabled.")
+		parts = append(parts, "On request, use cc-connect cron add/list/info/edit/del for this session's scheduled prompts only. Reuse the same --request-id when retrying cron add. Shell jobs are disabled.")
 	}
 	for _, d := range r.Access.Directories {
 		mode := "read-only"

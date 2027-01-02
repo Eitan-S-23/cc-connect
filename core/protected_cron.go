@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 )
 
 var errProtectedJob = errors.New("scheduled prompt no longer authorized in its protected session")
@@ -43,6 +42,11 @@ type protectedJobView struct {
 	Prompt      string `json:"prompt"`
 	Description string `json:"description"`
 	Enabled     bool   `json:"enabled"`
+	Reused      bool   `json:"reused,omitempty"`
+}
+
+func protectedPrompt(j *CronJob) protectedJobView {
+	return protectedJobView{ID: j.ID, Expr: j.CronExpr, Prompt: j.Prompt, Description: j.Description, Enabled: j.Enabled}
 }
 
 // Only return data created via this same grant. Never serialize a CronJob,
@@ -55,7 +59,7 @@ func (c *protectedClient) jobs() []protectedJobView {
 	jobs := []protectedJobView{}
 	for _, j := range store.jobs {
 		if j.Project == c.engine.name && j.SessionKey == c.chat && j.ProtectedGrant == grant && j.Exec == "" {
-			jobs = append(jobs, protectedJobView{j.ID, j.CronExpr, j.Prompt, j.Description, j.Enabled})
+			jobs = append(jobs, protectedPrompt(j))
 		}
 	}
 	return jobs
@@ -92,11 +96,21 @@ func (c *protectedClient) cron(w http.ResponseWriter, r *http.Request, target pr
 		if !decodeProtectedBody(r, 32<<10, &q) || q.Project != "" || q.SessionKey != "" || q.WorkDir != "" || q.Exec != "" || q.Silent != nil || q.SessionMode != "" || q.Mode != "" || q.TimeoutMins != nil || len(strings.Fields(q.CronExpr)) != 5 || !validProtectedPrompt(q.Prompt) {
 			return false
 		}
-		j := &CronJob{ID: GenerateCronID(), ProtectedGrant: c.grant(), Project: c.engine.name, SessionKey: c.chat, Enabled: true, CronExpr: q.CronExpr, Prompt: q.Prompt, Description: q.Description, CreatedAt: time.Now()}
-		if !c.current(target) || scheduler.AddJob(j) != nil {
+		if !c.current(target) || r.Context().Err() != nil {
 			return false
 		}
-		apiJSON(w, 200, protectedJobView{j.ID, q.CronExpr, q.Prompt, q.Description, true})
+		q.Project, q.SessionKey = c.engine.name, c.chat
+		j, err := scheduler.addRequestedJob(q, c.grant())
+		if errors.Is(err, errCronRequestConflict) {
+			http.Error(w, c.engine.i18n.T("protect_cron_conflict"), http.StatusConflict)
+			return true
+		}
+		if err != nil || j.Exec != "" {
+			return false
+		}
+		view := protectedPrompt(j.CronJob)
+		view.Reused = j.Reused
+		apiJSON(w, 200, view)
 		return true
 	}
 	var q struct {

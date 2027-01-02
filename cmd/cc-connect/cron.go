@@ -55,7 +55,7 @@ func closeCronResponseBody(body io.Closer) {
 }
 
 func runCronAdd(args []string) {
-	var project, sessionKey, cronExpr, prompt, execCmd, desc, dataDir, sessionMode string
+	var project, sessionKey, cronExpr, prompt, execCmd, desc, dataDir, sessionMode, requestID string
 	var timeoutMins *int
 	var silent bool
 
@@ -87,6 +87,13 @@ func runCronAdd(args []string) {
 				i++
 				execCmd = args[i]
 			}
+		case "--request-id":
+			if i+1 >= len(args) || strings.TrimSpace(args[i+1]) == "" || len(args[i+1]) > 128 {
+				fmt.Fprintln(os.Stderr, "Error: --request-id requires a nonblank value of at most 128 bytes")
+				os.Exit(1)
+			}
+			i++
+			requestID = args[i]
 		case "--desc", "--description":
 			if i+1 < len(args) {
 				i++
@@ -164,6 +171,9 @@ func runCronAdd(args []string) {
 		"exec":        execCmd,
 		"description": desc,
 	}
+	if requestID != "" {
+		body["request_id"] = requestID
+	}
 	if silent {
 		body["silent"] = true
 	}
@@ -193,7 +203,11 @@ func runCronAdd(args []string) {
 		fmt.Fprintf(os.Stderr, "Error: invalid response: %v\n", err)
 		os.Exit(1)
 	}
-	fmt.Printf("Cron job created: %s\n", result["id"])
+	if reused, _ := result["reused"].(bool); reused {
+		fmt.Printf("Existing cron job: %s (enabled=%v)\n", result["id"], result["enabled"])
+	} else {
+		fmt.Printf("Cron job created: %s\n", result["id"])
+	}
 	fmt.Printf("Schedule: %s\n", result["cron_expr"])
 	if execCmd != "" {
 		fmt.Printf("Command: %s\n", result["exec"])
@@ -278,9 +292,7 @@ func runCronList(args []string) {
 			} else {
 				display = prompt
 			}
-			if len(display) > 60 {
-				display = display[:60] + "..."
-			}
+			display = truncate(display, 60)
 		}
 		fmt.Printf("  %s %s  %s  %s\n", enabled, id, expr, display)
 	}
@@ -606,6 +618,8 @@ Options:
       --prompt <text>        Task prompt (runs through agent)
       --exec <command>       Shell command (runs directly, mutually exclusive with --prompt)
       --desc <text>          Short description
+      --request-id <id>      Reuse for retries, change for a separate task (max 128 bytes).
+                             Identical requests without an ID reuse the job for 5 minutes.
       --session-mode <mode>  reuse (default) or new-per-run — fresh agent session each run
       --timeout-mins <n>     Max minutes to wait per run (0 = no limit; default 30 if omitted)
       --silent               Suppress cron start notification

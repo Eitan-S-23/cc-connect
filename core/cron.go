@@ -22,24 +22,25 @@ import (
 // CronJob represents a persisted scheduled task.
 type CronJob struct {
 	// ProtectedGrant is only issued by a session-bound protection client.
-	ProtectedGrant string    `json:"protected_grant,omitempty"`
-	ID             string    `json:"id"`
-	Project        string    `json:"project"`
-	SessionKey     string    `json:"session_key"`
-	CronExpr       string    `json:"cron_expr"`
-	Prompt         string    `json:"prompt"`
-	Exec           string    `json:"exec,omitempty"`     // shell command; mutually exclusive with Prompt
-	WorkDir        string    `json:"work_dir,omitempty"` // working directory for exec; empty = agent work_dir
-	Description    string    `json:"description"`
-	Enabled        bool      `json:"enabled"`
-	Silent         *bool     `json:"silent,omitempty"`       // suppress start notification; nil = use global default
-	Mute           bool      `json:"mute,omitempty"`         // suppress ALL messages (start + result); job runs silently
-	SessionMode    string    `json:"session_mode,omitempty"` // "" or "reuse" = share active session; "new_per_run" = fresh session each run
-	Mode           string    `json:"mode,omitempty"`         // permission mode override for this job; "" = use project default
-	TimeoutMins    *int      `json:"timeout_mins,omitempty"` // nil = default 30m wait; 0 = no limit; >0 = minutes
-	CreatedAt      time.Time `json:"created_at"`
-	LastRun        time.Time `json:"last_run,omitempty"`
-	LastError      string    `json:"last_error,omitempty"`
+	ProtectedGrant string        `json:"protected_grant,omitempty"`
+	Creation       *cronCreation `json:"creation,omitempty"`
+	ID             string        `json:"id"`
+	Project        string        `json:"project"`
+	SessionKey     string        `json:"session_key"`
+	CronExpr       string        `json:"cron_expr"`
+	Prompt         string        `json:"prompt"`
+	Exec           string        `json:"exec,omitempty"`     // shell command; mutually exclusive with Prompt
+	WorkDir        string        `json:"work_dir,omitempty"` // working directory for exec; empty = agent work_dir
+	Description    string        `json:"description"`
+	Enabled        bool          `json:"enabled"`
+	Silent         *bool         `json:"silent,omitempty"`       // suppress start notification; nil = use global default
+	Mute           bool          `json:"mute,omitempty"`         // suppress ALL messages (start + result); job runs silently
+	SessionMode    string        `json:"session_mode,omitempty"` // "" or "reuse" = share active session; "new_per_run" = fresh session each run
+	Mode           string        `json:"mode,omitempty"`         // permission mode override for this job; "" = use project default
+	TimeoutMins    *int          `json:"timeout_mins,omitempty"` // nil = default 30m wait; 0 = no limit; >0 = minutes
+	CreatedAt      time.Time     `json:"created_at"`
+	LastRun        time.Time     `json:"last_run,omitempty"`
+	LastError      string        `json:"last_error,omitempty"`
 }
 
 // IsShellJob returns true if the job runs a shell command directly.
@@ -154,8 +155,17 @@ func (s *CronStore) save() error {
 func (s *CronStore) Add(job *CronJob) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.addLocked(job)
+}
+
+func (s *CronStore) addLocked(job *CronJob) error {
 	s.jobs = append(s.jobs, job)
-	return s.save()
+	if err := s.save(); err != nil {
+		s.jobs[len(s.jobs)-1] = nil
+		s.jobs = s.jobs[:len(s.jobs)-1]
+		return err
+	}
+	return nil
 }
 
 func (s *CronStore) Remove(id string) bool {
@@ -484,20 +494,36 @@ func (cs *CronScheduler) Stop() {
 }
 
 func (cs *CronScheduler) AddJob(job *CronJob) error {
+	_, err := cs.addJob(job, nil)
+	return err
+}
+
+func (cs *CronScheduler) addJob(job *CronJob, create *cronCreation) (*CronJob, error) {
 	if err := validateCronJob(job); err != nil {
-		return err
+		return nil, err
 	}
 	job.SessionMode = NormalizeCronSessionMode(job.SessionMode)
 	if _, err := cron.ParseStandard(job.CronExpr); err != nil {
-		return fmt.Errorf("invalid cron expression %q: %w", job.CronExpr, err)
+		return nil, fmt.Errorf("invalid cron expression %q: %w", job.CronExpr, err)
 	}
-	if err := cs.store.Add(job); err != nil {
-		return err
+	cs.store.mu.Lock()
+	defer cs.store.mu.Unlock()
+	if create != nil {
+		if existing, err := cs.store.findCreationLocked(job, create); err != nil || existing != nil {
+			return existing, err
+		}
+		job.Creation = create
+	}
+	if err := cs.store.addLocked(job); err != nil {
+		return nil, err
 	}
 	if job.Enabled {
-		return cs.scheduleJob(job)
+		if err := cs.scheduleJob(job); err != nil {
+			return nil, err
+		}
 	}
-	return nil
+	snapshot := *job
+	return &snapshot, nil
 }
 
 func (cs *CronScheduler) RemoveJob(id string) bool {
