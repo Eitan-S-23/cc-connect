@@ -59,7 +59,7 @@ func FromContext(ctx context.Context) *Process {
 
 func (c Config) validate() (string, string, error) {
 	if runtime.GOOS != "linux" {
-		return "", "", ErrUnavailable
+		return "", "", ErrPlatform
 	}
 	if _, err := c.Endpoint.target(); err != nil {
 		return "", "", err
@@ -179,14 +179,21 @@ func (c Config) Check(ctx context.Context) error {
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
+	runner, err := probeRunner(probeCtx, work)
+	if err != nil {
+		return err
+	}
 	// Run an inert system binary with the real namespace and work tree.
 	// Probe runs read-only, with a throwaway home and no API listener.
 	cmd := exec.CommandContext(probeCtx, "/usr/bin/true")
-	if err := launch(cmd, work, "", nil); err != nil {
+	if err := launch(cmd, runner, work, "", nil); err != nil {
 		return err
 	}
 	if err := cmd.Wait(); err != nil {
-		return ErrUnavailable
+		if probeCtx.Err() == nil && !namespacesAvailable(probeCtx) {
+			return ErrNamespaces
+		}
+		return ErrIsolation
 	}
 	return nil
 }
@@ -228,7 +235,11 @@ func Start(ctx context.Context, cmd *exec.Cmd) error {
 	default:
 		return ErrEndpoint
 	}
-	return launch(cmd, work, private, env)
+	runner, err := findRunner(work)
+	if err != nil {
+		return err
+	}
+	return launch(cmd, runner, work, private, env)
 }
 
 func ensurePrivateHome(private string) error {
@@ -283,13 +294,8 @@ func (c Config) StoreInput(name string, data []byte) (string, error) {
 	return filepath.Join(Home, name), nil
 }
 
-func launch(cmd *exec.Cmd, work, private string, env []string) error {
-	runner, err := exec.LookPath("bwrap")
-	if err != nil || len(cmd.ExtraFiles) > 0 {
-		return ErrUnavailable
-	}
-	runner, err = canonical(runner)
-	if err != nil || contains(work, runner) || !trustedRunner(runner) {
+func launch(cmd *exec.Cmd, runner, work, private string, env []string) error {
+	if len(cmd.ExtraFiles) > 0 {
 		return ErrUnavailable
 	}
 	binary, err := canonical(cmd.Path)

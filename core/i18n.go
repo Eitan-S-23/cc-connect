@@ -212,6 +212,25 @@ func (i *I18n) SetLang(lang Language) {
 type MsgKey string
 
 const (
+	MsgProtectState                  MsgKey = "protect_state"
+	MsgProtectPlatform               MsgKey = "protect_platform"
+	MsgProtectNamespaces             MsgKey = "protect_namespaces"
+	MsgProtectMissing                MsgKey = "protect_missing"
+	MsgProtectUnsafe                 MsgKey = "protect_unsafe"
+	MsgProtectIncompatible           MsgKey = "protect_incompatible"
+	MsgProtectIsolation              MsgKey = "protect_isolation"
+	MsgProtectInstallInfo            MsgKey = "protect_install_info"
+	MsgProtectInstall                MsgKey = "protect_install"
+	MsgProtectInstallCancelInfo      MsgKey = "protect_install_cancel_info"
+	MsgProtectInstallSkipped         MsgKey = "protect_install_skipped"
+	MsgProtectInstallPermission      MsgKey = "protect_install_permission"
+	MsgProtectNoManager              MsgKey = "protect_no_manager"
+	MsgProtectInstalling             MsgKey = "protect_installing"
+	MsgProtectInstallBusy            MsgKey = "protect_install_busy"
+	MsgProtectInstallFailed          MsgKey = "protect_install_failed"
+	MsgProtectInstallTimeout         MsgKey = "protect_install_timeout"
+	MsgProtectChecking               MsgKey = "protect_checking"
+	MsgProtectRecheck                MsgKey = "protect_recheck"
 	MsgCleanEncrypted                MsgKey = "clean-encrypted"
 	MsgEncryptedCleanupButton        MsgKey = "encrypted_cleanup_button"
 	MsgEncryptedCleanupOffer         MsgKey = "encrypted_cleanup_offer"
@@ -1070,6 +1089,135 @@ const (
 )
 
 var messages = map[MsgKey]map[Language]string{
+	MsgProtectState: {
+		LangEnglish:            "Startup blocked. The project state file could not be read. Restore a valid copy before retrying.",
+		LangChinese:            "已阻止启动。项目状态文件无法读取，请恢复有效的状态文件后重试。",
+		LangTraditionalChinese: "已阻止啟動。專案狀態檔無法讀取，請還原有效的狀態檔後重試。",
+		LangJapanese:           "起動を停止しました。プロジェクトの状態ファイルを読み込めません。正常なファイルを復元してください。",
+		LangSpanish:            "Inicio bloqueado. Restaura una copia válida del archivo de estado del proyecto.",
+	},
+	MsgProtectPlatform: {
+		LangEnglish:            "Startup blocked. Credential protection requires Linux.",
+		LangChinese:            "已阻止启动。当前凭据保护需要 Linux 系统。",
+		LangTraditionalChinese: "已阻止啟動。目前的憑證保護需要 Linux 系統。",
+		LangJapanese:           "起動を停止しました。認証情報の保護には Linux が必要です。",
+		LangSpanish:            "Inicio bloqueado. La protección de credenciales requiere Linux.",
+	},
+	MsgProtectNamespaces: {
+		LangEnglish:            "Startup blocked. The Linux namespace probe failed. Ask the host administrator to check user namespaces and container policy.",
+		LangChinese:            "已阻止启动。Linux 命名空间检查失败，请联系主机管理员检查用户命名空间和容器策略。",
+		LangTraditionalChinese: "已阻止啟動。Linux 命名空間檢查失敗，請聯絡主機管理員檢查使用者命名空間和容器政策。",
+		LangJapanese:           "起動を停止しました。Linux 名前空間の確認に失敗しました。管理者にユーザー名前空間とコンテナのポリシーの確認を依頼してください。",
+		LangSpanish:            "Inicio bloqueado. Pide al administrador que revise los espacios de nombres de usuario de Linux y la política del contenedor.",
+	},
+	MsgProtectMissing: {
+		LangEnglish:            "Protection requested. Startup blocked because Bubblewrap (bwrap) is missing. Open /protect to set it up.",
+		LangChinese:            "已请求保护。缺少 Bubblewrap（bwrap），已阻止启动。可在 /protect 中处理。",
+		LangTraditionalChinese: "已請求保護。缺少 Bubblewrap（bwrap），已阻止啟動。可在 /protect 中處理。",
+		LangJapanese:           "保護が要求されました。Bubblewrap（bwrap）がないため起動を停止しました。/protect で設定できます。",
+		LangSpanish:            "Protección solicitada. Inicio bloqueado porque falta Bubblewrap (bwrap). Abre /protect para configurarlo.",
+	},
+	MsgProtectUnsafe: {
+		LangEnglish:            "Startup blocked. Check the service PATH and bwrap permissions. Use a root-owned executable without setuid in a trusted system directory.",
+		LangChinese:            "已阻止启动。请检查服务的 PATH 和 bwrap 权限。请使用可信系统目录中由 root 所有且未设置 setuid 的可执行文件。",
+		LangTraditionalChinese: "已阻止啟動。請檢查服務的 PATH 和 bwrap 權限。請使用可信系統目錄中由 root 擁有且未設定 setuid 的執行檔。",
+		LangJapanese:           "起動を停止しました。サービスの PATH と bwrap の権限を確認し、信頼できるシステムディレクトリで root 所有、setuid なしの実行ファイルを使ってください。",
+		LangSpanish:            "Inicio bloqueado. Revisa el PATH del servicio y los permisos de bwrap. Usa un ejecutable de root sin setuid en un directorio de confianza.",
+	},
+	MsgProtectIncompatible: {
+		LangEnglish:            "Startup blocked. Could not verify bwrap support for --bind-fd and --ro-bind-fd. Install a compatible Bubblewrap release.",
+		LangChinese:            "已阻止启动。无法确认 bwrap 支持 --bind-fd 和 --ro-bind-fd，请安装兼容版本。",
+		LangTraditionalChinese: "已阻止啟動。無法確認 bwrap 支援 --bind-fd 和 --ro-bind-fd，請安裝相容版本。",
+		LangJapanese:           "起動を停止しました。bwrap の --bind-fd と --ro-bind-fd の対応を確認できません。対応版を導入してください。",
+		LangSpanish:            "Inicio bloqueado. No se pudo verificar la compatibilidad de bwrap con --bind-fd y --ro-bind-fd. Instala una versión compatible.",
+	},
+	MsgProtectIsolation: {
+		LangEnglish:            "Startup blocked. Bubblewrap was found but the read-only isolation check failed. Check workspace mounts and container policy.",
+		LangChinese:            "已阻止启动。已找到 Bubblewrap，但只读隔离检查失败，请检查工作区挂载和容器策略。",
+		LangTraditionalChinese: "已阻止啟動。已找到 Bubblewrap，但唯讀隔離檢查失敗，請檢查工作區掛載和容器政策。",
+		LangJapanese:           "起動を停止しました。Bubblewrap の読み取り専用テストに失敗しました。マウントとコンテナのポリシーを確認してください。",
+		LangSpanish:            "Inicio bloqueado. Se encontró Bubblewrap pero falló la prueba de aislamiento de solo lectura. Revisa los montajes y la política del contenedor.",
+	},
+	MsgProtectInstallInfo: {
+		LangEnglish:            "Use %s to install bubblewrap from the system repositories and recheck this project. All projects on this system can use the package. It adds no background service.",
+		LangChinese:            "将通过 %s 从系统软件源安装 bubblewrap，并自动复检当前项目。同一系统上的项目可以共用，无需常驻服务。",
+		LangTraditionalChinese: "將透過 %s 從系統軟體來源安裝 bubblewrap，並自動重新檢查目前專案。同一系統的專案可共用，無需常駐服務。",
+		LangJapanese:           "%s でシステムのリポジトリから bubblewrap を導入し、このプロジェクトを再確認します。全プロジェクトで共有でき、常駐サービスは不要です。",
+		LangSpanish:            "Se usará %s para instalar bubblewrap desde los repositorios del sistema y volver a comprobar el proyecto. Todos los proyectos podrán usarlo sin un servicio en segundo plano.",
+	},
+	MsgProtectInstall: {
+		LangEnglish:            "Install and enable",
+		LangChinese:            "自动安装并开启",
+		LangTraditionalChinese: "自動安裝並啟用",
+		LangJapanese:           "インストールして有効化",
+		LangSpanish:            "Instalar y activar",
+	},
+	MsgProtectInstallCancelInfo: {
+		LangEnglish:            "Cancel skips installation. New sessions stay blocked. Use /protect off to review disabling protection.",
+		LangChinese:            "取消仅跳过安装，新会话仍受阻。可用 /protect off 查看关闭选项。",
+		LangTraditionalChinese: "取消只會略過安裝，新工作階段仍會遭到阻擋。可用 /protect off 查看關閉選項。",
+		LangJapanese:           "キャンセルするとインストールを見送ります。新しいセッションはブロックされたままです。解除は /protect off で確認できます。",
+		LangSpanish:            "Cancelar omite la instalación. Las sesiones nuevas seguirán bloqueadas. Usa /protect off para revisar la desactivación.",
+	},
+	MsgProtectInstallSkipped: {
+		LangEnglish:            "Installation skipped. Protection is still required. Reopen /protect to install.",
+		LangChinese:            "已取消安装，仍要求保护。可重新打开 /protect 安装。",
+		LangTraditionalChinese: "已取消安裝，仍要求保護。可重新開啟 /protect 安裝。",
+		LangJapanese:           "インストールを見送りました。保護は引き続き必要です。再試行には /protect を開いてください。",
+		LangSpanish:            "Instalación cancelada. La protección sigue siendo obligatoria. Abre /protect para instalar.",
+	},
+	MsgProtectInstallPermission: {
+		LangEnglish:            "CC Connect lacks system installation privileges. Ask a host administrator to install bubblewrap, then reopen /protect.",
+		LangChinese:            "CC Connect 没有安装系统软件的权限。请主机管理员安装 bubblewrap 后重新打开 /protect。",
+		LangTraditionalChinese: "CC Connect 沒有安裝系統軟體的權限。請主機管理員安裝 bubblewrap 後重新開啟 /protect。",
+		LangJapanese:           "CC Connect にインストール権限がありません。管理者に bubblewrap の導入を依頼してから /protect を開いてください。",
+		LangSpanish:            "CC Connect no tiene permisos de instalación. Pide al administrador que instale bubblewrap y vuelve a abrir /protect.",
+	},
+	MsgProtectNoManager: {
+		LangEnglish:            "No supported, trusted package manager was found. Ask a host administrator to install bubblewrap and reopen /protect.",
+		LangChinese:            "未找到可用且可信的系统包管理器。请主机管理员安装 bubblewrap 后重新打开 /protect。",
+		LangTraditionalChinese: "未找到可用且可信的系統套件管理器。請主機管理員安裝 bubblewrap 後重新開啟 /protect。",
+		LangJapanese:           "信頼できる対応パッケージマネージャーがありません。管理者に bubblewrap の導入を依頼してから /protect を開いてください。",
+		LangSpanish:            "No se encontró un gestor de paquetes compatible y fiable. Pide al administrador que instale bubblewrap y vuelve a abrir /protect.",
+	},
+	MsgProtectInstalling: {
+		LangEnglish:            "Setting up Bubblewrap. The project will be checked again before starting any protected session.",
+		LangChinese:            "正在准备安装 Bubblewrap，完成后将自动复检。通过检查后才能启动受保护会话。",
+		LangTraditionalChinese: "正在準備安裝 Bubblewrap，完成後將自動重新檢查。通過檢查後才能啟動受保護的工作階段。",
+		LangJapanese:           "Bubblewrap の導入を準備中です。再確認が完了するまで保護されたセッションは開始されません。",
+		LangSpanish:            "Preparando la instalación de Bubblewrap. Se volverá a comprobar el proyecto antes de iniciar una sesión protegida.",
+	},
+	MsgProtectInstallBusy: {
+		LangEnglish:            "A Bubblewrap installation is already running. Reopen /protect shortly to check this project.",
+		LangChinese:            "本实例正在安装 Bubblewrap，请稍后打开 /protect 复检本项目。",
+		LangTraditionalChinese: "本執行個體正在安裝 Bubblewrap，請稍後開啟 /protect 重新檢查本專案。",
+		LangJapanese:           "Bubblewrap をインストール中です。しばらくしてから /protect で確認してください。",
+		LangSpanish:            "Ya hay una instalación de Bubblewrap en curso. Vuelve a abrir /protect en unos momentos.",
+	},
+	MsgProtectInstallFailed: {
+		LangEnglish:            "Could not confirm a complete Bubblewrap installation. Check package sources, permissions and locks, then retry with /protect.",
+		LangChinese:            "未能确认 Bubblewrap 已完整安装。请检查系统软件源、安装权限和包管理器锁，再用 /protect 复检。",
+		LangTraditionalChinese: "未能確認 Bubblewrap 已完整安裝。請檢查系統軟體來源、安裝權限和套件管理器鎖定狀態，再用 /protect 重新檢查。",
+		LangJapanese:           "Bubblewrap のインストール完了を確認できません。リポジトリ、権限、ロックを確認して /protect で再試行してください。",
+		LangSpanish:            "No se pudo confirmar la instalación completa de Bubblewrap. Comprueba los repositorios, permisos y bloqueos y reintenta con /protect.",
+	},
+	MsgProtectRecheck: {
+		LangEnglish: "Recheck", LangChinese: "重新检查", LangTraditionalChinese: "重新檢查", LangJapanese: "再確認", LangSpanish: "Volver a comprobar",
+	},
+	MsgProtectInstallTimeout: {
+		LangEnglish:            "Installation timed out. Check the package manager and reopen /protect to verify the result.",
+		LangChinese:            "安装超时。请检查包管理器状态，再打开 /protect 确认结果。",
+		LangTraditionalChinese: "安裝逾時。請檢查套件管理器狀態，再開啟 /protect 確認結果。",
+		LangJapanese:           "インストールがタイムアウトしました。パッケージマネージャーを確認してから /protect を開いてください。",
+		LangSpanish:            "La instalación agotó el tiempo de espera. Comprueba el gestor de paquetes y vuelve a abrir /protect.",
+	},
+	MsgProtectChecking: {
+		LangEnglish:            "Checking protection. This card will update when finished.",
+		LangChinese:            "正在处理凭据保护，完成后将更新此卡片。",
+		LangTraditionalChinese: "正在處理憑證保護，完成後將更新此卡片。",
+		LangJapanese:           "保護の設定を処理中です。完了後にこのカードを更新します。",
+		LangSpanish:            "Comprobando la protección. Esta tarjeta se actualizará al terminar.",
+	},
 	"protect_title":                                   {LangEnglish: "Credential protection", LangChinese: "凭据保护", LangTraditionalChinese: "憑證保護", LangJapanese: "認証情報の保護", LangSpanish: "Protección de credenciales"},
 	"protect_off":                                     {LangEnglish: "Credential protection is off", LangChinese: "凭据保护已关闭", LangTraditionalChinese: "憑證保護已關閉", LangJapanese: "認証情報の保護はオフです", LangSpanish: "Protección de credenciales desactivada"},
 	"protect_on":                                      {LangEnglish: "Credential protection is on. Isolation check passed.", LangChinese: "凭据保护已开启，隔离检查已通过。", LangTraditionalChinese: "憑證保護已開啟，隔離檢查已通過。", LangJapanese: "認証情報の保護はオンです。隔離を確認しました。", LangSpanish: "Protección activada. Aislamiento verificado."},

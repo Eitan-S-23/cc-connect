@@ -99,7 +99,7 @@ func TestAutoRetryCardCallbackActorAndAllowList(t *testing.T) {
 }
 
 func TestProtectCardCallbackRequiresVerifiedActorAndRoute(t *testing.T) {
-	for _, action := range []string{"act:/protect on button", "act:/protect confirm single-use", "nav:/protect", "cmd:/protect off", "cmd:/PROTECT on", "cmd:/prot off"} {
+	for _, action := range []string{"act:/protect on button", "act:/protect install single-use", "act:/protect cancel single-use", "act:/protect confirm single-use", "nav:/protect", "cmd:/protect off", "cmd:/PROTECT on", "cmd:/prot off"} {
 		checkOriginalCardRoute(t, action)
 	}
 }

@@ -18,6 +18,8 @@ type ProtectionRequest struct {
 	DataDir, ConfigPath, Scope string
 }
 
+var errProtectionState = fmt.Errorf("project state cannot be read: %w", credentialguard.ErrUnavailable)
+
 type CredentialProtectionAgent interface {
 	ProviderSwitcher
 	SetCredentialProtectionCheck(required func() bool)
@@ -113,7 +115,7 @@ func (e *Engine) protectionRequest(a Agent, s *Session) (ProtectionRequest, erro
 		return ProtectionRequest{}, credentialguard.ErrRuntime
 	}
 	if e.projectState == nil || e.projectState.loadFailed {
-		return ProtectionRequest{}, credentialguard.ErrUnavailable
+		return ProtectionRequest{}, errProtectionState
 	}
 	p := selectedProtectionProvider(guard, s)
 	if p == nil || p.APIKey == "" {
@@ -238,6 +240,20 @@ func (e *Engine) startCredentialSession(a Agent, s *Session, id string, request 
 
 func protectionFailure(err error) MsgKey {
 	switch {
+	case errors.Is(err, errProtectionState):
+		return MsgProtectState
+	case errors.Is(err, credentialguard.ErrPlatform):
+		return MsgProtectPlatform
+	case errors.Is(err, credentialguard.ErrNamespaces):
+		return MsgProtectNamespaces
+	case errors.Is(err, credentialguard.ErrBwrapMissing):
+		return MsgProtectMissing
+	case errors.Is(err, credentialguard.ErrBwrapUnsafe):
+		return MsgProtectUnsafe
+	case errors.Is(err, credentialguard.ErrBwrapIncompatible):
+		return MsgProtectIncompatible
+	case errors.Is(err, credentialguard.ErrIsolation):
+		return MsgProtectIsolation
 	case errors.Is(err, credentialguard.ErrRuntime):
 		return "protect_unsupported"
 	case errors.Is(err, credentialguard.ErrWorkspace):
@@ -260,13 +276,10 @@ func (e *Engine) protectionStatus(key string) MsgKey {
 		state.mu.Unlock()
 	}
 	e.interactiveMu.Unlock()
-	if pending {
-		if e.protectionRequired() {
-			return "protect_pending_on"
-		}
-		return "protect_pending_off"
-	}
 	if !e.protectionRequired() {
+		if pending {
+			return "protect_pending_off"
+		}
 		return "protect_off"
 	}
 	a, sm := e.sessionContextForKey(key)
@@ -285,6 +298,9 @@ func (e *Engine) protectionStatus(key string) MsgKey {
 	}
 	if err != nil {
 		return protectionFailure(err)
+	}
+	if pending {
+		return "protect_pending_on"
 	}
 	return "protect_on"
 }

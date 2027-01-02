@@ -323,10 +323,10 @@ func (e *Engine) handleAuthenticatedCardNavWithForms(action, sessionKey, userID 
 	}
 	if len(parts) > 0 && parts[0] == "/protect" {
 		if prefix == "nav" {
-			return e.protectionCard(nil, sessionKey, userID, true, true)
+			return e.protectionCard(nil, sessionKey, userID)
 		}
 		if prefix == "act" {
-			return e.protectionCard(parts[1:], sessionKey, userID, true, true)
+			return e.protectionCard(parts[1:], sessionKey, userID)
 		}
 		return nil
 	}

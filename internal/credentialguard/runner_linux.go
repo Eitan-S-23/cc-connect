@@ -3,10 +3,25 @@
 package credentialguard
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"syscall"
 )
+
+// When bwrap is absent, check the kernel and container policy before offering
+// an installation. Never change host sysctls to make this test pass.
+func namespacesAvailable(ctx context.Context) bool {
+	cmd := exec.CommandContext(ctx, "/usr/bin/true")
+	cmd.Dir, cmd.Env = "/", systemEnv()
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		Cloneflags:  syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS | syscall.CLONE_NEWPID | syscall.CLONE_NEWIPC | syscall.CLONE_NEWUTS,
+		UidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Geteuid(), Size: 1}},
+		GidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getegid(), Size: 1}},
+	}
+	return cmd.Run() == nil
+}
 
 // A user-modifiable helper on PATH must never receive the session token.
 func trustedRunner(name string) bool {

@@ -572,7 +572,7 @@ start if any gate fails or if the probe detects a cross-user leak.
 
 Project administrators can use the interactive `/protect` card or `/protect on`. Turning protection off with `/protect off` requires confirmation. The setting defaults to off and applies only to the current project. Running turns finish under their original policy. Check `/status` before sending new work.
 
-Protection requires Linux, user namespaces, bubblewrap with file descriptor binding and a local Codex or Claude Code CLI with a dedicated provider API key. Workspace and network access remain subject to `/mode`. Keep secrets out of the workspace and prompts. See the [setup guide and security boundaries (Chinese)](docs/credential-protection.md).
+Protection requires Linux, user namespaces, bubblewrap with file descriptor binding and a local Codex or Claude Code CLI with a dedicated provider API key. If bubblewrap is missing, open `/protect` to review an installation from the system repositories. The service must already have root privileges and a supported package manager. An administrator confirms once, then CC Connect rechecks isolation. Declining or failing installation leaves new sessions blocked. Workspace and network access remain subject to `/mode`. Keep secrets out of the workspace and prompts. See the [setup guide and security boundaries (Chinese)](docs/credential-protection.md).
 
 ### 🔄 Provider Management
 

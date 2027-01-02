@@ -1048,12 +1048,25 @@ func (p *Platform) onCardAction(event *callback.CardActionTriggerEvent) (*callba
 					if card == nil {
 						return
 					}
+					if protectCard {
+						// An installation can outlive other clicks in the same chat.
+						// Only update the message that carried this approval.
+						ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+						defer cancel()
+						if err := p.patchFormCard(ctx, messageID, card, sessionKey); err != nil {
+							slog.Warn(p.tag() + ": protection card refresh failed")
+						}
+						return
+					}
 					if refresher, ok := p.self.(core.CardRefresher); ok {
 						if err := refresher.RefreshCard(context.Background(), sessionKey, card); err != nil {
 							slog.Warn(p.tag()+": async card refresh failed", "action", logAction, "err", err)
 						}
 					}
 				}()
+				if protectCard {
+					return &callback.CardActionTriggerResponse{Toast: &callback.Toast{Type: "info", Content: translate(core.MsgProtectChecking)}}, nil
+				}
 				return &callback.CardActionTriggerResponse{
 					Toast: &callback.Toast{
 						Type:    "info",

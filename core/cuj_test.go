@@ -3549,3 +3549,7 @@ func TestCUJ_D1_LongAnswerWithoutAttachments(t *testing.T) {
 func TestCUJ_P1_ProtectBeforeQueuedTurn(t *testing.T) {
 	runProtectionJourney(t)
 }
+
+func TestCUJ_P2_InstallMissingProtectionDependency(t *testing.T) {
+	runProtectionInstallJourney(t)
+}

@@ -52,6 +52,13 @@
 # 不带附件的 `cc-connect send --message` 不受影响。
 # attachment_send = "on"
 
+# By default, /protect asks an administrator before installing missing bubblewrap.
+# On Linux, preauthorize installation from system packages only on an explicit
+# admin enable action. Requires a root service. Status checks never install.
+# 缺少 bubblewrap 时默认由管理员确认。设为 true 后，管理员明确开启保护时
+# 可直接从系统软件源安装。仅支持以 root 运行的 Linux 实例，查状态不会安装。
+# protect_auto_install = false
+
 # Maximum size of a single attachment (in MiB) for `cc-connect send
 # --file/--image/--audio/--video` and the /send API. Default: 50 (i.e. 50 MiB).
 # Set 0 to keep the default. Raise it to send larger files; the /send request

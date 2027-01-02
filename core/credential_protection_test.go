@@ -21,6 +21,7 @@ type protectionAgent struct {
 	sessions  []*protectedTestSession
 	waitDaily <-chan struct{}
 	fail      bool
+	check     func() error
 }
 
 type protectedTestSession struct {
@@ -43,6 +44,9 @@ func (s *protectedTestSession) Send(prompt, id string, images []ImageAttachment,
 func (s *protectedTestSession) CurrentSessionID() string              { return s.id }
 func (a *protectionAgent) SetCredentialProtectionCheck(f func() bool) { a.required = f }
 func (a *protectionAgent) CheckCredentialProtection(context.Context, ProtectionRequest) error {
+	if a.check != nil {
+		return a.check()
+	}
 	if a.fail {
 		return credentialguard.ErrUnavailable
 	}

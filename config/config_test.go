@@ -10,6 +10,18 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
+func TestConfigProtectAutoInstallRequiresHostOptIn(t *testing.T) {
+	for text, want := range map[string]bool{
+		"": false, "protect_auto_install = false": false, "protect_auto_install = true": true,
+		"[[projects]]\nprotect_auto_install = true": false,
+	} {
+		var cfg Config
+		if _, err := toml.Decode(text, &cfg); err != nil || cfg.ProtectAutoInstall != want {
+			t.Fatalf("input %q enabled=%v want=%v err=%v", text, cfg.ProtectAutoInstall, want, err)
+		}
+	}
+}
+
 func TestConfigRelayLiveDefaultAndOptIn(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		var cfg Config

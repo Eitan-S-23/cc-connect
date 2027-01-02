@@ -537,6 +537,8 @@ type Engine struct {
 	protectionConfigPath         string
 	protectionCardsMu            sync.Mutex
 	protectionCards              map[string]protectionAction
+	protectionAutoInstall        atomic.Bool
+	protectionInstaller          protectionInstaller
 
 	// Auto-compress settings
 	autoCompressEnabled   bool

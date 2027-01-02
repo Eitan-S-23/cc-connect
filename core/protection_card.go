@@ -10,8 +10,16 @@ import (
 // conversation. Their opaque values never carry a chat key or provider name.
 type protectionAction struct {
 	session, user, verb string
+	manager             string
 	revision            uint64
 	expires             time.Time
+}
+
+type protectionPanel struct {
+	e             *Engine
+	session, user string
+	inPlace, on   bool
+	revision      uint64
 }
 
 // IsProtectionCommand recognizes the same aliases and quoting as slash input.
@@ -24,7 +32,8 @@ func IsProtectionCommand(text string) bool {
 	return matchPrefix(name, builtinCommands) == "protect"
 }
 
-func (e *Engine) protectionAction(session, user, verb string, revision uint64) string {
+func (p protectionPanel) token(verb, manager string) string {
+	e := p.e
 	e.protectionCardsMu.Lock()
 	defer e.protectionCardsMu.Unlock()
 	if e.protectionCards == nil {
@@ -32,62 +41,106 @@ func (e *Engine) protectionAction(session, user, verb string, revision uint64) s
 	}
 	now := time.Now()
 	for k, a := range e.protectionCards {
-		if now.After(a.expires) || a.session == session && a.user == user || len(e.protectionCards) >= 256 {
+		if now.After(a.expires) || a.session == p.session && a.user == p.user || len(e.protectionCards) >= 256 {
 			delete(e.protectionCards, k)
 		}
 	}
 	id := rand.Text()
-	e.protectionCards[id] = protectionAction{session, user, verb, revision, now.Add(10 * time.Minute)}
-	return verb + " " + id
+	e.protectionCards[id] = protectionAction{
+		session: p.session, user: p.user, verb: verb, manager: manager,
+		revision: p.revision, expires: now.Add(10 * time.Minute),
+	}
+	return id
 }
 
-func (e *Engine) consumeProtectionAction(token, session, user, verb string, revision uint64) bool {
+func (p protectionPanel) consume(token, verb string) (string, bool) {
+	e := p.e
 	e.protectionCardsMu.Lock()
 	defer e.protectionCardsMu.Unlock()
 	a, ok := e.protectionCards[token]
-	if !ok || a.user != user || a.session != session || a.verb != verb || a.revision != revision || time.Now().After(a.expires) {
-		return false
+	// Install and cancel are mutually exclusive choices on one offer.
+	if verb == "cancel" {
+		verb = "install"
+	}
+	if !ok || a.user != p.user || a.session != p.session || a.verb != verb || a.revision != p.revision || time.Now().After(a.expires) {
+		return "", false
 	}
 	delete(e.protectionCards, token)
-	return true
+	return a.manager, true
 }
 
-func (e *Engine) cmdProtect(p Platform, msg *Message, args []string) {
-	_, inPlace := p.(AuthenticatedCardNavigable)
-	e.replyWithCard(p, msg.ReplyCtx, e.protectionCard(args, msg.SessionKey, msg.UserID, inPlace && supportsCards(p), false))
+func (e *Engine) cmdProtect(platform Platform, msg *Message, args []string) {
+	_, inPlace := platform.(AuthenticatedCardNavigable)
+	card, install := e.prepareProtectionCard(args, msg.SessionKey, msg.UserID, inPlace && supportsCards(platform), false)
+	rc := msg.ReplyCtx
+	e.replyWithCard(platform, rc, card)
+	if install != nil {
+		go func() {
+			e.replyWithCard(platform, rc, install())
+		}()
+	}
 }
 
-func (e *Engine) protectionCard(args []string, session, user string, inPlace, callback bool) *Card {
+// Authenticated navigation handlers run off the platform callback thread.
+// The platform updates the original card on completion, even for slow installs.
+func (e *Engine) protectionCard(args []string, session, user string) *Card {
+	card, install := e.prepareProtectionCard(args, session, user, true, true)
+	if install != nil {
+		return install()
+	}
+	return card
+}
+
+func (e *Engine) prepareProtectionCard(args []string, session, user string, inPlace, callback bool) (*Card, func() *Card) {
 	title := e.i18n.T("protect_title")
 	if user == "" || session == "" || !e.isAdmin(user) {
-		return e.simpleCard(title, "grey", e.i18n.Tf(MsgAdminRequired, "/protect"))
+		return e.simpleCard(title, "grey", e.i18n.Tf(MsgAdminRequired, "/protect")), nil
 	}
 	if e.relayCommandDisabled("protect", user) {
-		return e.simpleCard(title, "grey", e.i18n.Tf(MsgCommandDisabled, "/protect"))
+		return e.simpleCard(title, "grey", e.i18n.Tf(MsgCommandDisabled, "/protect")), nil
 	}
-	on, rev := e.projectState.protection()
-	verb := ""
+	p := protectionPanel{e: e, session: session, user: user, inPlace: inPlace}
+	p.on, p.revision = e.projectState.protection()
+	var verb, approvedManager string
 	if len(args) > 0 {
 		verb = strings.ToLower(args[0])
 		valid := len(args) == 1 && !callback && (verb == "on" || verb == "off")
 		if len(args) == 2 {
-			valid = e.consumeProtectionAction(args[1], session, user, verb, rev)
+			approvedManager, valid = p.consume(args[1], verb)
 		}
 		if !valid {
-			return e.simpleCard(title, "orange", e.i18n.T("protect_stale"))
+			return p.stale(), nil
 		}
 	}
-	if verb == "on" && !on || verb == "confirm" && on {
-		if err := e.changeProtection(!on, rev); err != nil {
-			return e.simpleCard(title, "red", e.i18n.T("protect_save"))
+	// Persist the request before any installation. Declining, timing out or
+	// restarting must never send a queued turn to an unprotected account.
+	if verb == "on" && !p.on || verb == "confirm" && p.on {
+		if err := e.changeProtection(!p.on, p.revision); err != nil {
+			return e.simpleCard(title, "red", e.i18n.T("protect_save")), nil
 		}
-		on, rev = e.projectState.protection()
-	}
-	prefix := "cmd:/protect "
-	if inPlace {
-		prefix = "act:/protect "
+		p.on, p.revision = !p.on, p.revision+1
 	}
 	status := e.protectionStatus(session)
+	if status == MsgProtectMissing && p.on && (verb == "install" || verb == "on" && e.protectionAutoInstall.Load()) {
+		return p.prepareInstall(approvedManager, verb == "on")
+	}
+	return p.render(status, verb), nil
+}
+
+func (p protectionPanel) stale() *Card {
+	return p.e.simpleCard(p.e.i18n.T("protect_title"), "orange", p.e.i18n.T("protect_stale"))
+}
+
+func (p protectionPanel) prefix() string {
+	if p.inPlace {
+		return "act:/protect "
+	}
+	return "cmd:/protect "
+}
+
+func (p protectionPanel) render(status MsgKey, verb string) *Card {
+	e := p.e
+	prefix := p.prefix()
 	color := "orange"
 	switch status {
 	case "protect_on":
@@ -95,20 +148,32 @@ func (e *Engine) protectionCard(args []string, session, user string, inPlace, ca
 	case "protect_off":
 		color = "grey"
 	}
-	b := NewCard().Title(title+" · "+e.name, color).Markdown(e.i18n.T(status))
-	if verb == "off" && on {
-		confirm := e.protectionAction(session, user, "confirm", rev)
+	b := NewCard().Title(e.i18n.T("protect_title")+" · "+e.name, color).Markdown(e.i18n.T(status))
+	if verb == "off" && p.on {
+		confirm := "confirm " + p.token("confirm", "")
 		b.Markdown(e.i18n.T("protect_confirm_info")).ButtonsEqual(DangerBtn(e.i18n.T("protect_confirm"), prefix+confirm), DefaultBtn(e.i18n.T("protect_cancel"), strings.TrimSpace(prefix)))
-		if !inPlace {
+		if !p.inPlace {
 			b.Note("/protect " + confirm)
 		}
 		return b.Build()
 	}
+	if status == MsgProtectMissing && p.on {
+		if verb == "cancel" {
+			b.Markdown(e.i18n.T(MsgProtectInstallSkipped))
+		} else if p.offerInstall(b) {
+			return b.Build()
+		}
+	}
 	b.Markdown(e.i18n.T("protect_info"))
-	if !on {
-		b.ButtonsEqual(PrimaryBtn(e.i18n.T("protect_enable"), prefix+e.protectionAction(session, user, "on", rev)))
+	if !p.on {
+		b.ButtonsEqual(PrimaryBtn(e.i18n.T("protect_enable"), prefix+"on "+p.token("on", "")))
 	} else {
-		b.ButtonsEqual(DangerBtn(e.i18n.T("protect_disable"), prefix+e.protectionAction(session, user, "off", rev)))
+		disable := DangerBtn(e.i18n.T("protect_disable"), prefix+"off "+p.token("off", ""))
+		if status == "protect_on" {
+			b.ButtonsEqual(disable)
+		} else {
+			b.ButtonsEqual(PrimaryBtn(e.i18n.T(MsgProtectRecheck), strings.TrimSpace(prefix)), disable)
+		}
 	}
 	return b.Note(e.i18n.T("protect_usage")).Build()
 }
